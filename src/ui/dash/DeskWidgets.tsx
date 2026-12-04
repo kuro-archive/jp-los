@@ -1,0 +1,19 @@
+import { daysBetween, toYmd } from './dates';
+import { useClock } from './hooks';
+
+export function OrbitalClock() {
+  const ms = useClock(1000);
+  const date = new Date(ms);
+  const start = new Date(date.getFullYear(), 0, 1).getTime();
+  const end = new Date(date.getFullYear() + 1, 0, 1).getTime();
+  const fractions = [date.getSeconds() / 60, (date.getMinutes() + date.getSeconds() / 60) / 60, (date.getHours() % 12 + date.getMinutes() / 60) / 12, (ms - start) / (end - start)];
+  const radii = [43, 59, 75, 91];
+  const time = date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  const days = daysBetween(toYmd(date), '2028-10-01');
+  return <section class="desk-orbit" aria-label={`Время ${time}, ${days} дней до 1 октября 2028`}>
+    <svg viewBox="0 0 220 220" aria-hidden="true">
+      {radii.map((r, i) => { const angle = (fractions[i]! * Math.PI * 2) - Math.PI / 2; return <g key={r}><circle cx="110" cy="110" r={r} fill="none" stroke="rgba(235,238,232,.22)" stroke-width=".8" stroke-dasharray="2 4" /><circle class="desk-orbit__dot" cx={110 + Math.cos(angle) * r} cy={110 + Math.sin(angle) * r} r={i === 0 ? 3 : 2.4} /></g>; })}
+    </svg>
+    <div class="desk-orbit__center"><strong>{time}</strong><span>{days} дн. до 01.10.28</span></div>
+  </section>;
+}

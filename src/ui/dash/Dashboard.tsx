@@ -1,0 +1,247 @@
+import { useCallback, useMemo } from 'preact/hooks';
+import { shortWindows } from '../../data/plan';
+import { quoteFor } from '../quotes';
+import { Balance } from './Balance';
+import type { CoversApi } from './covers';
+import type { UiApi } from './data';
+import { Dates } from './DatesCard';
+import { OrbitalClock } from './DeskWidgets';
+import { Banner } from './Banner';
+import { Air } from './Air';
+import { Pulse } from './Pulse';
+import { daysBetween, formatHeaderDate } from './dates';
+import { Flash } from './Flash';
+import { Inbox } from './Inbox';
+import type {
+  CalendarEvent,
+  CaptureKind,
+  CaptureResult,
+  DeadlineRow,
+  MoneyPort,
+  Ymd,
+} from './model';
+import { Now } from './Now';
+import {
+  addHabitItem,
+  addJpMinutes,
+  addTaskReturningId,
+  addWish,
+  answerCard,
+  appendInbox,
+  moveHabitItem,
+  removeHabitItem,
+  removeTask,
+  removeWish,
+  renameHabitItem,
+  toggleHabit,
+  toggleTask,
+} from './ops';
+import { QuickLine } from './QuickLineBar';
+import type { QuickParse } from './quickline';
+import { Rhythm } from './Rhythm';
+import { Tasks } from './Tasks';
+import { Week } from './Week';
+
+export interface DashboardProps {
+  readonly today: Ymd;
+  readonly nowMs: number;
+  readonly departure: Ymd;
+  readonly money: MoneyPort;
+  readonly ui: UiApi;
+  readonly covers: CoversApi;
+  readonly onNavigate: (path: string) => void;
+  readonly onOpenCapture: (kind: CaptureKind, day?: Ymd) => void;
+  readonly onNotify: (message: string, undo?: () => void) => void;
+}
+
+export function Dashboard({
+  today,
+  nowMs,
+  departure,
+  money,
+  ui,
+  covers,
+  onNavigate,
+  onOpenCapture,
+  onNotify,
+}: DashboardProps) {
+  const { data, set } = ui;
+
+  const pickDay = useCallback(
+    (day: Ymd): void => onOpenCapture(day > today ? 'todo' : 'shift', day),
+    [today, onOpenCapture],
+  );
+
+  const quick = useCallback(
+    async (parsed: QuickParse): Promise<CaptureResult> => {
+      let result: CaptureResult;
+      switch (parsed.kind) {
+        case 'shift':
+          result = await money.capture({
+            kind: 'shift',
+            day: today,
+            amountText: parsed.amountText,
+            hoursText: money.view.lastShift.hoursText,
+          });
+          break;
+        case 'expense':
+          result = await money.capture({
+            kind: 'expense',
+            day: today,
+            amountText: parsed.amountText,
+            category: parsed.category,
+            note: parsed.note,
+          });
+          break;
+        case 'link': {
+          const prevInbox = data.inbox;
+          appendInbox(set, parsed.text);
+          result = { ok: true, message: 'Ссылка добавлена в блокнот' };
+          onNotify(result.message, () => set('inbox', prevInbox));
+          return result;
+        }
+        case 'jp':
+          addJpMinutes(set, today, parsed.minutes);
+          result = { ok: true, message: `Японский: +${parsed.minutes} мин` };
+          onNotify(result.message, () => addJpMinutes(set, today, -parsed.minutes));
+          return result;
+        case 'wish': {
+          const wId = addWish(set, parsed.text, parsed.priceText);
+          result = { ok: true, message: 'Хотелка отправлена в карантин 72ч' };
+          onNotify(result.message, wId !== '' ? () => removeWish(set, wId) : undefined);
+          return result;
+        }
+        case 'task': {
+          const tId = addTaskReturningId(set, 'tasks', parsed.text, null);
+          result = { ok: true, message: 'Дело добавлено' };
+          onNotify(result.message, tId !== '' ? () => removeTask(set, 'tasks', tId) : undefined);
+          return result;
+        }
+        default:
+          return { ok: false, message: 'Не понял запись.' };
+      }
+      if (result.ok) {
+        const mvId = result.movementId;
+        const delFn = money.deleteMovement;
+        onNotify(
+          result.message,
+          mvId !== undefined && delFn !== undefined ? () => void delFn(mvId) : undefined,
+        );
+      }
+      return result;
+    },
+    [money, set, today, onNotify, data.inbox],
+  );
+
+  const windowDeadlines = useMemo<readonly DeadlineRow[]>(() => {
+    const studyRows: DeadlineRow[] = data.study.flatMap((t) =>
+      t.due !== null && !t.done ? [{ id: `st_${t.id}`, day: t.due, label: t.text }] : [],
+    );
+    const swRows: DeadlineRow[] = shortWindows
+      .filter((w) => w.start >= today && daysBetween(today, w.start) <= 90)
+      .map((w) => ({ id: w.id, day: w.start, label: w.title }));
+    return [...money.view.deadlines, ...studyRows, ...swRows].sort((a, b) =>
+      a.day.localeCompare(b.day),
+    );
+  }, [money.view.deadlines, data.study, today]);
+
+  const events = useMemo<readonly CalendarEvent[]>(
+    () => [
+      ...money.view.events,
+      ...data.tasks.flatMap<CalendarEvent>((t) =>
+        t.due !== null && !t.done ? [{ id: `task_${t.id}`, day: t.due, kind: 'task', label: t.text }] : [],
+      ),
+      ...data.study.flatMap<CalendarEvent>((t) =>
+        t.due !== null && !t.done ? [{ id: `study_${t.id}`, day: t.due, kind: 'deadline', label: t.text }] : [],
+      ),
+    ],
+    [money.view.events, data.tasks, data.study],
+  );
+
+  const dailyQuote = useMemo(() => quoteFor(daysBetween('2026-01-01', today)), [today]);
+
+  return (
+    <>
+      <Banner covers={covers} />
+
+      <div class="ds-wrap d-screen d-screen--home">
+        <header class="d-head">
+          <div class="d-head__left">
+            <h1 class="d-title">» — JP28 Dashboard —→</h1>
+            <p class="d-quote">{dailyQuote}</p>
+          </div>
+          <div class="d-head__meta">
+            <span>{formatHeaderDate(today)}</span>
+            <span class="d-num is-acc">{daysBetween(today, departure)} дн. до вылета</span>
+          </div>
+        </header>
+
+        <main class="d-main" id="d-top">
+          <div class="d-col desk-left">
+            <Air />
+            <OrbitalClock />
+            <Rhythm
+              today={today}
+              items={data.habitItems}
+              log={data.habits}
+              onToggle={(id) => toggleHabit(set, today, id)}
+              onAdd={(label) => {
+                addHabitItem(set, label);
+              }}
+              onRename={(id, label) => renameHabitItem(set, id, label)}
+              onRemove={(id) => removeHabitItem(set, id)}
+              onMove={(id, dir) => moveHabitItem(set, id, dir)}
+            />
+            <Dates
+              today={today}
+              nowMs={nowMs}
+              tasks={data.tasks}
+              deadlines={windowDeadlines}
+              wishes={data.wishes}
+              onRemoveWish={(id) => removeWish(set, id)}
+            />
+          </div>
+          <div class="d-col desk-center">
+            <QuickLine onSubmit={quick} />
+            <Tasks
+              mark="務"
+              title="Задачи"
+              placeholder="+ Дело и Enter"
+              className="d-tasks--main"
+              withDue={false}
+              today={today}
+              tasks={data.tasks}
+              onAdd={(text, due) => {
+                addTaskReturningId(set, 'tasks', text, due);
+              }}
+              onToggle={(id) => toggleTask(set, 'tasks', id)}
+              onRemove={(id) => removeTask(set, 'tasks', id)}
+            />
+            <Now today={today} ui={ui} deadlines={windowDeadlines} onNotify={(m) => onNotify(m)} />
+            <Week today={today} events={events} onPickDay={pickDay} />
+          </div>
+          <div class="d-col desk-right">
+            <Balance balance={money.view.balance} onCapture={(k) => onOpenCapture(k)} />
+            <Pulse data={data} money={money} onNavigate={onNavigate} />
+            <Flash
+              today={today}
+              doneToday={data.flashLog[today] ?? 0}
+              cards={data.cards}
+              onAnswer={(id, known) => answerCard(set, id, known, today)}
+              onOpenDeck={(deck) => onNavigate(deck === 'jp' ? 'japanese' : 'dotnet')}
+            />
+            <Inbox
+              value={data.inbox}
+              onChange={(next) => set('inbox', next)}
+              onToTask={(text) => {
+                addTaskReturningId(set, 'tasks', text, null);
+                onNotify('Перенесено в задачи');
+              }}
+              onOpenNotes={() => onNavigate('archive')}
+            />
+          </div>
+        </main>
+      </div>
+    </>
+  );
+}

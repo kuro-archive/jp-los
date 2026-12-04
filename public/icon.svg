@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#C89B6A" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#C89B6A" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#0F1411" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="amber" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#DFB889"/>
+      <stop offset="55%" stop-color="#C89B6A"/>
+      <stop offset="100%" stop-color="#A87B4C"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F2EEE6"/>
+      <stop offset="100%" stop-color="#E2DDD2"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Deep forest-graphite background (#0F1411) -->
+  <rect width="512" height="512" rx="108" fill="#0F1411"/>
+  <rect width="512" height="512" rx="108" fill="url(#glow)"/>
+
+  <!-- Hanko double amber seal frame (#C89B6A) -->
+  <rect x="64" y="64" width="384" height="384" rx="68" fill="none" stroke="url(#amber)" stroke-width="11" stroke-opacity="0.92"/>
+  <rect x="86" y="86" width="340" height="340" rx="50" fill="none" stroke="#C89B6A" stroke-width="3.5" stroke-opacity="0.46"/>
+
+  <!-- Subtle corner registration ticks -->
+  <path d="M116 108 H138 M108 116 V138 M396 108 H374 M404 116 V138 M116 404 H138 M108 396 V374 M396 404 H374 M404 396 V374"
+        stroke="#C89B6A" stroke-width="2.5" stroke-linecap="round" stroke-opacity="0.38"/>
+
+  <!-- Warm lamp seal dot -->
+  <circle cx="386" cy="126" r="8.5" fill="#C89B6A" opacity="0.9"/>
+
+  <!-- Vector calligraphy glyph 「静」 (Left 青 + Right 争) — zero font dependency -->
+  <g fill="none" stroke="url(#paper)" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Left radical 青 (top three horizontals + vertical stem) -->
+    <path d="M140 164 H240" stroke-width="14"/>
+    <path d="M148 196 H232" stroke-width="12.5"/>
+    <path d="M132 228 H248" stroke-width="14"/>
+    <path d="M190 140 V228" stroke-width="14.5"/>
+    <!-- Left radical 青 (bottom 月 enclosure) -->
+    <path d="M150 254 V372" stroke-width="13.5"/>
+    <path d="M150 254 H228 V364 Q228 378 212 376 L198 372" stroke-width="13.5"/>
+    <path d="M152 292 H226" stroke-width="11.5"/>
+    <path d="M152 328 H226" stroke-width="11.5"/>
+
+    <!-- Right radical 争 (top claw 爫) -->
+    <path d="M356 140 Q318 154 274 164" stroke-width="13.5"/>
+    <path d="M276 182 L288 206" stroke-width="11.5"/>
+    <path d="M316 176 L324 202" stroke-width="11.5"/>
+    <path d="M366 170 L346 206" stroke-width="12.5"/>
+
+    <!-- Right radical 争 (middle ヨ + central J-hook spine) -->
+    <path d="M270 224 H362 V298" stroke-width="13.5"/>
+    <path d="M262 260 H376" stroke-width="14"/>
+    <path d="M270 298 H358" stroke-width="13.5"/>
+    <path d="M318 224 V366 Q318 384 298 380 L280 373" stroke-width="15"/>
+  </g>
+</svg>

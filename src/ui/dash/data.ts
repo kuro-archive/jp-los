@@ -1,0 +1,942 @@
+import { useCallback, useMemo } from 'preact/hooks';
+import {
+  CAREER_LAUNCH_STEPS,
+  defaultLegendPassport,
+  defaultTechGaps,
+  type LegendPassport,
+} from '../../data/career';
+import {
+  defaultFlashcards,
+  type FlashcardBlockId,
+} from '../../data/dotnet';
+import {
+  defaultDebts,
+  type DebtScheduleItem,
+} from '../../data/finance';
+import {
+  defaultJpCards,
+  defaultJpStages,
+  type JpLink,
+} from '../../data/japanese';
+import {
+  defaultMilestones,
+  defaultPlanStages,
+  type MilestoneSeed,
+} from '../../data/plan';
+import {
+  defaultSubjects,
+  defaultTasks as defaultStudyTasks,
+} from '../../data/study';
+import type { AppState, DocRecord } from '../../domain/types';
+import {
+  colDocs,
+  diffList,
+  diffMap,
+  diffOne,
+  readList,
+  readMap,
+  readOne,
+  seedList,
+  seedOne,
+  type Guard,
+} from '../../store/docs';
+import {
+  deviceId,
+  getState,
+  putDocs,
+  useLiveState,
+  type Migration,
+} from '../../store/live';
+import type { SectionId, Ymd } from './model';
+import { kvGet } from './store';
+
+/* ---------- Типы всех синхронизируемых коллекций Life OS ---------- */
+
+export interface Task {
+  readonly id: string;
+  readonly text: string;
+  readonly done: boolean;
+  readonly due: Ymd | null;
+  /** Для задач учёбы — привязка к предмету/курсу. */
+  readonly subjectId?: string;
+}
+
+export interface StudySubject {
+  readonly id: string;
+  readonly title: string;
+  readonly tag: string;
+  readonly note: string;
+}
+
+export interface Step {
+  readonly id: string;
+  readonly text: string;
+  readonly done: boolean;
+  readonly tag?: string;
+  readonly guide?: string;
+}
+
+export interface ProjectStage {
+  readonly id: string;
+  readonly code: string;
+  readonly date: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly unlockRule?: string;
+  readonly steps: readonly Step[];
+}
+
+export interface Project {
+  readonly id: string;
+  readonly title: string;
+  /** Мастер-проект с этапами (например JP28) или плоский проект с шагами. */
+  readonly stages?: readonly ProjectStage[];
+  readonly steps: readonly Step[];
+  readonly archived?: boolean;
+}
+
+export type Milestone = MilestoneSeed;
+
+export interface Note {
+  readonly id: string;
+  readonly title: string;
+  readonly collection: string;
+  readonly body: string;
+  readonly updatedAt: number;
+  readonly archived?: boolean;
+}
+
+export interface ListEntry {
+  readonly id: string;
+  readonly text: string;
+  readonly meta: string;
+  readonly done: boolean;
+  readonly archived?: boolean;
+}
+
+export interface CustomList {
+  readonly id: string;
+  readonly title: string;
+  readonly icon: string;
+  readonly items: readonly ListEntry[];
+  readonly archived?: boolean;
+}
+
+export type DeckId = 'jp' | 'net';
+
+export interface Card {
+  readonly id: string;
+  readonly deck: DeckId;
+  readonly block?: FlashcardBlockId;
+  readonly front: string;
+  readonly back: string;
+  readonly known: boolean;
+  readonly seen: number;
+  /** SRS-коробка 0..5 и дата следующего показа. */
+  readonly box?: number;
+  readonly due?: Ymd | null;
+  readonly nextReviewAt?: Ymd | null;
+}
+
+export interface HabitItem {
+  readonly id: string;
+  readonly label: string;
+}
+
+export type JpSessionType = 'anki' | 'grammar' | 'reading' | 'listening';
+export type JpTypeLog = Readonly<Record<string, JpSessionType>>;
+export type FlashDoneLog = Readonly<Record<string, number>>;
+export type CodeReviewNotesLog = Readonly<Record<string, string>>;
+
+export interface Wish {
+  readonly id: string;
+  readonly text: string;
+  readonly priceText: string;
+  readonly startedAt: number;
+}
+
+export type Budget = 'm30' | 'h12' | 'h3';
+
+export interface TimerState {
+  readonly endsAt: number;
+  readonly totalMs: number;
+  readonly mode?: 'focus' | 'jp' | 'net';
+}
+
+export interface NowState {
+  readonly pinned: string | null;
+  readonly budget: Budget;
+  readonly timer: TimerState | null;
+}
+
+export type HabitLog = Readonly<Record<string, readonly string[]>>;
+export type FocusLog = Readonly<Record<string, number>>;
+/** Минуты японского по дням: 'YYYY-MM-DD' -> минуты. */
+export type JpHoursLog = Readonly<Record<string, number>>;
+
+export type DebtItem = DebtScheduleItem;
+
+export interface SimSettings {
+  readonly scenario: 'A' | 'B';
+  readonly monthlySaveRub: number;
+  readonly startMonths: number;
+  readonly fxRate: number;
+  readonly housing: '1k' | 'share';
+}
+
+export type CrmStage = 'lead' | 'applied' | 'hr' | 'tech' | 'offer' | 'rejected';
+
+export interface CrmRow {
+  readonly id: string;
+  readonly company: string;
+  readonly channel: string;
+  readonly salary: string;
+  readonly stage: CrmStage;
+  readonly note: string;
+  readonly updatedDay: Ymd;
+}
+
+export interface TechGap {
+  readonly id: string;
+  readonly text: string;
+  readonly done: boolean;
+  readonly inDeck?: boolean;
+}
+
+export interface CareerState {
+  readonly launchDone: readonly string[];
+  readonly trapsDone: readonly string[];
+  readonly whyDone: readonly string[];
+  readonly channelsCheckedDay: Ymd;
+  readonly channelsCheckedIds: readonly string[];
+  readonly ndflNetMonthly: number;
+}
+
+export interface JpStep {
+  readonly id: string;
+  readonly tag: string;
+  readonly mins: number;
+  readonly mobile: boolean;
+  readonly done: boolean;
+  readonly title: string;
+  readonly guide: string;
+  readonly links?: readonly JpLink[];
+}
+
+export interface JpStage {
+  readonly id: string;
+  readonly code: string;
+  readonly short: string;
+  readonly date: string;
+  readonly targetHours: number;
+  readonly title: string;
+  readonly summary: string;
+  readonly steps: readonly JpStep[];
+}
+
+export interface JpVocabState {
+  readonly words: number;
+  readonly kanji: number;
+  /** Ручная поправка базовых часов до ведения дневного лога (в минутах). */
+  readonly baseMinutes: number;
+}
+
+export interface UiData {
+  readonly tasks: readonly Task[];
+  readonly study: readonly Task[];
+  readonly studySubjects: readonly StudySubject[];
+  readonly projects: readonly Project[];
+  readonly milestones: readonly Milestone[];
+  readonly notes: readonly Note[];
+  readonly lists: readonly CustomList[];
+  readonly cards: readonly Card[];
+  readonly wishes: readonly Wish[];
+  readonly inbox: string;
+  readonly habitItems: readonly HabitItem[];
+  readonly habits: HabitLog;
+  readonly focus: FocusLog;
+  readonly now: NowState;
+  readonly debts: readonly DebtItem[];
+  readonly bnplLocks: readonly string[];
+  readonly sim: SimSettings;
+  readonly codeReviewDone: readonly string[];
+  readonly codeReviewNotes: CodeReviewNotesLog;
+  readonly unlockedStages: readonly string[];
+  readonly crm: readonly CrmRow[];
+  readonly techGaps: readonly TechGap[];
+  readonly legend: LegendPassport;
+  readonly career: CareerState;
+  readonly jpLog: JpHoursLog;
+  readonly jpTypeLog: JpTypeLog;
+  readonly jpVocab: JpVocabState;
+  readonly jpStages: readonly JpStage[];
+  readonly flashLog: FlashDoneLog;
+}
+
+export type Setter = <K extends keyof UiData>(
+  key: K,
+  next: UiData[K] | ((prev: UiData[K]) => UiData[K]),
+) => void;
+
+export interface UiApi {
+  readonly data: UiData;
+  readonly set: Setter;
+}
+
+/* ---------- Начальные сиды из реальных данных JP28 ---------- */
+
+export const DEFAULT_CARDS: readonly Card[] = [
+  ...defaultJpCards.map<Card>((c) => ({
+    id: c.id,
+    deck: 'jp',
+    front: c.front,
+    back: c.back,
+    known: false,
+    seen: 0,
+    box: 0,
+    due: null,
+  })),
+  ...defaultFlashcards.map<Card>((c) => ({
+    id: c.id,
+    deck: 'net',
+    block: c.b,
+    front: c.q,
+    back: c.a,
+    known: false,
+    seen: 0,
+    box: 0,
+    due: null,
+  })),
+];
+
+export const DEFAULT_STUDY_TASKS: readonly Task[] = defaultStudyTasks.map((t) => ({
+  id: t.id,
+  text: t.title,
+  done: t.done,
+  due: t.due,
+  subjectId: t.subjectId,
+}));
+
+export const DEFAULT_STUDY_SUBJECTS: readonly StudySubject[] = [...defaultSubjects];
+
+export const DEFAULT_JP28_PROJECT: Project = {
+  id: 'proj_jp28_master',
+  title: 'Мастер-план JP28 · Вылет до 01.10.2028',
+  archived: false,
+  steps: [],
+  stages: defaultPlanStages.map((st) => ({
+    id: `pst_${st.code}`,
+    code: st.code,
+    date: st.date,
+    title: st.title,
+    summary: st.summary,
+    unlockRule: st.unlockRule,
+    steps: st.steps.map((s) => ({
+      id: s.id,
+      text: s.title,
+      done: s.done,
+      tag: s.tag,
+      guide: s.guide,
+    })),
+  })),
+};
+
+export const DEFAULT_JP_STAGES: readonly JpStage[] = defaultJpStages.map((st) => ({
+  id: `jpst_${st.code}`,
+  code: st.code,
+  short: st.short,
+  date: st.date,
+  targetHours: st.targetHours,
+  title: st.title,
+  summary: st.summary,
+  steps: st.steps.map((s) => ({
+    id: s.id,
+    tag: s.tag,
+    mins: s.mins,
+    mobile: s.mobile,
+    done: s.done,
+    title: s.title,
+    guide: s.guide,
+    links: s.links,
+  })),
+}));
+
+export const DEFAULT_LISTS: readonly CustomList[] = [
+  {
+    id: 'list_books',
+    title: 'Книги и учебники',
+    icon: '本',
+    items: [
+      { id: 'li_b1', text: 'Genki I (3rd Edition)', meta: 'N5 грамматика', done: false },
+      { id: 'li_b2', text: 'Genki II (3rd Edition)', meta: 'N4 база CoE', done: false },
+      { id: 'li_b3', text: 'Quartet I', meta: 'Переход к N3', done: false },
+      { id: 'li_b4', text: 'CLR via C# / Pro .NET Memory Management', meta: 'Блок 1 CLR/GC', done: false },
+    ],
+  },
+  {
+    id: 'list_pack_jp',
+    title: 'Сбор чемодана и документов в Японию',
+    icon: '旅',
+    items: [
+      { id: 'li_p1', text: '2 загранпаспорта РФ + сканы в облаке', meta: 'Документы', done: false },
+      { id: 'li_p2', text: 'Оригинал диплома СПО + апостиль / перевод', meta: 'Виза', done: false },
+      { id: 'li_p3', text: 'Сертификаты JLPT N5 / N4 и ITPEC FE', meta: 'CoE / 技人国', done: false },
+      { id: 'li_p4', text: 'Нотариальная доверенность в РФ', meta: 'Юр. щит', done: false },
+    ],
+  },
+  {
+    id: 'list_games',
+    title: 'Отдых · Switch / New 3DS LL',
+    icon: '遊',
+    items: [
+      { id: 'li_g1', text: 'Игры на японском после N4 (визуальные новеллы / JRPG)', meta: 'Практика чтения', done: false },
+    ],
+  },
+];
+
+export const DEFAULT_SIM: SimSettings = {
+  scenario: 'B',
+  monthlySaveRub: 185_000,
+  startMonths: 18,
+  fxRate: 0.75,
+  housing: '1k',
+};
+
+export const DEFAULT_CAREER: CareerState = {
+  launchDone: [],
+  trapsDone: [],
+  whyDone: [],
+  channelsCheckedDay: '2026-12-01',
+  channelsCheckedIds: [],
+  ndflNetMonthly: 220_000,
+};
+
+export const DEFAULT_HABIT_ITEMS: readonly HabitItem[] = [
+  { id: 'jp', label: 'Японский' },
+  { id: 'net', label: 'Карточки .NET' },
+  { id: 'code', label: 'Код руками' },
+];
+
+export const DEFAULT_JP_VOCAB: JpVocabState = {
+  words: 0,
+  kanji: 0,
+  baseMinutes: 0,
+};
+
+export const EMPTY_DATA: UiData = {
+  tasks: [],
+  study: DEFAULT_STUDY_TASKS,
+  studySubjects: DEFAULT_STUDY_SUBJECTS,
+  projects: [DEFAULT_JP28_PROJECT],
+  milestones: [...defaultMilestones],
+  notes: [],
+  lists: DEFAULT_LISTS,
+  cards: DEFAULT_CARDS,
+  wishes: [],
+  inbox: '',
+  habitItems: DEFAULT_HABIT_ITEMS,
+  habits: {},
+  focus: {},
+  now: { pinned: null, budget: 'h12', timer: null },
+  debts: [...defaultDebts],
+  bnplLocks: [],
+  sim: DEFAULT_SIM,
+  codeReviewDone: [],
+  codeReviewNotes: {},
+  unlockedStages: [],
+  crm: [],
+  techGaps: [...defaultTechGaps],
+  legend: defaultLegendPassport,
+  career: DEFAULT_CAREER,
+  jpLog: {},
+  jpTypeLog: {},
+  jpVocab: DEFAULT_JP_VOCAB,
+  jpStages: DEFAULT_JP_STAGES,
+  flashLog: {},
+};
+
+/* ---------- Guard-функции для чтения из AppState.docs ---------- */
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === 'string';
+const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isStrArr = (v: unknown): v is readonly string[] => Array.isArray(v) && v.every(isStr);
+
+const isTask: Guard<Task> = (v): v is Task =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['text']) &&
+  isBool(v['done']) &&
+  (v['due'] === null || isStr(v['due']));
+
+const isStudySubject: Guard<StudySubject> = (v): v is StudySubject =>
+  isObj(v) && isStr(v['id']) && isStr(v['title']) && isStr(v['tag']) && isStr(v['note']);
+
+const isStep: Guard<Step> = (v): v is Step =>
+  isObj(v) && isStr(v['id']) && isStr(v['text']) && isBool(v['done']);
+
+const isProjectStage: Guard<ProjectStage> = (v): v is ProjectStage =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['code']) &&
+  isStr(v['title']) &&
+  Array.isArray(v['steps']) &&
+  v['steps'].every(isStep);
+
+const isProject: Guard<Project> = (v): v is Project =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['title']) &&
+  Array.isArray(v['steps']) &&
+  v['steps'].every(isStep) &&
+  (v['stages'] === undefined || (Array.isArray(v['stages']) && v['stages'].every(isProjectStage)));
+
+const isMilestone: Guard<Milestone> = (v): v is Milestone =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['code']) &&
+  isStr(v['title']) &&
+  isBool(v['done']) &&
+  isStr(v['date']);
+
+const isNote: Guard<Note> = (v): v is Note =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['title']) &&
+  isStr(v['collection']) &&
+  isStr(v['body']) &&
+  isNum(v['updatedAt']);
+
+const isListEntry: Guard<ListEntry> = (v): v is ListEntry =>
+  isObj(v) && isStr(v['id']) && isStr(v['text']) && isStr(v['meta']) && isBool(v['done']);
+
+const isCustomList: Guard<CustomList> = (v): v is CustomList =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['title']) &&
+  isStr(v['icon']) &&
+  Array.isArray(v['items']) &&
+  v['items'].every(isListEntry);
+
+const isCard: Guard<Card> = (v): v is Card =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  (v['deck'] === 'jp' || v['deck'] === 'net') &&
+  isStr(v['front']) &&
+  isStr(v['back']) &&
+  isBool(v['known']) &&
+  isNum(v['seen']);
+
+const isWish: Guard<Wish> = (v): v is Wish =>
+  isObj(v) && isStr(v['id']) && isStr(v['text']) && isStr(v['priceText']) && isNum(v['startedAt']);
+
+const isTimer = (v: unknown): v is TimerState =>
+  isObj(v) && isNum(v['endsAt']) && isNum(v['totalMs']);
+
+const isNow: Guard<NowState> = (v): v is NowState =>
+  isObj(v) &&
+  (v['pinned'] === null || isStr(v['pinned'])) &&
+  (v['budget'] === 'm30' || v['budget'] === 'h12' || v['budget'] === 'h3') &&
+  (v['timer'] === null || isTimer(v['timer']));
+
+const isDebtItem: Guard<DebtItem> = (v): v is DebtItem =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['title']) &&
+  isStr(v['deadlineLabel']) &&
+  isStr(v['due']) &&
+  isNum(v['amtMinor']) &&
+  isBool(v['paid']);
+
+const isSimSettings: Guard<SimSettings> = (v): v is SimSettings =>
+  isObj(v) &&
+  (v['scenario'] === 'A' || v['scenario'] === 'B') &&
+  isNum(v['monthlySaveRub']) &&
+  isNum(v['startMonths']) &&
+  isNum(v['fxRate']) &&
+  (v['housing'] === '1k' || v['housing'] === 'share');
+
+const isCrmRow: Guard<CrmRow> = (v): v is CrmRow =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['company']) &&
+  isStr(v['channel']) &&
+  isStr(v['salary']) &&
+  isStr(v['stage']) &&
+  isStr(v['note']) &&
+  isStr(v['updatedDay']);
+
+const isTechGap: Guard<TechGap> = (v): v is TechGap =>
+  isObj(v) && isStr(v['id']) && isStr(v['text']) && isBool(v['done']);
+
+const isLegend: Guard<LegendPassport> = (v): v is LegendPassport =>
+  isObj(v) &&
+  isStr(v['arch']) &&
+  isStr(v['inc']) &&
+  isStr(v['cicd']) &&
+  isStr(v['load']) &&
+  isStr(v['trick']);
+
+const isCareer: Guard<CareerState> = (v): v is CareerState =>
+  isObj(v) &&
+  isStrArr(v['launchDone']) &&
+  isStrArr(v['trapsDone']) &&
+  isStrArr(v['whyDone']) &&
+  isStr(v['channelsCheckedDay']) &&
+  isStrArr(v['channelsCheckedIds']) &&
+  isNum(v['ndflNetMonthly']);
+
+const isJpStep: Guard<JpStep> = (v): v is JpStep =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['tag']) &&
+  isNum(v['mins']) &&
+  isBool(v['mobile']) &&
+  isBool(v['done']) &&
+  isStr(v['title']) &&
+  isStr(v['guide']);
+
+const isJpStage: Guard<JpStage> = (v): v is JpStage =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['code']) &&
+  isStr(v['short']) &&
+  isStr(v['date']) &&
+  isNum(v['targetHours']) &&
+  isStr(v['title']) &&
+  isStr(v['summary']) &&
+  Array.isArray(v['steps']) &&
+  v['steps'].every(isJpStep);
+
+const isJpVocab: Guard<JpVocabState> = (v): v is JpVocabState =>
+  isObj(v) && isNum(v['words']) && isNum(v['kanji']) && isNum(v['baseMinutes']);
+
+const isHabitItem: Guard<HabitItem> = (v): v is HabitItem =>
+  isObj(v) && isStr(v['id']) && isStr(v['label']);
+
+const isHabitItemList: Guard<readonly HabitItem[]> = (v): v is readonly HabitItem[] =>
+  Array.isArray(v) && v.every(isHabitItem);
+
+const isJpSessionType: Guard<JpSessionType> = (v): v is JpSessionType =>
+  v === 'anki' || v === 'grammar' || v === 'reading' || v === 'listening';
+
+/* ---------- Чтение UiData из единого AppState ---------- */
+
+export function readUiData(state: AppState): UiData {
+  return {
+    tasks: readList(state, 'tasks', isTask),
+    study: readList(state, 'study', isTask),
+    studySubjects: readList(state, 'studySubjects', isStudySubject),
+    projects: readList(state, 'projects', isProject),
+    milestones: readList(state, 'milestones', isMilestone),
+    notes: readList(state, 'notes', isNote),
+    lists: readList(state, 'lists', isCustomList),
+    cards: readList(state, 'cards', isCard),
+    wishes: readList(state, 'wishes', isWish),
+    inbox: readOne(state, 'inbox', isStr, ''),
+    habitItems: readOne(state, 'habitItems', isHabitItemList, DEFAULT_HABIT_ITEMS),
+    habits: readMap(state, 'habits', isStrArr),
+    focus: readMap(state, 'focus', isNum),
+    now: readOne(state, 'now', isNow, EMPTY_DATA.now),
+    debts: readList(state, 'debts', isDebtItem).sort(
+      (a, b) => a.due.localeCompare(b.due) || a.id.localeCompare(b.id),
+    ),
+    bnplLocks: readOne(state, 'bnplLocks', isStrArr, []),
+    sim: readOne(state, 'sim', isSimSettings, DEFAULT_SIM),
+    codeReviewDone: readOne(state, 'codeReviewDone', isStrArr, []),
+    codeReviewNotes: readMap(state, 'codeReviewNotes', isStr),
+    unlockedStages: readOne(state, 'unlockedStages', isStrArr, []),
+    crm: readList(state, 'crm', isCrmRow),
+    techGaps: readList(state, 'techGaps', isTechGap),
+    legend: readOne(state, 'legend', isLegend, defaultLegendPassport),
+    career: readOne(state, 'career', isCareer, DEFAULT_CAREER),
+    jpLog: readMap(state, 'jpLog', isNum),
+    jpTypeLog: readMap(state, 'jpTypeLog', isJpSessionType),
+    jpVocab: readOne(state, 'jpVocab', isJpVocab, DEFAULT_JP_VOCAB),
+    jpStages: readList(state, 'jpStages', isJpStage),
+    flashLog: readMap(state, 'flashLog', isNum),
+  };
+}
+
+export function computeUiDiff<K extends keyof UiData>(
+  state: AppState,
+  key: K,
+  value: UiData[K],
+  by: string,
+): DocRecord[] {
+  switch (key) {
+    case 'tasks':
+      return diffList(state, 'tasks', value as UiData['tasks'], by);
+    case 'study':
+      return diffList(state, 'study', value as UiData['study'], by);
+    case 'studySubjects':
+      return diffList(state, 'studySubjects', value as UiData['studySubjects'], by);
+    case 'projects':
+      return diffList(state, 'projects', value as UiData['projects'], by);
+    case 'milestones':
+      return diffList(state, 'milestones', value as UiData['milestones'], by);
+    case 'notes':
+      return diffList(state, 'notes', value as UiData['notes'], by);
+    case 'lists':
+      return diffList(state, 'lists', value as UiData['lists'], by);
+    case 'cards':
+      return diffList(state, 'cards', value as UiData['cards'], by);
+    case 'wishes':
+      return diffList(state, 'wishes', value as UiData['wishes'], by);
+    case 'inbox':
+      return diffOne(state, 'inbox', value as UiData['inbox'], by);
+    case 'habitItems':
+      return diffOne(state, 'habitItems', value as UiData['habitItems'], by);
+    case 'habits':
+      return diffMap(state, 'habits', value as UiData['habits'], by);
+    case 'focus':
+      return diffMap(state, 'focus', value as UiData['focus'], by);
+    case 'now':
+      return diffOne(state, 'now', value as UiData['now'], by);
+    case 'debts':
+      return diffList(state, 'debts', value as UiData['debts'], by);
+    case 'bnplLocks':
+      return diffOne(state, 'bnplLocks', value as UiData['bnplLocks'], by);
+    case 'sim':
+      return diffOne(state, 'sim', value as UiData['sim'], by);
+    case 'codeReviewDone':
+      return diffOne(state, 'codeReviewDone', value as UiData['codeReviewDone'], by);
+    case 'codeReviewNotes':
+      return diffMap(state, 'codeReviewNotes', value as UiData['codeReviewNotes'], by);
+    case 'unlockedStages':
+      return diffOne(state, 'unlockedStages', value as UiData['unlockedStages'], by);
+    case 'crm':
+      return diffList(state, 'crm', value as UiData['crm'], by);
+    case 'techGaps':
+      return diffList(state, 'techGaps', value as UiData['techGaps'], by);
+    case 'legend':
+      return diffOne(state, 'legend', value as UiData['legend'], by);
+    case 'career':
+      return diffOne(state, 'career', value as UiData['career'], by);
+    case 'jpLog':
+      return diffMap(state, 'jpLog', value as UiData['jpLog'], by);
+    case 'jpTypeLog':
+      return diffMap(state, 'jpTypeLog', value as UiData['jpTypeLog'], by);
+    case 'jpVocab':
+      return diffOne(state, 'jpVocab', value as UiData['jpVocab'], by);
+    case 'jpStages':
+      return diffList(state, 'jpStages', value as UiData['jpStages'], by);
+    case 'flashLog':
+      return diffMap(state, 'flashLog', value as UiData['flashLog'], by);
+  }
+}
+
+/* ---------- Миграция из старой локальной kv-базы и начальный seed ---------- */
+
+const migrateLegacyKv: Migration = async (state) => {
+  const out: DocRecord[] = [];
+  const by = deviceId();
+
+  const takeList = async <T extends { readonly id: string }>(
+    col: string,
+    guard: Guard<T>,
+  ): Promise<void> => {
+    if (colDocs(state, col).length > 0) return;
+    const raw = await kvGet(col).catch(() => undefined);
+    if (Array.isArray(raw) && raw.length > 0 && raw.every(guard)) {
+      out.push(...diffList(state, col, raw, by));
+    }
+  };
+
+  await takeList('tasks', isTask);
+  await takeList('study', isTask);
+  await takeList('projects', isProject);
+  await takeList('notes', isNote);
+  await takeList('wishes', isWish);
+
+  if (colDocs(state, 'cards').length === 0) {
+    const rawCards = await kvGet('cards').catch(() => undefined);
+    if (Array.isArray(rawCards) && rawCards.every(isCard)) {
+      const userCards = rawCards.filter((c) => !c.id.startsWith('seed_net_'));
+      if (userCards.length > 0) out.push(...diffList(state, 'cards', userCards, by));
+    }
+  }
+
+  if (colDocs(state, 'inbox').length === 0) {
+    const rawInbox = await kvGet('inbox').catch(() => undefined);
+    if (isStr(rawInbox) && rawInbox.trim() !== '') {
+      out.push(...diffOne(state, 'inbox', rawInbox, by));
+    }
+  }
+
+  if (colDocs(state, 'habits').length === 0) {
+    const rawHabits = await kvGet('habits').catch(() => undefined);
+    if (isObj(rawHabits)) {
+      const clean: Record<string, readonly string[]> = {};
+      for (const [k, v] of Object.entries(rawHabits)) if (isStrArr(v)) clean[k] = v;
+      if (Object.keys(clean).length > 0) out.push(...diffMap(state, 'habits', clean, by));
+    }
+  }
+
+  if (colDocs(state, 'focus').length === 0) {
+    const rawFocus = await kvGet('focus').catch(() => undefined);
+    if (isObj(rawFocus)) {
+      const clean: Record<string, number> = {};
+      for (const [k, v] of Object.entries(rawFocus)) if (isNum(v)) clean[k] = v;
+      if (Object.keys(clean).length > 0) out.push(...diffMap(state, 'focus', clean, by));
+    }
+  }
+
+  if (colDocs(state, 'now').length === 0) {
+    const rawNow = await kvGet('now').catch(() => undefined);
+    if (isNow(rawNow)) out.push(...diffOne(state, 'now', rawNow, by));
+  }
+
+  return out;
+};
+
+const seedAllCollections: Migration = async (state) => {
+  const by = 'seed';
+  return [
+    ...seedList(state, 'cards', DEFAULT_CARDS, by),
+    ...seedList(state, 'debts', defaultDebts, by),
+    ...seedList(state, 'studySubjects', DEFAULT_STUDY_SUBJECTS, by),
+    ...seedList(state, 'study', DEFAULT_STUDY_TASKS, by),
+    ...seedList(state, 'projects', [DEFAULT_JP28_PROJECT], by),
+    ...seedList(state, 'milestones', defaultMilestones, by),
+    ...seedList(state, 'lists', DEFAULT_LISTS, by),
+    ...seedList(state, 'techGaps', defaultTechGaps, by),
+    ...seedList(state, 'jpStages', DEFAULT_JP_STAGES, by),
+    ...seedOne(state, 'legend', defaultLegendPassport, by),
+    ...seedOne(state, 'career', DEFAULT_CAREER, by),
+    ...seedOne(state, 'sim', DEFAULT_SIM, by),
+    ...seedOne(state, 'jpVocab', DEFAULT_JP_VOCAB, by),
+    ...seedOne(state, 'habitItems', DEFAULT_HABIT_ITEMS, by),
+  ];
+};
+
+export const UI_MIGRATIONS: readonly Migration[] = [migrateLegacyKv, seedAllCollections];
+
+function resolveNext<T>(next: T | ((prev: T) => T), prev: T): T {
+  return typeof next === 'function' ? (next as (prev: T) => T)(prev) : next;
+}
+
+/** Единый реактивный хук поверх live AppState (все правки идут в IndexedDB + Gist-автосинк). */
+export function useUiData(): UiApi | null {
+  const state = useLiveState();
+
+  const data = useMemo(() => (state === null ? null : readUiData(state)), [state]);
+
+  const set = useCallback<Setter>((key, next) => {
+    const curState = getState();
+    if (curState === null) return;
+    const curData = readUiData(curState);
+    const nextVal = resolveNext<UiData[typeof key]>(next, curData[key]);
+    const records = computeUiDiff(curState, key, nextVal, deviceId());
+    if (records.length > 0) void putDocs(records);
+  }, []);
+
+  return useMemo(() => (data === null ? null : { data, set }), [data, set]);
+}
+
+/* ---------- Выборки и живые счётчики для главной ---------- */
+
+export function openTasksSorted(tasks: readonly Task[]): Task[] {
+  return tasks
+    .filter((t) => !t.done)
+    .sort((a, b) => (a.due ?? '9999-99-99').localeCompare(b.due ?? '9999-99-99'));
+}
+
+/** Сначала карточки к повтору по SRS (nextReviewAt/due <= today) или невыученные с наименьшим числом показов. */
+export function pickCard(cards: readonly Card[], today?: Ymd): Card | null {
+  const dueOf = (c: Card): Ymd | null => c.nextReviewAt ?? c.due ?? null;
+  const duePool =
+    today !== undefined
+      ? cards.filter((c) => {
+          const d = dueOf(c);
+          return !c.known || (d !== null && d <= today);
+        })
+      : cards.filter((c) => !c.known);
+  const source = duePool.length > 0 ? duePool : cards;
+  let best: Card | null = null;
+  for (const card of source) {
+    if (best === null) {
+      best = card;
+      continue;
+    }
+    const bestDue = dueOf(best);
+    const cardDue = dueOf(card);
+    if (today !== undefined) {
+      const bestReady = !best.known || (bestDue !== null && bestDue <= today) ? 0 : 1;
+      const cardReady = !card.known || (cardDue !== null && cardDue <= today) ? 0 : 1;
+      if (cardReady !== bestReady) {
+        if (cardReady < bestReady) best = card;
+        continue;
+      }
+    }
+    const bestKnown = best.known ? 1 : 0;
+    const cardKnown = card.known ? 1 : 0;
+    if (cardKnown !== bestKnown) {
+      if (cardKnown < bestKnown) best = card;
+      continue;
+    }
+    if (card.seen < best.seen) best = card;
+  }
+  return best;
+}
+
+export function plural(n: number, one: string, few: string, many: string): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+export function totalJpHours(data: UiData): number {
+  const logMinutes = Object.values(data.jpLog).reduce((sum, m) => sum + (Number.isFinite(m) ? m : 0), 0);
+  const totalMins = Math.max(0, data.jpVocab.baseMinutes + logMinutes);
+  return Math.round((totalMins / 60) * 10) / 10;
+}
+
+export function projectStepsCount(p: Project): { readonly done: number; readonly total: number } {
+  const stageSteps = (p.stages ?? []).flatMap((s) => s.steps);
+  const all = [...stageSteps, ...p.steps];
+  return {
+    done: all.filter((s) => s.done).length,
+    total: all.length,
+  };
+}
+
+export function buildCounters(data: UiData, financeLabel: string): Record<SectionId, string> {
+  const netCards = data.cards.filter((c) => c.deck === 'net');
+  const netKnown = netCards.filter((c) => c.known).length;
+  const crDone = data.codeReviewDone.length;
+  const launchDone = data.career.launchDone.length;
+
+  const jpHrs = totalJpHours(data);
+  const jpStepsAll = data.jpStages.flatMap((s) => s.steps);
+  const jpStepsDone = jpStepsAll.filter((s) => s.done).length;
+
+  const activeProjects = data.projects.filter((p) => !p.archived);
+  const pCounts = activeProjects.reduce(
+    (acc, p) => {
+      const c = projectStepsCount(p);
+      return { done: acc.done + c.done, total: acc.total + c.total };
+    },
+    { done: 0, total: 0 },
+  );
+  const milestonesDone = data.milestones.filter((m) => m.done).length;
+
+  const studyOpen = data.study.filter((t) => !t.done).length;
+  const studyDone = data.study.length - studyOpen;
+
+  const activeNotes = data.notes.filter((n) => !n.archived);
+  const activeLists = data.lists.filter((l) => !l.archived);
+
+  return {
+    finance: financeLabel,
+    dotnet: `${netKnown}/${netCards.length} карт · CR ${crDone}/16 · штаб ${launchDone}/${CAREER_LAUNCH_STEPS.length}`,
+    japanese: `${jpHrs} ч / 950 ч · шаги ${jpStepsDone}/${jpStepsAll.length} · ${data.jpVocab.words} сл.`,
+    projects: `${pCounts.done}/${pCounts.total} шагов · вехи ${milestonesDone}/${data.milestones.length}`,
+    study: `${data.studySubjects.length} курса · ${studyOpen} в работе · ${studyDone} сдано`,
+    archive: `${activeLists.length} ${plural(activeLists.length, 'список', 'списка', 'списков')} · ${activeNotes.length} ${plural(activeNotes.length, 'заметка', 'заметки', 'заметок')}`,
+  };
+}

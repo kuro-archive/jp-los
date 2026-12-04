@@ -1,0 +1,1009 @@
+import type { FlashcardBlockId } from '../../data/dotnet';
+import type { LegendPassport } from '../../data/career';
+import { parseJpAnkiDeck, parseNetAnkiDeck } from './ankiImport';
+import type {
+  Card,
+  CareerState,
+  CrmRow,
+  CrmStage,
+  DeckId,
+  HabitItem,
+  JpSessionType,
+  JpVocabState,
+  Note,
+  NowState,
+  Project,
+  Setter,
+  SimSettings,
+  StudySubject,
+  Task,
+} from './data';
+import { addDays } from './dates';
+import type { Ymd } from './model';
+
+export type TaskList = 'tasks' | 'study';
+
+/** Уникальный id. randomUUID есть только в защищённом контексте, поэтому запасной вариант для http по IP. */
+export function newId(prefix: string): string {
+  const uuid =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}_${uuid}`;
+}
+
+/* ---------- задачи ---------- */
+
+export function addTask(
+  set: Setter,
+  list: TaskList,
+  text: string,
+  due: Ymd | null,
+  subjectId?: string,
+): void {
+  const clean = text.trim();
+  if (clean === '') return;
+  const task: Task = {
+    id: newId('task'),
+    text: clean,
+    done: false,
+    due,
+    ...(subjectId !== undefined ? { subjectId } : {}),
+  };
+  set(list, (prev) => [...prev, task]);
+}
+
+export function addTaskReturningId(
+  set: Setter,
+  list: TaskList,
+  text: string,
+  due: Ymd | null,
+  subjectId?: string,
+): string {
+  const clean = text.trim();
+  if (clean === '') return '';
+  const id = newId('task');
+  const task: Task = {
+    id,
+    text: clean,
+    done: false,
+    due,
+    ...(subjectId !== undefined ? { subjectId } : {}),
+  };
+  set(list, (prev) => [...prev, task]);
+  return id;
+}
+
+export function toggleTask(set: Setter, list: TaskList, id: string): void {
+  set(list, (prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+}
+
+export function updateTask(
+  set: Setter,
+  list: TaskList,
+  id: string,
+  patch: Partial<Pick<Task, 'text' | 'due' | 'subjectId'>>,
+): void {
+  set(list, (prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+}
+
+export function removeTask(set: Setter, list: TaskList, id: string): void {
+  set(list, (prev) => prev.filter((t) => t.id !== id));
+  if (list === 'tasks') {
+    set('now', (prev) => (prev.pinned === id ? { ...prev, pinned: null } : prev));
+  }
+}
+
+/* ---------- предметы учёбы ---------- */
+
+export function addSubject(set: Setter, title: string, tag: string, note: string): string {
+  const clean = title.trim();
+  if (clean === '') return '';
+  const id = newId('subj');
+  const item: StudySubject = {
+    id,
+    title: clean,
+    tag: tag.trim() || 'КУРС',
+    note: note.trim(),
+  };
+  set('studySubjects', (prev) => [...prev, item]);
+  return id;
+}
+
+export function updateSubject(
+  set: Setter,
+  id: string,
+  patch: Partial<Omit<StudySubject, 'id'>>,
+): void {
+  set('studySubjects', (prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+}
+
+export function removeSubject(set: Setter, id: string): void {
+  set('studySubjects', (prev) => prev.filter((s) => s.id !== id));
+  set('study', (prev) =>
+    prev.map((t) => (t.subjectId === id ? { ...t, subjectId: undefined } : t)),
+  );
+}
+
+/* ---------- блокнот ---------- */
+
+export function appendInbox(set: Setter, text: string): void {
+  const clean = text.trim();
+  if (clean === '') return;
+  set('inbox', (prev) => (prev.trim() === '' ? clean : `${prev.replace(/\s+$/, '')}\n${clean}`));
+}
+
+/* ---------- хотелки ---------- */
+
+export function addWish(set: Setter, text: string, priceText: string): string {
+  const clean = text.trim();
+  if (clean === '') return '';
+  const id = newId('wish');
+  set('wishes', (prev) => [
+    ...prev,
+    { id, text: clean, priceText: priceText.trim(), startedAt: Date.now() },
+  ]);
+  return id;
+}
+
+export function removeWish(set: Setter, id: string): void {
+  set('wishes', (prev) => prev.filter((w) => w.id !== id));
+}
+
+/* ---------- ритм дня, фокус и часы японского ---------- */
+
+const KEEP_DAYS = 180;
+
+export function addHabitItem(set: Setter, label: string): string {
+  const clean = label.trim();
+  if (clean === '') return '';
+  const id = newId('hb');
+  set('habitItems', (prev) => [...prev, { id, label: clean }]);
+  return id;
+}
+
+export function renameHabitItem(set: Setter, id: string, label: string): void {
+  const clean = label.trim();
+  if (clean === '') return;
+  set('habitItems', (prev) =>
+    prev.map((h) => (h.id === id ? { ...h, label: clean } : h)),
+  );
+}
+
+export function removeHabitItem(set: Setter, id: string): void {
+  set('habitItems', (prev) => prev.filter((h) => h.id !== id));
+}
+
+export function moveHabitItem(set: Setter, id: string, dir: -1 | 1): void {
+  set('habitItems', (prev) => {
+    const idx = prev.findIndex((h) => h.id === id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= prev.length) return prev;
+    const copy: HabitItem[] = [...prev];
+    const a = copy[idx]!;
+    const b = copy[target]!;
+    copy[idx] = b;
+    copy[target] = a;
+    return copy;
+  });
+}
+
+export function markHabitDone(set: Setter, today: Ymd, id: string): void {
+  set('habits', (prev) => {
+    const list = prev[today] ?? [];
+    if (list.includes(id)) return prev;
+    return { ...prev, [today]: [...list, id] };
+  });
+}
+
+export function toggleHabit(set: Setter, today: Ymd, id: string): void {
+  set('habits', (prev) => {
+    const list = prev[today] ?? [];
+    const nextList = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+    const cutoff = addDays(today, -KEEP_DAYS);
+    const kept: Record<string, readonly string[]> = {};
+    for (const [day, ids] of Object.entries(prev)) {
+      if (day >= cutoff) kept[day] = ids;
+    }
+    kept[today] = nextList;
+    return kept;
+  });
+}
+
+export function addFocus(
+  set: Setter,
+  today: Ymd,
+  minutes: number,
+  mode: 'focus' | 'jp' | 'net' = 'focus',
+): void {
+  if (!Number.isFinite(minutes) || minutes <= 0) return;
+  set('focus', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + minutes }));
+  if (mode === 'jp') {
+    addJpMinutes(set, today, minutes);
+  } else if (mode === 'net') {
+    markHabitDone(set, today, 'code');
+  }
+}
+
+export function addJpMinutes(
+  set: Setter,
+  day: Ymd,
+  deltaMinutes: number,
+  sessionType?: JpSessionType,
+): void {
+  if (!Number.isFinite(deltaMinutes) || deltaMinutes === 0) return;
+  set('jpLog', (prev) => {
+    const nextVal = Math.max(0, (prev[day] ?? 0) + Math.round(deltaMinutes));
+    const copy: Record<string, number> = { ...prev };
+    if (nextVal === 0) delete copy[day];
+    else copy[day] = nextVal;
+    return copy;
+  });
+  if (sessionType !== undefined && deltaMinutes > 0) {
+    set('jpTypeLog', (prev) => ({ ...prev, [day]: sessionType }));
+  }
+  if (deltaMinutes > 0) markHabitDone(set, day, 'jp');
+}
+
+export function setJpSessionType(set: Setter, day: Ymd, sessionType: JpSessionType): void {
+  set('jpTypeLog', (prev) => ({ ...prev, [day]: sessionType }));
+}
+
+export function patchJpVocab(set: Setter, patch: Partial<JpVocabState>): void {
+  set('jpVocab', (prev) => ({
+    words: Math.max(0, patch.words ?? prev.words),
+    kanji: Math.max(0, patch.kanji ?? prev.kanji),
+    baseMinutes: Math.max(0, patch.baseMinutes ?? prev.baseMinutes),
+  }));
+}
+
+export function bumpJpVocab(
+  set: Setter,
+  field: 'words' | 'kanji',
+  delta: number,
+): void {
+  set('jpVocab', (prev) => ({
+    ...prev,
+    [field]: Math.max(0, prev[field] + delta),
+  }));
+}
+
+export function toggleJpStep(set: Setter, stageId: string, stepId: string): void {
+  set('jpStages', (prev) =>
+    prev.map((st) =>
+      st.id === stageId
+        ? {
+            ...st,
+            steps: st.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done } : s)),
+          }
+        : st,
+    ),
+  );
+}
+
+export function addJpStep(
+  set: Setter,
+  stageId: string,
+  title: string,
+  tag: string,
+  mins: number,
+  guide: string,
+): void {
+  const clean = title.trim();
+  if (clean === '') return;
+  set('jpStages', (prev) =>
+    prev.map((st) =>
+      st.id === stageId
+        ? {
+            ...st,
+            steps: [
+              ...st.steps,
+              {
+                id: newId('jps'),
+                tag: tag.trim() || 'ШАГ',
+                mins: Math.max(5, mins || 30),
+                mobile: true,
+                done: false,
+                title: clean,
+                guide: guide.trim(),
+              },
+            ],
+          }
+        : st,
+    ),
+  );
+}
+
+export function patchNow(set: Setter, patch: Partial<NowState>): void {
+  set('now', (prev) => ({ ...prev, ...patch }));
+}
+
+export function startNowTimer(
+  set: Setter,
+  minutes: number,
+  mode: 'focus' | 'jp' | 'net' = 'focus',
+): void {
+  const totalMs = Math.max(1, Math.round(minutes)) * 60_000;
+  patchNow(set, { timer: { endsAt: Date.now() + totalMs, totalMs, mode } });
+}
+
+/* ---------- карточки и SRS ---------- */
+
+const SRS_INTERVALS = [1, 2, 4, 7, 14, 30] as const;
+
+export function addCard(
+  set: Setter,
+  deck: DeckId,
+  front: string,
+  back: string,
+  block?: FlashcardBlockId,
+): void {
+  const f = front.trim();
+  const b = back.trim();
+  if (f === '' || b === '') return;
+  const card: Card = {
+    id: newId('card'),
+    deck,
+    ...(block !== undefined ? { block } : {}),
+    front: f,
+    back: b,
+    known: false,
+    seen: 0,
+    box: 0,
+    due: null,
+  };
+  set('cards', (prev) => [...prev, card]);
+}
+
+/** Импорт пачки строк или Anki `.tsv`/`.txt` (`\t` или `|`, `Блок(1..6) | Вопрос | Ответ` или `Вопрос | Ответ`). */
+export function importNetCards(
+  set: Setter,
+  rawText: string,
+  defaultBlock: FlashcardBlockId = 1,
+): number {
+  const parsed = parseNetAnkiDeck(rawText, defaultBlock);
+  if (parsed.length === 0) return 0;
+  const toAdd: Card[] = parsed.map((p) => ({
+    id: newId('card'),
+    deck: 'net',
+    block: p.block,
+    front: p.front,
+    back: p.back,
+    known: false,
+    seen: 0,
+    box: 0,
+    due: null,
+  }));
+  let added = 0;
+  set('cards', (prev) => {
+    const existing = new Set(prev.map((c) => c.front.trim().toLowerCase()));
+    const fresh: Card[] = [];
+    for (const c of toAdd) {
+      const key = c.front.trim().toLowerCase();
+      if (!existing.has(key)) {
+        existing.add(key);
+        fresh.push(c);
+      }
+    }
+    added = fresh.length;
+    return fresh.length === 0 ? prev : [...prev, ...fresh];
+  });
+  return added || toAdd.length;
+}
+
+export function removeCard(set: Setter, id: string): void {
+  set('cards', (prev) => prev.filter((c) => c.id !== id));
+}
+
+export function toggleKnown(set: Setter, id: string): void {
+  set('cards', (prev) => prev.map((c) => (c.id === id ? { ...c, known: !c.known } : c)));
+}
+
+/** Импорт японских карточек из строк или Anki `.tsv`/`.txt` (`\t`, `|` или `::`, по одной на строку). */
+export function importJpCards(set: Setter, rawText: string): number {
+  const parsed = parseJpAnkiDeck(rawText);
+  if (parsed.length === 0) return 0;
+  const toAdd: Card[] = parsed.map((p) => ({
+    id: newId('card'),
+    deck: 'jp',
+    front: p.front,
+    back: p.back,
+    known: false,
+    seen: 0,
+    box: 0,
+    due: null,
+    nextReviewAt: null,
+  }));
+  let added = 0;
+  set('cards', (prev) => {
+    const existing = new Set(
+      prev.filter((c) => c.deck === 'jp').map((c) => c.front.trim().toLowerCase()),
+    );
+    const fresh: Card[] = [];
+    for (const c of toAdd) {
+      const key = c.front.trim().toLowerCase();
+      if (!existing.has(key)) {
+        existing.add(key);
+        fresh.push(c);
+      }
+    }
+    added = fresh.length;
+    return fresh.length === 0 ? prev : [...prev, ...fresh];
+  });
+  return added || toAdd.length;
+}
+
+export type SrsGrade = 'again' | 'good' | 'easy';
+
+/** Оценка SRS с точным расписанием `nextReviewAt`: Повтор → сегодня (+0д), Хорошо → +3д, Легко → +7д. */
+export function gradeCardSrs(
+  set: Setter,
+  id: string,
+  grade: SrsGrade,
+  today: Ymd,
+): void {
+  let answeredDeck: DeckId | null = null;
+  const days = grade === 'again' ? 0 : grade === 'good' ? 3 : 7;
+  const known = grade !== 'again';
+  set('cards', (prev) =>
+    prev.map((c) => {
+      if (c.id !== id) return c;
+      answeredDeck = c.deck;
+      const prevBox = c.box ?? 0;
+      const nextBox =
+        grade === 'again' ? 0 : grade === 'easy' ? Math.min(5, prevBox + 2) : Math.min(5, prevBox + 1);
+      const nextDate = addDays(today, days);
+      return {
+        ...c,
+        known,
+        seen: c.seen + 1,
+        box: nextBox,
+        due: nextDate,
+        nextReviewAt: nextDate,
+      };
+    }),
+  );
+  set('flashLog', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + 1 }));
+  if (answeredDeck !== null) {
+    markHabitDone(set, today, answeredDeck === 'net' ? 'net' : 'jp');
+  }
+}
+
+/** «Знаю» продвигает SRS-коробку и помечает выученной, «Повтор» возвращает в коробку 0. Автоматически отмечает чекбокс Ритма дня! */
+export function answerCard(set: Setter, id: string, known: boolean, today?: Ymd): void {
+  let answeredDeck: DeckId | null = null;
+  set('cards', (prev) =>
+    prev.map((c) => {
+      if (c.id !== id) return c;
+      answeredDeck = c.deck;
+      const prevBox = c.box ?? 0;
+      const nextBox = known ? Math.min(5, prevBox + 1) : 0;
+      const interval = SRS_INTERVALS[nextBox] ?? 1;
+      const nextDue = today !== undefined ? addDays(today, known ? interval : 0) : (c.due ?? null);
+      return {
+        ...c,
+        known,
+        seen: c.seen + 1,
+        box: nextBox,
+        due: nextDue,
+        nextReviewAt: nextDue,
+      };
+    }),
+  );
+  if (today !== undefined) {
+    set('flashLog', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + 1 }));
+    if (answeredDeck !== null) {
+      markHabitDone(set, today, answeredDeck === 'net' ? 'net' : 'jp');
+    }
+  }
+}
+
+/** Озвучка японского слова через Web Speech API (lang = 'ja-JP'). */
+export function speakJapanese(text: string): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  const clean = text.replace(/\[.*?\]|\(.*?\)/g, '').trim();
+  if (clean === '') return false;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.lang = 'ja-JP';
+    utter.rate = 0.92;
+    const voices = window.speechSynthesis.getVoices();
+    const jpVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ja'));
+    if (jpVoice !== undefined) utter.voice = jpVoice;
+    window.speechSynthesis.speak(utter);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* ---------- Финансы: график долгов, замки, симулятор ---------- */
+
+export function sortDebtsByDue<T extends { readonly id: string; readonly due: string }>(
+  items: readonly T[],
+): T[] {
+  return [...items].sort((a, b) => a.due.localeCompare(b.due) || a.id.localeCompare(b.id));
+}
+
+export function addDebtScheduleItem(
+  set: Setter,
+  title: string,
+  due: Ymd,
+  amtMinor: number,
+): void {
+  const clean = title.trim();
+  if (clean === '' || amtMinor <= 0) return;
+  const parts = due.split('-');
+  const deadlineLabel =
+    parts.length === 3 ? `до ${parts[2]}.${parts[1]}.${parts[0]}` : `до ${due}`;
+  set('debts', (prev) =>
+    sortDebtsByDue([
+      ...prev,
+      { id: newId('debt'), title: clean, deadlineLabel, due, amtMinor, paid: false },
+    ]),
+  );
+}
+
+export function updateDebtScheduleItem(
+  set: Setter,
+  id: string,
+  patch: { title?: string; due?: Ymd; amtMinor?: number },
+): void {
+  set('debts', (prev) =>
+    sortDebtsByDue(
+      prev.map((d) => {
+        if (d.id !== id) return d;
+        const nextDue = patch.due ?? d.due;
+        const parts = nextDue.split('-');
+        const deadlineLabel =
+          parts.length === 3 ? `до ${parts[2]}.${parts[1]}.${parts[0]}` : `до ${nextDue}`;
+        return {
+          ...d,
+          title: patch.title !== undefined && patch.title.trim() !== '' ? patch.title.trim() : d.title,
+          due: nextDue,
+          deadlineLabel,
+          amtMinor: patch.amtMinor !== undefined && patch.amtMinor > 0 ? patch.amtMinor : d.amtMinor,
+        };
+      }),
+    ),
+  );
+}
+
+export function removeDebtScheduleItem(set: Setter, id: string): void {
+  set('debts', (prev) => prev.filter((d) => d.id !== id));
+}
+
+export function toggleBnplLock(set: Setter, lockId: string): void {
+  set('bnplLocks', (prev) =>
+    prev.includes(lockId) ? prev.filter((x) => x !== lockId) : [...prev, lockId],
+  );
+}
+
+export function patchSim(set: Setter, patch: Partial<SimSettings>): void {
+  set('sim', (prev) => ({ ...prev, ...patch }));
+}
+
+/* ---------- Middle .NET: Code Review, Штаб карьеры, CRM, Техпробелы ---------- */
+
+export function toggleCodeReview(set: Setter, caseId: string, today?: Ymd): void {
+  set('codeReviewDone', (prev) => {
+    const adding = !prev.includes(caseId);
+    if (adding && today !== undefined) markHabitDone(set, today, 'code');
+    return adding ? [...prev, caseId] : prev.filter((x) => x !== caseId);
+  });
+}
+
+export function setCodeReviewNote(set: Setter, caseId: string, note: string): void {
+  set('codeReviewNotes', (prev) => {
+    const next = { ...prev };
+    if (note === '') delete next[caseId];
+    else next[caseId] = note;
+    return next;
+  });
+}
+
+export function toggleStageOverride(set: Setter, stageKey: string): void {
+  set('unlockedStages', (prev) =>
+    prev.includes(stageKey) ? prev.filter((x) => x !== stageKey) : [...prev, stageKey],
+  );
+}
+
+export function toggleCareerId(
+  set: Setter,
+  field: 'launchDone' | 'trapsDone' | 'whyDone',
+  id: string,
+): void {
+  set('career', (prev) => {
+    const list = prev[field];
+    const next = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+    return { ...prev, [field]: next };
+  });
+}
+
+export function toggleCareerChannelToday(set: Setter, today: Ymd, chId: string): void {
+  set('career', (prev) => {
+    const baseIds = prev.channelsCheckedDay === today ? prev.channelsCheckedIds : [];
+    const next = baseIds.includes(chId)
+      ? baseIds.filter((x) => x !== chId)
+      : [...baseIds, chId];
+    return { ...prev, channelsCheckedDay: today, channelsCheckedIds: next };
+  });
+}
+
+export function patchCareer(set: Setter, patch: Partial<CareerState>): void {
+  set('career', (prev) => ({ ...prev, ...patch }));
+}
+
+export function patchLegend(set: Setter, patch: Partial<LegendPassport>): void {
+  set('legend', (prev) => ({ ...prev, ...patch }));
+}
+
+export function addCrmRow(
+  set: Setter,
+  row: { company: string; channel: string; salary: string; stage: CrmStage; note: string },
+  today: Ymd,
+): void {
+  const comp = row.company.trim();
+  if (comp === '') return;
+  const item: CrmRow = {
+    id: newId('crm'),
+    company: comp,
+    channel: row.channel.trim() || 'Telegram',
+    salary: row.salary.trim(),
+    stage: row.stage,
+    note: row.note.trim(),
+    updatedDay: today,
+  };
+  set('crm', (prev) => [item, ...prev]);
+}
+
+export function updateCrmRow(
+  set: Setter,
+  id: string,
+  patch: Partial<Omit<CrmRow, 'id'>>,
+  today: Ymd,
+): void {
+  set('crm', (prev) =>
+    prev.map((r) => (r.id === id ? { ...r, ...patch, updatedDay: today } : r)),
+  );
+}
+
+export function removeCrmRow(set: Setter, id: string): void {
+  set('crm', (prev) => prev.filter((r) => r.id !== id));
+}
+
+export function addTechGap(set: Setter, text: string): void {
+  const clean = text.trim();
+  if (clean === '') return;
+  set('techGaps', (prev) => [...prev, { id: newId('gap'), text: clean, done: false }]);
+}
+
+export function addTechGapsBatch(set: Setter, questions: readonly string[]): number {
+  const cleaned = questions.map((q) => q.trim()).filter((q) => q !== '');
+  if (cleaned.length === 0) return 0;
+  let added = 0;
+  set('techGaps', (prev) => {
+    const existing = new Set(prev.map((g) => g.text.trim().toLowerCase()));
+    const fresh = cleaned
+      .filter((q) => !existing.has(q.toLowerCase()))
+      .map((q) => ({ id: newId('gap'), text: q, done: false, inDeck: true }));
+    added = fresh.length;
+    return fresh.length === 0 ? prev : [...fresh, ...prev];
+  });
+  return added;
+}
+
+export function toggleTechGap(set: Setter, id: string): void {
+  set('techGaps', (prev) => prev.map((g) => (g.id === id ? { ...g, done: !g.done } : g)));
+}
+
+export function removeTechGap(set: Setter, id: string): void {
+  set('techGaps', (prev) => prev.filter((g) => g.id !== id));
+}
+
+export function sendGapToDeck(
+  set: Setter,
+  gapId: string,
+  question: string,
+  answer: string,
+  block: FlashcardBlockId = 1,
+): void {
+  addCard(set, 'net', question, answer, block);
+  set('techGaps', (prev) =>
+    prev.map((g) => (g.id === gapId ? { ...g, inDeck: true } : g)),
+  );
+}
+
+/* ---------- Проекты, этапы, шаги и вехи ---------- */
+
+export function addProject(set: Setter, title: string, withStages = false): string {
+  const clean = title.trim();
+  if (clean === '') return '';
+  const id = newId('proj');
+  const project: Project = {
+    id,
+    title: clean,
+    steps: [],
+    archived: false,
+    ...(withStages
+      ? {
+          stages: [
+            {
+              id: newId('pst'),
+              code: '01',
+              date: 'Этап 1',
+              title: 'Стартовый этап',
+              summary: '',
+              steps: [],
+            },
+          ],
+        }
+      : {}),
+  };
+  set('projects', (prev) => [...prev, project]);
+  return id;
+}
+
+export function toggleArchiveProject(set: Setter, id: string): void {
+  set('projects', (prev) =>
+    prev.map((p) => (p.id === id ? { ...p, archived: !p.archived } : p)),
+  );
+}
+
+export function removeProject(set: Setter, id: string): void {
+  set('projects', (prev) => prev.filter((p) => p.id !== id));
+}
+
+export function addProjectStage(
+  set: Setter,
+  projectId: string,
+  title: string,
+  date: string,
+  summary: string,
+): void {
+  const clean = title.trim();
+  if (clean === '') return;
+  set('projects', (prev) =>
+    prev.map((p) => {
+      if (p.id !== projectId) return p;
+      const stages = p.stages ?? [];
+      const code = String(stages.length + 1).padStart(2, '0');
+      return {
+        ...p,
+        stages: [
+          ...stages,
+          {
+            id: newId('pst'),
+            code,
+            date: date.trim() || `Этап ${code}`,
+            title: clean,
+            summary: summary.trim(),
+            steps: [],
+          },
+        ],
+      };
+    }),
+  );
+}
+
+export function addStep(
+  set: Setter,
+  projectId: string,
+  text: string,
+  opts?: { stageId?: string; tag?: string; guide?: string },
+): void {
+  const clean = text.trim();
+  if (clean === '') return;
+  const step = {
+    id: newId('step'),
+    text: clean,
+    done: false,
+    ...(opts?.tag ? { tag: opts.tag.trim() } : {}),
+    ...(opts?.guide ? { guide: opts.guide.trim() } : {}),
+  };
+  set('projects', (prev) =>
+    prev.map((p) => {
+      if (p.id !== projectId) return p;
+      if (opts?.stageId && p.stages) {
+        return {
+          ...p,
+          stages: p.stages.map((st) =>
+            st.id === opts.stageId ? { ...st, steps: [...st.steps, step] } : st,
+          ),
+        };
+      }
+      return { ...p, steps: [...p.steps, step] };
+    }),
+  );
+}
+
+export function toggleStep(
+  set: Setter,
+  projectId: string,
+  stepId: string,
+  stageId?: string,
+): void {
+  set('projects', (prev) =>
+    prev.map((p) => {
+      if (p.id !== projectId) return p;
+      if (stageId && p.stages) {
+        return {
+          ...p,
+          stages: p.stages.map((st) =>
+            st.id === stageId
+              ? {
+                  ...st,
+                  steps: st.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done } : s)),
+                }
+              : st,
+          ),
+        };
+      }
+      return {
+        ...p,
+        steps: p.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done } : s)),
+      };
+    }),
+  );
+}
+
+export function updateStepGuide(
+  set: Setter,
+  projectId: string,
+  stepId: string,
+  guide: string,
+  stageId?: string,
+): void {
+  set('projects', (prev) =>
+    prev.map((p) => {
+      if (p.id !== projectId) return p;
+      if (stageId && p.stages) {
+        return {
+          ...p,
+          stages: p.stages.map((st) =>
+            st.id === stageId
+              ? {
+                  ...st,
+                  steps: st.steps.map((s) => (s.id === stepId ? { ...s, guide } : s)),
+                }
+              : st,
+          ),
+        };
+      }
+      return {
+        ...p,
+        steps: p.steps.map((s) => (s.id === stepId ? { ...s, guide } : s)),
+      };
+    }),
+  );
+}
+
+export function removeStep(
+  set: Setter,
+  projectId: string,
+  stepId: string,
+  stageId?: string,
+): void {
+  set('projects', (prev) =>
+    prev.map((p) => {
+      if (p.id !== projectId) return p;
+      if (stageId && p.stages) {
+        return {
+          ...p,
+          stages: p.stages.map((st) =>
+            st.id === stageId
+              ? { ...st, steps: st.steps.filter((s) => s.id !== stepId) }
+              : st,
+          ),
+        };
+      }
+      return { ...p, steps: p.steps.filter((s) => s.id !== stepId) };
+    }),
+  );
+}
+
+export function toggleMilestone(set: Setter, id: string, today: Ymd): void {
+  set('milestones', (prev) =>
+    prev.map((m) =>
+      m.id === id ? { ...m, done: !m.done, date: !m.done ? today : '' } : m,
+    ),
+  );
+}
+
+/* ---------- Заметки и произвольные Списки / Коллекции ---------- */
+
+export function addNote(set: Setter, initial?: { title?: string; body?: string; collection?: string }): string {
+  const id = newId('note');
+  const note: Note = {
+    id,
+    title: initial?.title?.trim() ?? '',
+    collection: initial?.collection?.trim() ?? '',
+    body: initial?.body ?? '',
+    updatedAt: Date.now(),
+    archived: false,
+  };
+  set('notes', (prev) => [note, ...prev]);
+  return id;
+}
+
+export type NotePatch = Partial<Pick<Note, 'title' | 'collection' | 'body' | 'archived'>>;
+
+export function updateNote(set: Setter, id: string, patch: NotePatch): void {
+  set('notes', (prev) =>
+    prev.map((n) => (n.id === id ? { ...n, ...patch, updatedAt: Date.now() } : n)),
+  );
+}
+
+export function removeNote(set: Setter, id: string): void {
+  set('notes', (prev) => prev.filter((n) => n.id !== id));
+}
+
+export function addCustomList(set: Setter, title: string, icon = '冊'): string {
+  const clean = title.trim();
+  if (clean === '') return '';
+  const id = newId('list');
+  set('lists', (prev) => [
+    ...prev,
+    { id, title: clean, icon: icon.trim() || '冊', items: [], archived: false },
+  ]);
+  return id;
+}
+
+export function toggleArchiveList(set: Setter, listId: string): void {
+  set('lists', (prev) =>
+    prev.map((l) => (l.id === listId ? { ...l, archived: !l.archived } : l)),
+  );
+}
+
+export function removeCustomList(set: Setter, listId: string): void {
+  set('lists', (prev) => prev.filter((l) => l.id !== listId));
+}
+
+export function addListEntry(
+  set: Setter,
+  listId: string,
+  text: string,
+  meta = '',
+): void {
+  const clean = text.trim();
+  if (clean === '') return;
+  set('lists', (prev) =>
+    prev.map((l) =>
+      l.id === listId
+        ? {
+            ...l,
+            items: [
+              ...l.items,
+              { id: newId('li'), text: clean, meta: meta.trim(), done: false },
+            ],
+          }
+        : l,
+    ),
+  );
+}
+
+export function toggleListEntry(set: Setter, listId: string, entryId: string): void {
+  set('lists', (prev) =>
+    prev.map((l) =>
+      l.id === listId
+        ? {
+            ...l,
+            items: l.items.map((it) =>
+              it.id === entryId ? { ...it, done: !it.done } : it,
+            ),
+          }
+        : l,
+    ),
+  );
+}
+
+export function removeListEntry(set: Setter, listId: string, entryId: string): void {
+  set('lists', (prev) =>
+    prev.map((l) =>
+      l.id === listId
+        ? { ...l, items: l.items.filter((it) => it.id !== entryId) }
+        : l,
+    ),
+  );
+}
