@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'preact/hooks';
 import { CardTitle } from './CardTitle';
 import { ConfirmDeleteBtn } from './ConfirmDeleteBtn';
-import type { HabitItem, HabitLog } from './data';
+import { matchCoreHabit, type HabitItem, type HabitLog } from './data';
 import { addDays } from './dates';
 import { IconEdit } from './icons';
 import { ActivityHeatmap } from './widgets';
@@ -50,7 +50,7 @@ export function Rhythm({
   const [newLabel, setNewLabel] = useState('');
 
   const doneToday = log[today] ?? [];
-  const mandatory = isShift ? items.filter((h) => h.id !== 'code') : items;
+  const mandatory = isShift ? items.filter((h) => { const core = matchCoreHabit(h); return core === 'jp' || core === 'net'; }) : items;
   const count = mandatory.filter((h) => doneToday.includes(h.id)).length;
   const allDone = mandatory.length > 0 && count === mandatory.length;
   const totalCount = isShift ? 2 : items.length;
@@ -109,9 +109,15 @@ export function Rhythm({
           {items.map((habit) => {
             const checked = doneToday.includes(habit.id);
             const streak = calcStreak(today, log, habit.id);
-            const core = ({ jp: { hint: isShift ? '10–15 мин · только повторы Anki, 0 новых' : '45 мин · Anki + кана / учебник', path: 'japanese' }, net: { hint: isShift ? '3–5 карточек в «30 секунд»' : '10 карточек + 1 кейс Code Review', path: 'dotnet' }, code: { hint: isShift ? 'выходной от кода (опционально в смену)' : '45–60 мин · CRUD / Школа 21 / проект', path: 'study' } } as const)[habit.id as 'jp' | 'net' | 'code'];
+            const coreId = matchCoreHabit(habit);
+            const coreById = {
+              jp: { hint: isShift ? '10–15 мин · только повторы Anki, 0 новых' : '45 мин · Anki + кана / учебник', path: 'japanese' },
+              net: { hint: isShift ? '3–5 карточек в «30 секунд»' : '10 карточек + 1 кейс Code Review', path: 'dotnet' },
+              code: { hint: isShift ? 'выходной от кода (опционально в смену)' : '45–60 мин · CRUD / Школа 21 / проект', path: 'study' },
+            };
+            const core = coreId === null ? null : coreById[coreId];
             return (
-              <li key={habit.id} class={isShift && habit.id === 'code' ? 'd-habit-row is-optional' : 'd-habit-row'}>
+              <li key={habit.id} class={isShift && coreId === 'code' ? 'd-habit-row is-optional' : 'd-habit-row'}>
                 <label class={checked ? 'd-habit is-done' : 'd-habit'}>
                   <input
                     type="checkbox"

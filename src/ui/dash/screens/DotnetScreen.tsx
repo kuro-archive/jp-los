@@ -260,7 +260,7 @@ function DeckTab({
     if (!blitz || blitz.finishedSecs !== null) return;
     const card = blitz.deck[blitz.idx];
     if (!card) return;
-    answerCard(set, card.id, knew, today);
+    answerCard(set, card.id, knew, today, data.habitItems);
     const nextScore = knew ? blitz.score + 1 : blitz.score;
     const nextMissed = knew ? blitz.missed : [...blitz.missed, card];
     if (blitz.idx + 1 >= blitz.deck.length) {
@@ -298,7 +298,7 @@ function DeckTab({
 
   const handleAnswer = (known: boolean): void => {
     if (!activeCard) return;
-    answerCard(set, activeCard.id, known, today);
+    answerCard(set, activeCard.id, known, today, data.habitItems);
     setFlipped(false);
   };
 

@@ -63,7 +63,7 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
 
   useEffect(() => {
     if (timer !== null && tick >= timer.endsAt) {
-      addFocus(set, today, Math.round(timer.totalMs / MINUTE), timer.mode ?? 'focus');
+      addFocus(set, today, Math.round(timer.totalMs / MINUTE), timer.mode ?? 'focus', data.habitItems);
       patchNow(set, { timer: null });
     }
   }, [tick, timer, set, today]);
@@ -155,7 +155,7 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
   const stop = (): void => {
     if (timer === null) return;
     const elapsed = Math.floor((Date.now() - (timer.endsAt - timer.totalMs)) / MINUTE);
-    addFocus(set, today, elapsed, timer.mode ?? 'focus');
+    addFocus(set, today, elapsed, timer.mode ?? 'focus', data.habitItems);
     patchNow(set, { timer: null });
   };
 
