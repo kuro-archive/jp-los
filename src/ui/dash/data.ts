@@ -241,6 +241,14 @@ export interface JpVocabState {
   readonly baseMinutes: number;
 }
 
+export function rhythmModeForDay(
+  today: Ymd,
+  overrides: Readonly<Record<Ymd, boolean>>,
+  hasShiftIncome: boolean,
+): boolean {
+  return overrides[today] ?? hasShiftIncome;
+}
+
 export interface UiData {
   readonly tasks: readonly Task[];
   readonly study: readonly Task[];
@@ -254,6 +262,7 @@ export interface UiData {
   readonly inbox: string;
   readonly habitItems: readonly HabitItem[];
   readonly habits: HabitLog;
+  readonly rhythmShiftDays: Readonly<Record<Ymd, boolean>>;
   readonly focus: FocusLog;
   readonly now: NowState;
   readonly debts: readonly DebtItem[];
@@ -436,6 +445,7 @@ export const EMPTY_DATA: UiData = {
   inbox: '',
   habitItems: DEFAULT_HABIT_ITEMS,
   habits: {},
+  rhythmShiftDays: {},
   focus: {},
   now: { pinned: null, budget: 'h12', timer: null },
   debts: [...defaultDebts],
@@ -638,6 +648,7 @@ export function readUiData(state: AppState): UiData {
     inbox: readOne(state, 'inbox', isStr, ''),
     habitItems: readOne(state, 'habitItems', isHabitItemList, DEFAULT_HABIT_ITEMS),
     habits: readMap(state, 'habits', isStrArr),
+    rhythmShiftDays: readMap(state, 'rhythmShiftDays', isBool),
     focus: readMap(state, 'focus', isNum),
     now: readOne(state, 'now', isNow, EMPTY_DATA.now),
     debts: readList(state, 'debts', isDebtItem).sort(
@@ -691,6 +702,8 @@ export function computeUiDiff<K extends keyof UiData>(
       return diffOne(state, 'habitItems', value as UiData['habitItems'], by);
     case 'habits':
       return diffMap(state, 'habits', value as UiData['habits'], by);
+    case 'rhythmShiftDays':
+      return diffMap(state, 'rhythmShiftDays', value as UiData['rhythmShiftDays'], by);
     case 'focus':
       return diffMap(state, 'focus', value as UiData['focus'], by);
     case 'now':

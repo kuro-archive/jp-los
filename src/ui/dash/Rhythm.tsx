@@ -9,6 +9,9 @@ import type { Ymd } from './model';
 
 export interface RhythmProps {
   readonly today: Ymd;
+  readonly isShift: boolean;
+  readonly onModeChange: (shift: boolean) => void;
+  readonly onNavigate: (path: string) => void;
   readonly items: readonly HabitItem[];
   readonly log: HabitLog;
   readonly onToggle: (habitId: string) => void;
@@ -32,6 +35,9 @@ function calcStreak(today: Ymd, log: HabitLog, habitId: string): number {
 
 export function Rhythm({
   today,
+  isShift,
+  onModeChange,
+  onNavigate,
   items,
   log,
   onToggle,
@@ -44,8 +50,10 @@ export function Rhythm({
   const [newLabel, setNewLabel] = useState('');
 
   const doneToday = log[today] ?? [];
-  const count = items.filter((h) => doneToday.includes(h.id)).length;
-  const allDone = items.length > 0 && count === items.length;
+  const mandatory = isShift ? items.filter((h) => h.id !== 'code') : items;
+  const count = mandatory.filter((h) => doneToday.includes(h.id)).length;
+  const allDone = mandatory.length > 0 && count === mandatory.length;
+  const totalCount = isShift ? 2 : items.length;
 
   const weekDays = useMemo(() => {
     const days: Ymd[] = [];
@@ -78,7 +86,7 @@ export function Rhythm({
         <CardTitle
           mark="日"
           text="Ритм дня"
-          aside={allDone ? `${count} из ${items.length} · день закрыт` : `${count} из ${items.length}`}
+          aside={allDone ? `${count} из ${totalCount} · день закрыт` : `${count} из ${totalCount}`}
         />
         <button
           type="button"
@@ -92,13 +100,18 @@ export function Rhythm({
         </button>
       </div>
 
+      <div class="d-rhythm__modes" role="group" aria-label="Режим дня">
+        <button type="button" class={!isShift ? 'is-active' : ''} aria-pressed={!isShift} onClick={() => onModeChange(false)}>Обычный</button>
+        <button type="button" class={isShift ? 'is-active' : ''} aria-pressed={isShift} onClick={() => onModeChange(true)}>Смена</button>
+      </div>
       {!editing ? (
         <ul class="d-habits">
           {items.map((habit) => {
             const checked = doneToday.includes(habit.id);
             const streak = calcStreak(today, log, habit.id);
+            const core = ({ jp: { hint: isShift ? '10–15 мин · только повторы Anki, 0 новых' : '45 мин · Anki + кана / учебник', path: 'japanese' }, net: { hint: isShift ? '3–5 карточек в «30 секунд»' : '10 карточек + 1 кейс Code Review', path: 'dotnet' }, code: { hint: isShift ? 'выходной от кода (опционально в смену)' : '45–60 мин · CRUD / Школа 21 / проект', path: 'study' } } as const)[habit.id as 'jp' | 'net' | 'code'];
             return (
-              <li key={habit.id} class="d-habit-row">
+              <li key={habit.id} class={isShift && habit.id === 'code' ? 'd-habit-row is-optional' : 'd-habit-row'}>
                 <label class={checked ? 'd-habit is-done' : 'd-habit'}>
                   <input
                     type="checkbox"
@@ -106,9 +119,9 @@ export function Rhythm({
                     checked={checked}
                     onChange={() => onToggle(habit.id)}
                   />
-                  <span class="d-habit__label">{habit.label}</span>
+                  <span class="d-habit__words"><span class="d-habit__label">{habit.label}</span>{core && <small class="d-habit__hint">{core.hint}</small>}</span>
                 </label>
-
+                {core && <button type="button" class="d-habit__go" aria-label={`Открыть ${habit.label}`} onClick={(e) => { e.stopPropagation(); onNavigate(core.path); }}>→</button>}
                 <span class="d-habit__meta">
                   <span class="d-habit__dots" aria-label="Последние 7 дней">
                     {weekDays.map((d) => {
