@@ -94,7 +94,7 @@ export const defaultPlanStages: readonly PlanStageSeed[] = [
     "code": "01",
     "date": "Ноя–Дек 26",
     "title": "Антикризис, замки Т-Банка и база .NET",
-    "summary": "Стабилизация денег перед январским пиком списаний, защита от новых рассрочек в Т-Банке, практика Школы 21, 5 CRUD колледжа и старт 6 блоков Middle .NET.",
+    "summary": "Стабилизация денег перед январским пиком списаний, защита от новых рассрочек в Т-Банке, практика Школы 21, закрыть хвост по мобилке на Kotlin и старт 6 блоков Middle .NET.",
     "unlockRule": "Стартовый этап — открыт сразу.",
     "steps": [
       {
@@ -122,8 +122,8 @@ export const defaultPlanStages: readonly PlanStageSeed[] = [
         "id": "s1_4",
         "tag": ".NET 10",
         "done": false,
-        "title": "Закрыть 5 CRUD-сайтов колледжа и пройти стенды Блоков 1–3 (.NET)",
-        "guide": "1) Быстро сдать 5 учебных CRUD колледжа (ASP.NET Core), чтобы снять академический хвост.\n2) Отработать на коротких 1–2ч локальных стендах Блоки 1–3 (CLR/GC/Span, Async/ThreadPool/Channel, DI/IMiddleware/HttpClientFactory/BackgroundService) и прощёлкать 30 карточек в «Режиме автобуса»."
+        "title": "Закрыть хвост по мобилке на Kotlin и пройти стенды Блоков 1–3 (.NET)",
+        "guide": "1) Закрыть хвост по мобилке на Kotlin, чтобы снять академический хвост.\n2) Отработать на коротких 1–2ч локальных стендах Блоки 1–3 (CLR/GC/Span, Async/ThreadPool/Channel, DI/IMiddleware/HttpClientFactory/BackgroundService) и прощёлкать 30 карточек в «Режиме автобуса»."
       },
       {
         "id": "s1_5",

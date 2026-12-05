@@ -15,6 +15,8 @@ import {
   type FlashcardBlockId,
 } from '../../../data/dotnet';
 import { CardTitle } from '../CardTitle';
+import { dotnetBlockGuides } from '../../../data/dotnet-guides';
+import type { DotnetBlockGuide } from '../../../data/dotnet-guides';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { CSharpCodeView, renderRichCodeText } from '../csharp';
 import { pickCard, type Card, type CrmStage, type UiApi } from '../data';
@@ -106,9 +108,31 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
 
   const netCards = useMemo(() => data.cards.filter((c) => c.deck === 'net'), [data.cards]);
   const netKnown = netCards.filter((c) => c.known).length;
+  const readyGuides = Object.values(dotnetBlockGuides).filter((guide) => guide.ready);
+  const allLabs = readyGuides.flatMap((guide) => guide.labs.map((lab) => `${guide.blockId}:${lab.id}`));
+  const labsDone = allLabs.filter((id) => data.dotnetLabsDone[id]).length;
+  const allLegendWritten = Object.values(data.legend).every((value) => value.trim() !== '');
+  const readiness = [
+    { label: 'Инженерные карточки', done: netCards.length > 0 && netKnown / netCards.length >= 0.85, progress: `${netKnown}/${netCards.length} · цель 85%`, next: 'довести освоение инженерных карточек до 85%' },
+    { label: 'Live Code Review', done: codeReviewCases.length > 0 && data.codeReviewDone.length >= codeReviewCases.length, progress: `${Math.min(data.codeReviewDone.length, codeReviewCases.length)}/${codeReviewCases.length} кейсов`, next: 'разобрать оставшиеся кейсы Live Code Review' },
+    { label: 'Практика руками', done: readyGuides.length === 6 && labsDone === allLabs.length, progress: `загружено ${readyGuides.length}/6 блоков · лабы ${labsDone}/${allLabs.length}`, next: readyGuides.length < 6 ? `наполнить и отметить готовыми блоки ${Object.values(dotnetBlockGuides).filter((guide) => !guide.ready).map((guide) => guide.blockId).join(', ')}` : 'закрыть оставшиеся лабы' },
+    { label: 'Три почему / защита легенды', done: CAREER_WHY_10.length > 0 && data.career.whyDone.length >= CAREER_WHY_10.length && allLegendWritten, progress: `Три почему ${Math.min(data.career.whyDone.length, CAREER_WHY_10.length)}/${CAREER_WHY_10.length} · легенда ${allLegendWritten ? 'заполнена' : 'не заполнена'}`, next: data.career.whyDone.length < CAREER_WHY_10.length ? 'пройти оставшиеся вопросы «Три почему»' : 'заполнить все поля защиты легенды' },
+  ];
+  const goReady = readiness.every((criterion) => criterion.done);
 
   return (
     <div class="d-stack">
+      <section class={goReady ? 'd-card d-readiness is-ready' : 'd-card d-readiness'} aria-label="Вердикт готовности">
+        <CardTitle mark="✓" text="Вердикт готовности · Go / No-Go" aside={goReady ? 'GO' : 'NO-GO'} />
+        {goReady ? (
+          <p class="d-readiness__success">ГОТОВ К ВЫХОДУ НА СОБЕСЫ — база закрыта головой и руками. Пора регать hh.ru и запускать отклики.</p>
+        ) : (
+          <>
+            <ul class="d-readiness__list">{readiness.map((criterion) => <li key={criterion.label} class={criterion.done ? 'is-done' : ''}><span>{criterion.done ? '✓' : '○'} {criterion.label}</span><small>{criterion.progress}</small></li>)}</ul>
+            <p class="d-readiness__next"><strong>Следующий шаг:</strong> {readiness.find((criterion) => !criterion.done)?.next}</p>
+          </>
+        )}
+      </section>
       {/* Внутренние табы раздела */}
       <div class="d-subtabs" role="tablist" aria-label="Разделы Middle .NET">
         <button
@@ -186,6 +210,7 @@ function DeckTab({
 }) {
   const { data, set } = ui;
   const [blockFilter, setBlockFilter] = useState<FlashcardBlockId | 'all'>('all');
+  const [deckPane, setDeckPane] = useState<'cards' | 'guide' | 'practice'>('cards');
   const [search, setSearch] = useState(initialQuery ?? '');
   const [flipped, setFlipped] = useState(false);
   const [newBlock, setNewBlock] = useState<FlashcardBlockId>(1);
@@ -374,6 +399,11 @@ function DeckTab({
         })}
       </div>
 
+      <div class="d-subtabs" role="tablist" aria-label="Материалы выбранного блока">
+        {([{ id: 'cards', label: 'Карточки' }, { id: 'guide', label: 'Учебник' }, { id: 'practice', label: 'Практика' }] as const).map((item) => <button type="button" key={item.id} role="tab" aria-selected={deckPane === item.id} class={deckPane === item.id ? 'd-subtab is-on' : 'd-subtab'} onClick={() => setDeckPane(item.id)}>{item.label}</button>)}
+      </div>
+
+      {deckPane === 'cards' ? (
       <div class="d-screen__grid">
         {/* Левая колонка: Тренировка SRS / Блиц-экзамен + Добавление / Импорт */}
         <div class="d-stack">
@@ -745,6 +775,27 @@ function DeckTab({
           )}
         </section>
       </div>
+      ) : blockFilter === 'all' ? (
+        <section class="d-card"><p class="d-muted-sm">Выберите один из шести блоков выше, чтобы открыть учебник или практику.</p></section>
+      ) : (
+        <GuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} pane={deckPane} />
+      )}
+    </div>
+  );
+}
+
+function GuidePane({ guide, ui, pane }: { readonly guide: DotnetBlockGuide; readonly ui: UiApi; readonly pane: 'guide' | 'practice' | 'cards' }) {
+  const { data, set } = ui;
+  const labIds = guide.labs.map((lab) => `${guide.blockId}:${lab.id}`);
+  const completed = labIds.filter((id) => data.dotnetLabsDone[id]).length;
+  const toggleLab = (id: string): void => set('dotnetLabsDone', (prev) => ({ ...prev, [id]: !prev[id] }));
+  if (guide.ready === false && pane === 'guide') return <section class="d-card"><CardTitle mark="書" text={guide.title} /><p class="d-muted-sm">Конспект этого блока ещё не загружен</p></section>;
+  return (
+    <div class="d-stack">
+      {pane === 'guide' && guide.ready && guide.sections.length > 0 ? <section class="d-card"><CardTitle mark="書" text={guide.title} aside={`${guide.sections.length} разделов`} />{guide.sections.map((section) => <details class="d-guide-section" key={section.id}><summary><strong>{section.title}</strong><small>{section.summary}</small></summary><div class="d-guide-section__body">{section.body.map((paragraph, index) => <p key={`${section.id}-${index}`}>{paragraph}</p>)}{section.code && <div class="d-guide-code"><div class="d-row-between"><small>{section.code.caption ?? section.code.lang}</small><button type="button" class="d-btn d-btn--sm" onClick={() => void navigator.clipboard?.writeText(section.code!.snippet)}>Копировать</button></div><pre><code>{section.code.snippet}</code></pre></div>}{section.keyTakeaways && <ul class="d-guide-takeaways">{section.keyTakeaways.map((item) => <li key={item}>{item}</li>)}</ul>}</div></details>)}</section> : null}
+      {pane === 'guide' && guide.ready && guide.traps.length > 0 ? <section class="d-card"><CardTitle mark="⚠" text="Ловушки тимлида" />{guide.traps.map((trap, index) => <details class="d-guide-trap" key={`${guide.blockId}-trap-${index}`}><summary>{trap.question}</summary><div class="d-guide-trap__answers"><div><strong>Слабый ответ</strong><p>{trap.badAnswer}</p></div><div><strong>Ответ мидла</strong><p>{trap.strongAnswer}</p></div></div></details>)}</section> : null}
+      {pane === 'practice' ? <section class="d-card"><CardTitle mark="⌘" text="Практика" aside={`${completed}/${labIds.length} лаб`} />{(!guide.ready || guide.labs.length === 0) ? <p class="d-muted-sm">Практические лабы этого блока ещё не загружены.</p> : null}{guide.labs.map((lab) => { const id = `${guide.blockId}:${lab.id}`; return <article class="d-guide-lab" key={id}><label><input type="checkbox" checked={Boolean(data.dotnetLabsDone[id])} onChange={() => toggleLab(id)} /><strong>{lab.title}</strong></label><p>{lab.goal}</p><ol>{lab.steps.map((step, index) => <li key={`${id}-${index}`}>{step}</li>)}</ol><p class="d-guide-lab__verify"><strong>Проверка:</strong> {lab.verify}</p></article>; })}</section> : null}
+      {pane === 'guide' && guide.ready && guide.sections.length === 0 && guide.traps.length === 0 ? <section class="d-card"><p class="d-muted-sm">В этом блоке пока нет разделов конспекта.</p></section> : null}
     </div>
   );
 }
