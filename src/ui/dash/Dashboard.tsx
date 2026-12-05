@@ -3,7 +3,7 @@ import { shortWindows } from '../../data/plan';
 import { quoteFor } from '../quotes';
 import { Balance } from './Balance';
 import type { CoversApi } from './covers';
-import type { UiApi } from './data';
+import { rhythmModeForDay, type UiApi } from './data';
 import { Dates } from './DatesCard';
 import { OrbitalClock } from './DeskWidgets';
 import { Banner } from './Banner';
@@ -182,6 +182,9 @@ export function Dashboard({
             <OrbitalClock />
             <Rhythm
               today={today}
+              isShift={rhythmModeForDay(today, data.rhythmShiftDays, money.view.events.some((event) => event.day === today && event.kind === 'shift'))}
+              onModeChange={(shift) => set('rhythmShiftDays', (prev) => ({ ...prev, [today]: shift }))}
+              onNavigate={onNavigate}
               items={data.habitItems}
               log={data.habits}
               onToggle={(id) => toggleHabit(set, today, id)}
