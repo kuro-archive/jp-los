@@ -1,6 +1,7 @@
 import type { FlashcardBlockId } from '../../data/dotnet';
 import type { LegendPassport } from '../../data/career';
 import { parseJpAnkiDeck, parseNetAnkiDeck } from './ankiImport';
+import { matchCoreHabit } from './data';
 import type {
   Card,
   CareerState,
@@ -8,6 +9,7 @@ import type {
   CrmStage,
   DeckId,
   HabitItem,
+  CoreHabit,
   JpSessionType,
   JpVocabState,
   Note,
@@ -196,6 +198,11 @@ export function markHabitDone(set: Setter, today: Ymd, id: string): void {
   });
 }
 
+function markCoreHabitDone(set: Setter, today: Ymd, core: CoreHabit, items?: readonly HabitItem[]): void {
+  const match = items?.find((item) => matchCoreHabit(item) === core);
+  markHabitDone(set, today, match?.id ?? core);
+}
+
 export function toggleHabit(set: Setter, today: Ymd, id: string): void {
   set('habits', (prev) => {
     const list = prev[today] ?? [];
@@ -215,13 +222,14 @@ export function addFocus(
   today: Ymd,
   minutes: number,
   mode: 'focus' | 'jp' | 'net' = 'focus',
+  habitItems?: readonly HabitItem[],
 ): void {
   if (!Number.isFinite(minutes) || minutes <= 0) return;
   set('focus', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + minutes }));
   if (mode === 'jp') {
-    addJpMinutes(set, today, minutes);
+    addJpMinutes(set, today, minutes, undefined, habitItems);
   } else if (mode === 'net') {
-    markHabitDone(set, today, 'code');
+    markCoreHabitDone(set, today, 'code', habitItems);
   }
 }
 
@@ -230,6 +238,7 @@ export function addJpMinutes(
   day: Ymd,
   deltaMinutes: number,
   sessionType?: JpSessionType,
+  habitItems?: readonly HabitItem[],
 ): void {
   if (!Number.isFinite(deltaMinutes) || deltaMinutes === 0) return;
   set('jpLog', (prev) => {
@@ -242,7 +251,7 @@ export function addJpMinutes(
   if (sessionType !== undefined && deltaMinutes > 0) {
     set('jpTypeLog', (prev) => ({ ...prev, [day]: sessionType }));
   }
-  if (deltaMinutes > 0) markHabitDone(set, day, 'jp');
+  if (deltaMinutes > 0) markCoreHabitDone(set, day, 'jp', habitItems);
 }
 
 export function setJpSessionType(set: Setter, day: Ymd, sessionType: JpSessionType): void {
@@ -441,6 +450,7 @@ export function gradeCardSrs(
   id: string,
   grade: SrsGrade,
   today: Ymd,
+  habitItems?: readonly HabitItem[],
 ): void {
   let answeredDeck: DeckId | null = null;
   const days = grade === 'again' ? 0 : grade === 'good' ? 3 : 7;
@@ -465,12 +475,12 @@ export function gradeCardSrs(
   );
   set('flashLog', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + 1 }));
   if (answeredDeck !== null) {
-    markHabitDone(set, today, answeredDeck === 'net' ? 'net' : 'jp');
+    markCoreHabitDone(set, today, answeredDeck === 'net' ? 'net' : 'jp', habitItems);
   }
 }
 
 /** «Знаю» продвигает SRS-коробку и помечает выученной, «Повтор» возвращает в коробку 0. Автоматически отмечает чекбокс Ритма дня! */
-export function answerCard(set: Setter, id: string, known: boolean, today?: Ymd): void {
+export function answerCard(set: Setter, id: string, known: boolean, today?: Ymd, habitItems?: readonly HabitItem[]): void {
   let answeredDeck: DeckId | null = null;
   set('cards', (prev) =>
     prev.map((c) => {
@@ -493,7 +503,7 @@ export function answerCard(set: Setter, id: string, known: boolean, today?: Ymd)
   if (today !== undefined) {
     set('flashLog', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + 1 }));
     if (answeredDeck !== null) {
-      markHabitDone(set, today, answeredDeck === 'net' ? 'net' : 'jp');
+      markCoreHabitDone(set, today, answeredDeck === 'net' ? 'net' : 'jp', habitItems);
     }
   }
 }

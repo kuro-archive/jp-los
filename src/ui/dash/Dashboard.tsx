@@ -101,9 +101,9 @@ export function Dashboard({
           return result;
         }
         case 'jp':
-          addJpMinutes(set, today, parsed.minutes);
+          addJpMinutes(set, today, parsed.minutes, undefined, data.habitItems);
           result = { ok: true, message: `Японский: +${parsed.minutes} мин` };
-          onNotify(result.message, () => addJpMinutes(set, today, -parsed.minutes));
+          onNotify(result.message, () => addJpMinutes(set, today, -parsed.minutes, undefined, data.habitItems));
           return result;
         case 'wish': {
           const wId = addWish(set, parsed.text, parsed.priceText);
@@ -230,7 +230,7 @@ export function Dashboard({
               today={today}
               doneToday={data.flashLog[today] ?? 0}
               cards={data.cards}
-              onAnswer={(id, known) => answerCard(set, id, known, today)}
+              onAnswer={(id, known) => answerCard(set, id, known, today, data.habitItems)}
               onOpenDeck={(deck) => onNavigate(deck === 'jp' ? 'japanese' : 'dotnet')}
             />
             <Inbox

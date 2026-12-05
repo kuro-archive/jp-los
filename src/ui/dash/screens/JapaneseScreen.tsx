@@ -161,7 +161,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
   }, [data.jpLog, data.jpTypeLog]);
 
   const logMinutes = (mins: number, label: string): void => {
-    addJpMinutes(set, logDay, mins, activeType);
+    addJpMinutes(set, logDay, mins, activeType, data.habitItems);
     onNotify(
       `Японский ${label} (${SESSION_TYPE_NAMES[activeType]}) на ${
         logDay === today ? 'сегодня' : formatShort(logDay)
@@ -637,7 +637,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                     type="button"
                     class="d-btn d-btn--sm"
                     onClick={() => {
-                      gradeCardSrs(set, activeCard.id, 'again', today);
+                      gradeCardSrs(set, activeCard.id, 'again', today, data.habitItems);
                       setFlipped(false);
                     }}
                   >
@@ -647,7 +647,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                     type="button"
                     class="d-btn d-btn--sm d-btn--plus"
                     onClick={() => {
-                      gradeCardSrs(set, activeCard.id, 'good', today);
+                      gradeCardSrs(set, activeCard.id, 'good', today, data.habitItems);
                       setFlipped(false);
                     }}
                   >
@@ -657,7 +657,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                     type="button"
                     class="d-btn d-btn--sm d-btn--primary"
                     onClick={() => {
-                      gradeCardSrs(set, activeCard.id, 'easy', today);
+                      gradeCardSrs(set, activeCard.id, 'easy', today, data.habitItems);
                       setFlipped(false);
                     }}
                   >

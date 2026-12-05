@@ -280,9 +280,9 @@ export function QuickCapture({
           }
           break;
         case 'jp':
-          addJpMinutes(set, today, parsed.minutes, jpType);
+          addJpMinutes(set, today, parsed.minutes, jpType, data.habitItems);
           res = { ok: true, message: `Японский: +${parsed.minutes} мин записано` };
-          undo = () => addJpMinutes(set, today, -parsed.minutes);
+          undo = () => addJpMinutes(set, today, -parsed.minutes, undefined, data.habitItems);
           break;
         case 'wish': {
           const wId = addWish(set, parsed.text, parsed.priceText);
@@ -426,7 +426,7 @@ export function QuickCapture({
     if (tab === 'jp') {
       const wordsDelta = jpAddWords ? 10 : 0;
       const kanjiDelta = jpAddKanji ? 5 : 0;
-      addJpMinutes(set, today, jpMins, jpType);
+      addJpMinutes(set, today, jpMins, jpType, data.habitItems);
       if (wordsDelta > 0) bumpJpVocab(set, 'words', wordsDelta);
       if (kanjiDelta > 0) bumpJpVocab(set, 'kanji', kanjiDelta);
       const parts = [`+${jpMins}м`];
@@ -434,7 +434,7 @@ export function QuickCapture({
       if (kanjiDelta > 0) parts.push(`+${kanjiDelta} кандзи`);
       onClose();
       onDone(`Японский: ${parts.join(' · ')}`, () => {
-        addJpMinutes(set, today, -jpMins);
+        addJpMinutes(set, today, -jpMins, undefined, data.habitItems);
         if (wordsDelta > 0) bumpJpVocab(set, 'words', -wordsDelta);
         if (kanjiDelta > 0) bumpJpVocab(set, 'kanji', -kanjiDelta);
       });

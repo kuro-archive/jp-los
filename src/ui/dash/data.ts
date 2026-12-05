@@ -143,6 +143,17 @@ export interface HabitItem {
   readonly label: string;
 }
 
+export type CoreHabit = 'jp' | 'net' | 'code';
+
+export function matchCoreHabit(habit: HabitItem): CoreHabit | null {
+  if (habit.id === 'jp' || habit.id === 'net' || habit.id === 'code') return habit.id;
+  const label = habit.label.normalize('NFKC').toLocaleLowerCase().trim();
+  if (/японск|(^|\W)jp($|\W)|にほんご/.test(label)) return 'jp';
+  if (/\.net|карточ/.test(label)) return 'net';
+  if (/код/.test(label)) return 'code';
+  return null;
+}
+
 export type JpSessionType = 'anki' | 'grammar' | 'reading' | 'listening';
 export type JpTypeLog = Readonly<Record<string, JpSessionType>>;
 export type FlashDoneLog = Readonly<Record<string, number>>;
