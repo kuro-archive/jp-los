@@ -4045,10 +4045,12 @@ html[data-theme='pine'] .ds { --bg:#151715; --surface:#1b201b; --surface-2:#222a
 .d-readiness {border-color:rgba(255,255,255,.09)}
 .d-readiness.is-ready {border-color:rgba(125,168,139,.5);background:linear-gradient(145deg,rgba(125,168,139,.1),transparent 70%),var(--surface)}
 .d-readiness__list {display:grid;gap:7px;margin:10px 0;padding:0;list-style:none}
-.d-readiness__list li {display:flex;justify-content:space-between;align-items:baseline;gap:12px;color:var(--text-muted);font-size:12px}
+.d-readiness > .d-card__title {font-size:13px;line-height:1.45}
+.d-readiness__list {gap:9px;margin:14px 0}
+.d-readiness__list li {display:flex;justify-content:space-between;align-items:baseline;gap:12px;color:var(--text-muted);font-size:14px;line-height:1.45}
 .d-readiness__list li.is-done {color:var(--positive)}
-.d-readiness__list small {text-align:right;font:10px/1.4 var(--mono);color:var(--text-faint)}
-.d-readiness__next {margin:12px 0 0;padding-top:10px;border-top:1px solid rgba(255,255,255,.07);font-size:12px;color:var(--text-muted)}
+.d-readiness__list small {text-align:right;font:12px/1.45 var(--mono);color:var(--text-faint)}
+.d-readiness__next {margin:12px 0 0;padding-top:10px;border-top:1px solid rgba(255,255,255,.07);font-size:13px;line-height:1.5;color:var(--text-muted)}
 .d-readiness__success {color:var(--positive);font-weight:600;line-height:1.6}
 .d-guide-section,.d-guide-trap,.d-guide-lab {padding:12px 0;border-top:1px solid rgba(255,255,255,.07)}
 .d-guide-section summary,.d-guide-trap summary {cursor:pointer;display:grid;gap:4px}
