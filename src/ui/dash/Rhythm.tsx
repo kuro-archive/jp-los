@@ -2,7 +2,7 @@ import { useMemo, useState } from 'preact/hooks';
 import { CardTitle } from './CardTitle';
 import { ConfirmDeleteBtn } from './ConfirmDeleteBtn';
 import { matchCoreHabit, type HabitItem, type HabitLog } from './data';
-import { addDays } from './dates';
+import { addDays, formatHeaderDate } from './dates';
 import { IconEdit } from './icons';
 import { ActivityHeatmap } from './widgets';
 import type { Ymd } from './model';
@@ -14,7 +14,7 @@ export interface RhythmProps {
   readonly onNavigate: (path: string) => void;
   readonly items: readonly HabitItem[];
   readonly log: HabitLog;
-  readonly onToggle: (habitId: string) => void;
+  readonly onToggle: (habitId: string, day?: Ymd) => void;
   readonly onAdd: (label: string) => void;
   readonly onRename: (id: string, label: string) => void;
   readonly onRemove: (id: string) => void;
@@ -48,6 +48,7 @@ export function Rhythm({
 }: RhythmProps) {
   const [editing, setEditing] = useState(false);
   const [newLabel, setNewLabel] = useState('');
+  const [selectedDay, setSelectedDay] = useState<Ymd>(today);
 
   const doneToday = log[today] ?? [];
   const mandatory = isShift ? items.filter((h) => { const core = matchCoreHabit(h); return core === 'jp' || core === 'net'; }) : items;
@@ -217,8 +218,29 @@ export function Rhythm({
           unit="прив."
           thresholds={[1, Math.max(2, Math.ceil(items.length * 0.5)), Math.max(3, items.length)]}
           compact
-          caption="Ритм за 12 недель"
+          caption="Ритм за 12 недель · нажми дату, чтобы отметить"
+          selectedDay={selectedDay}
+          onSelectDay={setSelectedDay}
         />
+        {selectedDay < today ? (
+          <div class="d-rhythm__history">
+            <strong>Отметки за {formatHeaderDate(selectedDay)}</strong>
+            {items.map((habit) => {
+              const checked = (log[selectedDay] ?? []).includes(habit.id);
+              return (
+                <label key={habit.id} class="d-rhythm__history-item">
+                  <input
+                    type="checkbox"
+                    class="d-checkbox"
+                    checked={checked}
+                    onChange={() => onToggle(habit.id, selectedDay)}
+                  />
+                  <span>{habit.label}</span>
+                </label>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
     </section>
   );
