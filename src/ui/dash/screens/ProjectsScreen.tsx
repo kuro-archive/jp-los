@@ -44,7 +44,7 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
     visibleProjects[0]?.id ?? 'proj_jp28_master',
   );
   const [activeStageId, setActiveStageId] = useState<string>('pst_01');
-  const [openGuideId, setOpenGuideId] = useState<string | null>('s1_1');
+  const [openGuideId, setOpenGuideId] = useState<string | null>(null);
   const [editGuideId, setEditGuideId] = useState<string | null>(null);
   const [editGuideText, setEditGuideText] = useState('');
 
