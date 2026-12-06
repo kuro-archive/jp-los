@@ -203,16 +203,17 @@ function markCoreHabitDone(set: Setter, today: Ymd, core: CoreHabit, items?: rea
   markHabitDone(set, today, match?.id ?? core);
 }
 
-export function toggleHabit(set: Setter, today: Ymd, id: string): void {
+export function toggleHabit(set: Setter, today: Ymd, id: string, day: Ymd = today): void {
+  if (day > today) return;
   set('habits', (prev) => {
-    const list = prev[today] ?? [];
+    const list = prev[day] ?? [];
     const nextList = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
     const cutoff = addDays(today, -KEEP_DAYS);
     const kept: Record<string, readonly string[]> = {};
-    for (const [day, ids] of Object.entries(prev)) {
-      if (day >= cutoff) kept[day] = ids;
+    for (const [loggedDay, ids] of Object.entries(prev)) {
+      if (loggedDay >= cutoff) kept[loggedDay] = ids;
     }
-    kept[today] = nextList;
+    kept[day] = nextList;
     return kept;
   });
 }

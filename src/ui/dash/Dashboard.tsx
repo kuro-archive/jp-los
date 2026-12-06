@@ -187,7 +187,7 @@ export function Dashboard({
               onNavigate={onNavigate}
               items={data.habitItems}
               log={data.habits}
-              onToggle={(id) => toggleHabit(set, today, id)}
+              onToggle={(id, day) => toggleHabit(set, today, id, day)}
               onAdd={(label) => {
                 addHabitItem(set, label);
               }}

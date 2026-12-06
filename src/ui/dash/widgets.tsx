@@ -102,6 +102,8 @@ export interface ActivityHeatmapProps {
   readonly thresholds?: readonly [number, number, number];
   readonly compact?: boolean;
   readonly caption?: string;
+  readonly selectedDay?: Ymd;
+  readonly onSelectDay?: (day: Ymd) => void;
 }
 
 // 5 уровней палитры: от хвойно-графитового #18201C до тёплого янтаря #C89B6A
@@ -128,6 +130,8 @@ export function ActivityHeatmap({
   thresholds = [1, 30, 60],
   compact = false,
   caption,
+  selectedDay,
+  onSelectDay,
 }: ActivityHeatmapProps): VNode {
   // Выравниваем последнюю колонку по текущей календарной неделе (Пн–Вс)
   const todayDow = dayOfWeekMon(today);
@@ -212,32 +216,47 @@ export function ActivityHeatmap({
         </span>
       </div>
 
-      <div
-        class="d-heatmap__grid"
-        style={{ gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))` }}
-        role="img"
-        aria-label={`Активность за ${weeks} недель: ${activeDays} активных дней`}
-      >
-        {columns.map((col, wIdx) => (
-          <div key={wIdx} class="d-heatmap__col">
-            {col.map((cell) => (
-              <span
-                key={cell.day}
-                class={
-                  cell.future
-                    ? 'd-heatmap__cell is-future'
-                    : cell.isToday
-                      ? 'd-heatmap__cell is-today'
-                      : 'd-heatmap__cell'
-                }
-                style={
-                  cell.future ? undefined : { backgroundColor: HEAT_COLORS[cell.level] }
-                }
-                title={cell.tip}
-              />
-            ))}
-          </div>
-        ))}
+      <div class="d-heatmap__body">
+        <div class="d-heatmap__weekdays" aria-hidden="true">
+          {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((day) => <span key={day}>{day}</span>)}
+        </div>
+        <div
+          class="d-heatmap__grid"
+          style={{ gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))` }}
+          role={onSelectDay ? 'group' : 'img'}
+          aria-label={`Активность за ${weeks} недель: ${activeDays} активных дней`}
+        >
+          {columns.map((col, wIdx) => (
+            <div key={wIdx} class="d-heatmap__col" role={onSelectDay ? 'row' : undefined}>
+              {col.map((cell) => {
+                const classes = [
+                  'd-heatmap__cell',
+                  cell.future ? 'is-future' : '',
+                  cell.isToday ? 'is-today' : '',
+                  selectedDay === cell.day ? 'is-selected' : '',
+                ].filter(Boolean).join(' ');
+                const cellStyle = cell.future ? undefined : { backgroundColor: HEAT_COLORS[cell.level] };
+                return onSelectDay ? (
+                  <button
+                    key={cell.day}
+                    type="button"
+                    class={classes}
+                    style={cellStyle}
+                    title={cell.tip}
+                    aria-label={`${cell.day}: ${cell.tip}`}
+                    aria-pressed={selectedDay === cell.day}
+                    disabled={cell.future}
+                    onClick={() => onSelectDay(cell.day)}
+                  >
+                    <span>{Number(cell.day.slice(-2))}</span>
+                  </button>
+                ) : (
+                  <span key={cell.day} class={classes} style={cellStyle} title={cell.tip} />
+                );
+              })}
+            </div>
+          ))}
+        </div>
       </div>
 
       <div class="d-heatmap__legend d-num" aria-hidden="true">
