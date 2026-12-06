@@ -1582,9 +1582,19 @@ html[data-theme='pine'] .ds {
 }
 .d-flip-face--back {
   transform: rotateY(180deg);
+  visibility: hidden;
+  transition: visibility 0s linear 210ms, border-color var(--t), background var(--t);
   border-color: var(--border-strong);
   background:
     linear-gradient(155deg, rgba(200, 155, 106, 0.095), rgba(27, 36, 31, 0.96));
+}
+.d-flip-card.is-flipped .d-flip-face--front {
+  visibility: hidden;
+  transition: visibility 0s linear 210ms;
+}
+.d-flip-card.is-flipped .d-flip-face--back {
+  visibility: visible;
+  transition-delay: 210ms;
 }
 
 .d-flash__face {
