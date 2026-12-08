@@ -570,5 +570,3 @@ builder.Services.AddProblemDetails(options =>
 3. **Критерий проверки:** В HTTP-запросе между сервисами автоматически передаётся заголовок `traceparent`, а ответ ошибки `application/problem+json` содержит валидный W3C `traceId`, совпадающий с трассой в логах обоих сервисов.
 
 ---
-
-Блок 5 полностью закрыт! Если готов проверить себя — напиши **«Тест»**, и я устрою хардкорный экзамен по Блоку 5 (RabbitMQ, MassTransit, Outbox, Redis, HybridCache, Polly v8), или переходим к **Блоку 6: Тестирование, Observability (OpenTelemetry / Serilog) и Docker/CI-CD**!

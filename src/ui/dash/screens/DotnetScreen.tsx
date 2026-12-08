@@ -16,6 +16,7 @@ import {
 } from '../../../data/dotnet';
 import { CardTitle } from '../CardTitle';
 import { dotnetBlockGuides } from '../../../data/dotnet-guides';
+import { BookReader } from '../BookReader';
 import type { DotnetBlockGuide } from '../../../data/dotnet-guides';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { CSharpCodeView, renderRichCodeText } from '../csharp';
@@ -777,8 +778,10 @@ function DeckTab({
       </div>
       ) : blockFilter === 'all' ? (
         <section class="d-card"><p class="d-muted-sm">Выберите один из шести блоков выше, чтобы открыть учебник или практику.</p></section>
+      ) : deckPane === 'guide' ? (
+        <BookReader block={blockFilter} ui={ui} />
       ) : (
-        <GuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} pane={deckPane} />
+        <><GuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} pane={deckPane} /><BookReader block={blockFilter} ui={ui} mode="practice" /></>
       )}
     </div>
   );
