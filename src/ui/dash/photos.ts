@@ -6,22 +6,22 @@ export function photoUrl(file: string): string {
 
 /** Обложки по умолчанию, пока пользователь не загрузил свои. */
 export const DEFAULT_COVERS: Readonly<Record<CoverSlot, string>> = {
-  banner: 'v3/01.jpg',
-  finance: 'v2/02.jpg',
-  dotnet: 'v2/03.jpg',
-  japanese: 'v2/04.jpg',
-  projects: 'v2/05.jpg',
-  study: 'v2/06.jpg',
-  archive: 'v2/01.jpg',
-  settings: 'v3/07.jpg',
-  folder_home: 'v3/01.jpg',
-  folder_finance: 'v2/02.jpg',
-  folder_dotnet: 'v2/03.jpg',
-  folder_japanese: 'v2/04.jpg',
-  folder_projects: 'v2/05.jpg',
-  folder_study: 'v2/06.jpg',
-  folder_archive: 'v2/01.jpg',
-  folder_settings: 'v3/07.jpg',
+  banner: 'v4/01.jpg',
+  finance: 'v4/finance.jpg',
+  dotnet: 'v4/dotnet.jpg',
+  japanese: 'v4/japanese.jpg',
+  projects: 'v4/projects.jpg',
+  study: 'v4/study.jpg',
+  archive: 'v4/07.jpg',
+  settings: 'v4/settings.jpg',
+  folder_home: 'v4/01.jpg',
+  folder_finance: 'v4/finance.jpg',
+  folder_dotnet: 'v4/dotnet.jpg',
+  folder_japanese: 'v4/japanese.jpg',
+  folder_projects: 'v4/projects.jpg',
+  folder_study: 'v4/study.jpg',
+  folder_archive: 'v4/07.jpg',
+  folder_settings: 'v4/settings.jpg',
 };
 
 /** A poster without its own upload follows the section's current cover. */

@@ -76,8 +76,8 @@ describe('Приватный профиль (AES-256-GCM) и публичная 
     expect(Object.values(sanitized.movements).every((m) => m.del)).toBe(true);
 
     // Инженерная колода .NET (186 карт) и маршрут Японского не тронуты
-    expect(ui.cards.filter((c) => c.deck === 'net').length).toBeGreaterThanOrEqual(186);
-    expect(ui.jpStages.length).toBeGreaterThanOrEqual(4);
+    expect(ui.cards.filter((c) => c.deck === 'net').length).toBe(362);
+    expect(ui.jpStages.length).toBe(7);
   });
 
   it('шифрует приватный профиль по паролю (PBKDF2 + AES-GCM) и восстанавливает поверх очищенного стейта', async () => {
