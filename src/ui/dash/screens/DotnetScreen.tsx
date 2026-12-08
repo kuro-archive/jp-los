@@ -16,7 +16,7 @@ import {
 } from '../../../data/dotnet';
 import { CardTitle } from '../CardTitle';
 import { dotnetBlockGuides } from '../../../data/dotnet-guides';
-import { BookReader } from '../BookReader';
+import { BookReader, CopyButton } from '../BookReader';
 import type { DotnetBlockGuide } from '../../../data/dotnet-guides';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { CSharpCodeView, renderRichCodeText } from '../csharp';
@@ -53,7 +53,13 @@ import {
 type DotnetTab = 'deck' | 'cr' | 'hq' | 'crm';
 type HqSubTab = 'plan' | 'channels' | 'templates' | 'hr' | 'traps' | 'why' | 'legend';
 
-const BLOCK_IDS: readonly FlashcardBlockId[] = [1, 2, 3, 4, 5, 6];
+const BLOCK_IDS: readonly FlashcardBlockId[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+/** Считаем только id, которые есть в актуальном seed: удалённые из кода кейсы не завышают счётчики. */
+function countSeedDone(doneIds: readonly string[], seed: readonly { readonly id: string }[]): number {
+  const done = new Set(doneIds);
+  return seed.filter((item) => done.has(item.id)).length;
+}
 
 const CRM_STAGES: ReadonlyArray<{ readonly id: CrmStage; readonly label: string }> = [
   { id: 'lead', label: 'Шорт-лист' },
@@ -83,19 +89,25 @@ export interface DotnetScreenProps {
 
 export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
   const { data } = ui;
-  const [tab, setTab] = useState<DotnetTab>('deck');
-  const [focusCardQuery, setFocusCardQuery] = useState<string>('');
+  const [tab, setTabRaw] = useState<DotnetTab>('deck');
+  const [focusCard, setFocusCard] = useState<{ readonly query: string; readonly nonce: number } | null>(null);
   const [focusCrId, setFocusCrId] = useState<string | null>(null);
+  // Ручное переключение вкладок сбрасывает «прилипший» фокус из глобального поиска.
+  const setTab = (next: DotnetTab): void => {
+    setFocusCard(null);
+    setFocusCrId(null);
+    setTabRaw(next);
+  };
 
   useEffect(() => {
     const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
       if (!t || t.section !== 'dotnet') return;
       if (t.kind === 'code_review') {
-        setTab('cr');
+        setTabRaw('cr');
         setFocusCrId(t.id);
       } else if (t.kind === 'net_card') {
-        setTab('deck');
-        setFocusCardQuery(t.queryText ?? '');
+        setTabRaw('deck');
+        setFocusCard({ query: t.queryText ?? '', nonce: Date.now() });
       }
     };
     applyTarget(consumePendingSearchTarget('dotnet'));
@@ -113,11 +125,15 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
   const allLabs = readyGuides.flatMap((guide) => guide.labs.map((lab) => `${guide.blockId}:${lab.id}`));
   const labsDone = allLabs.filter((id) => data.dotnetLabsDone[id]).length;
   const allLegendWritten = Object.values(data.legend).every((value) => value.trim() !== '');
+  const guidesTotal = Object.keys(dotnetBlockGuides).length;
+  const crDone = countSeedDone(data.codeReviewDone, codeReviewCases);
+  const whyDone = countSeedDone(data.career.whyDone, CAREER_WHY_10);
+  const launchDone = countSeedDone(data.career.launchDone, CAREER_LAUNCH_STEPS);
   const readiness = [
     { label: 'Инженерные карточки', done: netCards.length > 0 && netKnown / netCards.length >= 0.85, progress: `${netKnown}/${netCards.length} · цель 85%`, next: 'довести освоение инженерных карточек до 85%' },
-    { label: 'Live Code Review', done: codeReviewCases.length > 0 && data.codeReviewDone.length >= codeReviewCases.length, progress: `${Math.min(data.codeReviewDone.length, codeReviewCases.length)}/${codeReviewCases.length} кейсов`, next: 'разобрать оставшиеся кейсы Live Code Review' },
-    { label: 'Практика руками', done: readyGuides.length === 6 && labsDone === allLabs.length, progress: `загружено ${readyGuides.length}/6 блоков · лабы ${labsDone}/${allLabs.length}`, next: readyGuides.length < 6 ? `наполнить и отметить готовыми блоки ${Object.values(dotnetBlockGuides).filter((guide) => !guide.ready).map((guide) => guide.blockId).join(', ')}` : 'закрыть оставшиеся лабы' },
-    { label: 'Три почему / защита легенды', done: CAREER_WHY_10.length > 0 && data.career.whyDone.length >= CAREER_WHY_10.length && allLegendWritten, progress: `Три почему ${Math.min(data.career.whyDone.length, CAREER_WHY_10.length)}/${CAREER_WHY_10.length} · легенда ${allLegendWritten ? 'заполнена' : 'не заполнена'}`, next: data.career.whyDone.length < CAREER_WHY_10.length ? 'пройти оставшиеся вопросы «Три почему»' : 'заполнить все поля защиты легенды' },
+    { label: 'Live Code Review', done: codeReviewCases.length > 0 && crDone >= codeReviewCases.length, progress: `${crDone}/${codeReviewCases.length} кейсов`, next: 'разобрать оставшиеся кейсы Live Code Review' },
+    { label: 'Практика руками', done: readyGuides.length === guidesTotal && labsDone === allLabs.length, progress: `загружено ${readyGuides.length}/${guidesTotal} блоков · лабы ${labsDone}/${allLabs.length}`, next: readyGuides.length < guidesTotal ? `наполнить и отметить готовыми блоки ${Object.values(dotnetBlockGuides).filter((guide) => !guide.ready).map((guide) => guide.blockId).join(', ')}` : 'закрыть оставшиеся лабы' },
+    { label: 'Три почему / защита легенды', done: CAREER_WHY_10.length > 0 && whyDone >= CAREER_WHY_10.length && allLegendWritten, progress: `Три почему ${whyDone}/${CAREER_WHY_10.length} · легенда ${allLegendWritten ? 'заполнена' : 'не заполнена'}`, next: whyDone < CAREER_WHY_10.length ? 'пройти оставшиеся вопросы «Три почему»' : 'заполнить все поля защиты легенды' },
   ];
   const goReady = readiness.every((criterion) => criterion.done);
 
@@ -148,14 +164,14 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
           class={tab === 'cr' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setTab('cr')}
         >
-          Live Code Review ({data.codeReviewDone.length}/{codeReviewCases.length})
+          Live Code Review ({crDone}/{codeReviewCases.length})
         </button>
         <button
           type="button"
           class={tab === 'hq' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setTab('hq')}
         >
-          Штаб выхода ({data.career.launchDone.length}/{CAREER_LAUNCH_STEPS.length})
+          Штаб выхода ({launchDone}/{CAREER_LAUNCH_STEPS.length})
         </button>
         <button
           type="button"
@@ -168,7 +184,7 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
 
       <div key={tab} class="d-view-enter">
         {tab === 'deck' ? (
-          <DeckTab today={today} ui={ui} onNotify={onNotify} initialQuery={focusCardQuery} />
+          <DeckTab today={today} ui={ui} onNotify={onNotify} focus={focusCard} />
         ) : null}
         {tab === 'cr' ? (
           <CodeReviewTab today={today} ui={ui} onNotify={onNotify} focusCaseId={focusCrId} />
@@ -202,17 +218,17 @@ function DeckTab({
   today,
   ui,
   onNotify,
-  initialQuery,
+  focus,
 }: {
   readonly today: Ymd;
   readonly ui: UiApi;
   readonly onNotify: (msg: string) => void;
-  readonly initialQuery?: string;
+  readonly focus?: { readonly query: string; readonly nonce: number } | null;
 }) {
   const { data, set } = ui;
   const [blockFilter, setBlockFilter] = useState<FlashcardBlockId | 'all'>('all');
   const [deckPane, setDeckPane] = useState<'cards' | 'guide' | 'practice'>('cards');
-  const [search, setSearch] = useState(initialQuery ?? '');
+  const [search, setSearch] = useState(focus?.query ?? '');
   const [flipped, setFlipped] = useState(false);
   const [newBlock, setNewBlock] = useState<FlashcardBlockId>(1);
   const [front, setFront] = useState('');
@@ -221,12 +237,13 @@ function DeckTab({
   const [importText, setImportText] = useState('');
 
   useEffect(() => {
-    if (initialQuery !== undefined && initialQuery.trim() !== '') {
+    if (focus && focus.query.trim() !== '') {
       setBlockFilter('all');
-      setSearch(initialQuery);
+      setDeckPane('cards');
+      setSearch(focus.query);
       setFlipped(false);
     }
-  }, [initialQuery]);
+  }, [focus?.nonce]);
 
   // Защита от спойлеров в правой колонке: свёрнуто по умолчанию + скрытие ответов
   const [listExpanded, setListExpanded] = useState(false);
@@ -259,6 +276,10 @@ function DeckTab({
 
   const activeCard = useMemo(() => pickCard(filtered, today), [filtered, today]);
   const knownFiltered = filtered.filter((c) => c.known).length;
+  const blitzPoolSize = Math.min(10, (filtered.length >= 4 ? filtered : allNet).length);
+
+  // Если карточка сменилась не из-за ответа (поиск, удаление, синхронизация) — показываем вопрос, а не ответ.
+  useEffect(() => { setFlipped(false); }, [activeCard?.id]);
 
   const startBlitz = (): void => {
     const pool = [...(filtered.length >= 4 ? filtered : allNet)];
@@ -345,7 +366,7 @@ function DeckTab({
       setImportOpen(false);
       onNotify(`Импортировано карточек: ${count}`);
     } else {
-      onNotify('Поддерживается Anki (.tsv / .txt через Tab) и строки: Блок(1..6) | Вопрос | Ответ');
+      onNotify('Новых карточек нет: дубликаты пропущены или формат не распознан (Anki .tsv/.txt через Tab или «Блок(1..9) | Вопрос | Ответ»)');
     }
   };
 
@@ -412,7 +433,7 @@ function DeckTab({
             <div class="d-row-between d-mb-12">
               <CardTitle
                 mark="練"
-                text={blitz ? 'Блиц-экзамен (10 вопросов)' : 'Режим тренировки (SRS)'}
+                text={blitz ? `Блиц-экзамен (${blitz.deck.length} вопросов)` : 'Режим тренировки (SRS)'}
                 aside={
                   blitz
                     ? `${fmtSeconds(blitz.finishedSecs ?? blitzElapsed)}`
@@ -433,9 +454,11 @@ function DeckTab({
                   type="button"
                   class="d-btn d-btn--sm d-btn--primary"
                   onClick={startBlitz}
+                  disabled={blitzPoolSize === 0}
+                  title={blitzPoolSize === 0 ? 'В колоде нет карточек' : undefined}
                 >
                   <IconBolt size={13} />
-                  <span>Блиц-экзамен (10)</span>
+                  <span>Блиц-экзамен ({blitzPoolSize})</span>
                 </button>
               )}
             </div>
@@ -448,7 +471,7 @@ function DeckTab({
                       <span class="d-muted-sm">Результат блиц-прогона</span>
                       <div class="d-blitz-score d-num">
                         {blitz.score} / {blitz.deck.length}{' '}
-                        <span class={blitz.score >= 8 ? 'is-pos' : 'is-acc'}>
+                        <span class={blitz.score >= Math.ceil(blitz.deck.length * 0.8) ? 'is-pos' : 'is-acc'}>
                           ({Math.round((blitz.score / blitz.deck.length) * 100)}%)
                         </span>
                       </div>
@@ -472,7 +495,7 @@ function DeckTab({
                       </ul>
                     </div>
                   ) : (
-                    <p class="d-empty d-mt-8">Чистый прогон 10/10 — отличная готовность к техсобесу!</p>
+                    <p class="d-empty d-mt-8">Чистый прогон {blitz.deck.length}/{blitz.deck.length} — отличная готовность к техсобесу!</p>
                   )}
 
                   <div class="d-row-between d-mt-12">
@@ -481,7 +504,7 @@ function DeckTab({
                       class="d-btn d-btn--sm d-btn--primary"
                       onClick={startBlitz}
                     >
-                      Ещё 10 вопросов
+                      Ещё раунд ({blitzPoolSize})
                     </button>
                     {blitz.missed.length > 0 ? (
                       <button
@@ -548,9 +571,22 @@ function DeckTab({
                 })()
               )
             ) : activeCard === null ? (
-              <p class="d-empty">В выбранном фильтре нет карточек.</p>
+              <div class="d-empty-state">
+                <p class="d-empty">{search.trim() ? `По запросу «${search.trim()}» карточек нет.` : 'В выбранном блоке пока нет карточек.'}</p>
+                {search.trim() || blockFilter !== 'all' ? (
+                  <button type="button" class="d-btn d-btn--sm d-mt-10" onClick={() => { setSearch(''); setBlockFilter('all'); }}>
+                    Сбросить фильтры
+                  </button>
+                ) : null}
+              </div>
             ) : (
               <>
+                {search.trim() ? (
+                  <div class="d-filter-note">
+                    <span>Тренировка по поиску «{search.trim()}» · {filtered.length} шт.</span>
+                    <button type="button" class="d-link-btn" onClick={() => setSearch('')}>Сбросить</button>
+                  </div>
+                ) : null}
                 <div class="d-row-between d-mb-8">
                   <span class="d-tag">
                     {FLASHCARD_BLOCKS[activeCard.block ?? 1]}
@@ -644,7 +680,7 @@ function DeckTab({
             {importOpen ? (
               <form class="d-form d-form--col d-mt-12" onSubmit={handleImport}>
                 <p class="d-muted-sm">
-                  Поддерживается стандартный экспорт из Anki (`.txt` / `.tsv` через `Tab`, с заголовками `#separator:tab` и очисткой HTML) или строки `Блок(1..6) | Вопрос | Ответ`. Карточки без номера блока попадут в Б{newBlock}.
+                  Поддерживается стандартный экспорт из Anki (`.txt` / `.tsv` через `Tab`, с заголовками `#separator:tab` и очисткой HTML) или строки `Блок(1..9) | Вопрос | Ответ`. Карточки без номера блока попадут в Б{newBlock}.
                 </p>
                 <textarea
                   class="d-textarea d-num"
@@ -732,6 +768,8 @@ function DeckTab({
                 Развернуть базу вопросов без спойлеров ({filtered.length})
               </button>
             </div>
+          ) : filtered.length === 0 ? (
+            <p class="d-empty">Ничего не найдено. Попробуйте другой запрос или «Все блоки».</p>
           ) : (
             <ul class="d-list d-scroll-tall">
               {filtered.map((card) => {
@@ -777,11 +815,24 @@ function DeckTab({
         </section>
       </div>
       ) : blockFilter === 'all' ? (
-        <section class="d-card"><p class="d-muted-sm">Выберите один из шести блоков выше, чтобы открыть учебник или практику.</p></section>
+        <section class="d-card d-block-picker">
+          <p class="d-muted-sm d-mb-10">Выберите блок, чтобы открыть {deckPane === 'guide' ? 'учебник' : 'практику'}:</p>
+          <div class="d-block-picker__grid">
+            {BLOCK_IDS.map((b) => (
+              <button type="button" key={b} class="d-block-picker__item" onClick={() => setBlockFilter(b)}>
+                <strong>Б{b}</strong>
+                <span>{FLASHCARD_BLOCKS[b].replace(/^Б\d+:\s*/, '')}</span>
+              </button>
+            ))}
+          </div>
+        </section>
       ) : deckPane === 'guide' ? (
-        <BookReader block={blockFilter} ui={ui} />
+        <BookReader key={`guide-${blockFilter}`} block={blockFilter} ui={ui} />
       ) : (
-        <><GuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} pane={deckPane} /><BookReader block={blockFilter} ui={ui} mode="practice" /></>
+        <div class="d-stack" key={`practice-${blockFilter}`}>
+          {dotnetBlockGuides[String(blockFilter)] ? <GuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} pane={deckPane} /> : null}
+          <BookReader block={blockFilter} ui={ui} mode="practice" />
+        </div>
       )}
     </div>
   );
@@ -795,7 +846,7 @@ function GuidePane({ guide, ui, pane }: { readonly guide: DotnetBlockGuide; read
   if (guide.ready === false && pane === 'guide') return <section class="d-card"><CardTitle mark="書" text={guide.title} /><p class="d-muted-sm">Конспект этого блока ещё не загружен</p></section>;
   return (
     <div class="d-stack">
-      {pane === 'guide' && guide.ready && guide.sections.length > 0 ? <section class="d-card"><CardTitle mark="書" text={guide.title} aside={`${guide.sections.length} разделов`} />{guide.sections.map((section) => <details class="d-guide-section" key={section.id}><summary><strong>{section.title}</strong><small>{section.summary}</small></summary><div class="d-guide-section__body">{section.body.map((paragraph, index) => <p key={`${section.id}-${index}`}>{paragraph}</p>)}{section.code && <div class="d-guide-code"><div class="d-row-between"><small>{section.code.caption ?? section.code.lang}</small><button type="button" class="d-btn d-btn--sm" onClick={() => void navigator.clipboard?.writeText(section.code!.snippet)}>Копировать</button></div><pre><code>{section.code.snippet}</code></pre></div>}{section.keyTakeaways && <ul class="d-guide-takeaways">{section.keyTakeaways.map((item) => <li key={item}>{item}</li>)}</ul>}</div></details>)}</section> : null}
+      {pane === 'guide' && guide.ready && guide.sections.length > 0 ? <section class="d-card"><CardTitle mark="書" text={guide.title} aside={`${guide.sections.length} разделов`} />{guide.sections.map((section) => <details class="d-guide-section" key={section.id}><summary><strong>{section.title}</strong><small>{section.summary}</small></summary><div class="d-guide-section__body">{section.body.map((paragraph, index) => <p key={`${section.id}-${index}`}>{paragraph}</p>)}{section.code && <div class="d-guide-code"><div class="d-row-between"><small>{section.code.caption ?? section.code.lang}</small><CopyButton text={section.code.snippet} /></div><pre><code>{section.code.snippet}</code></pre></div>}{section.keyTakeaways && <ul class="d-guide-takeaways">{section.keyTakeaways.map((item) => <li key={item}>{item}</li>)}</ul>}</div></details>)}</section> : null}
       {pane === 'guide' && guide.ready && guide.traps.length > 0 ? <section class="d-card"><CardTitle mark="⚠" text="Ловушки тимлида" />{guide.traps.map((trap, index) => <details class="d-guide-trap" key={`${guide.blockId}-trap-${index}`}><summary>{trap.question}</summary><div class="d-guide-trap__answers"><div><strong>Слабый ответ</strong><p>{trap.badAnswer}</p></div><div><strong>Ответ мидла</strong><p>{trap.strongAnswer}</p></div></div></details>)}</section> : null}
       {pane === 'practice' ? <section class="d-card"><CardTitle mark="⌘" text="Практика" aside={`${completed}/${labIds.length} лаб`} />{(!guide.ready || guide.labs.length === 0) ? <p class="d-muted-sm">Практические лабы этого блока ещё не загружены.</p> : null}{guide.labs.map((lab) => { const id = `${guide.blockId}:${lab.id}`; return <article class="d-guide-lab" key={id}><label><input type="checkbox" checked={Boolean(data.dotnetLabsDone[id])} onChange={() => toggleLab(id)} /><strong>{lab.title}</strong></label><p>{lab.goal}</p><ol>{lab.steps.map((step, index) => <li key={`${id}-${index}`}>{step}</li>)}</ol><p class="d-guide-lab__verify"><strong>Проверка:</strong> {lab.verify}</p></article>; })}</section> : null}
       {pane === 'guide' && guide.ready && guide.sections.length === 0 && guide.traps.length === 0 ? <section class="d-card"><p class="d-muted-sm">В этом блоке пока нет разделов конспекта.</p></section> : null}
@@ -852,7 +903,7 @@ function CodeReviewTab({
         <CardTitle
           mark="審"
           text="Кейсы C# (.NET)"
-          aside={`${data.codeReviewDone.length}/${codeReviewCases.length}`}
+          aside={`${countSeedDone(data.codeReviewDone, codeReviewCases)}/${codeReviewCases.length}`}
         />
         <ul class="d-list">
           {codeReviewCases.map((item) => {
@@ -1009,7 +1060,7 @@ function CareerHqTab({
           class={sub === 'plan' ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
           onClick={() => setSub('plan')}
         >
-          План ({data.career.launchDone.length}/{CAREER_LAUNCH_STEPS.length})
+          План ({countSeedDone(data.career.launchDone, CAREER_LAUNCH_STEPS)}/{CAREER_LAUNCH_STEPS.length})
         </button>
         <button
           type="button"
@@ -1037,14 +1088,14 @@ function CareerHqTab({
           class={sub === 'traps' ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
           onClick={() => setSub('traps')}
         >
-          Ловушки ({data.career.trapsDone.length}/{CAREER_TRAPS_20.length})
+          Ловушки ({countSeedDone(data.career.trapsDone, CAREER_TRAPS_20)}/{CAREER_TRAPS_20.length})
         </button>
         <button
           type="button"
           class={sub === 'why' ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
           onClick={() => setSub('why')}
         >
-          Три почему ({data.career.whyDone.length}/{CAREER_WHY_10.length})
+          Три почему ({countSeedDone(data.career.whyDone, CAREER_WHY_10)}/{CAREER_WHY_10.length})
         </button>
         <button
           type="button"
@@ -1060,7 +1111,7 @@ function CareerHqTab({
           <CardTitle
             mark="策"
             text="План запуска поиска Middle .NET (12 шагов)"
-            aside={`${data.career.launchDone.length}/12`}
+            aside={`${countSeedDone(data.career.launchDone, CAREER_LAUNCH_STEPS)}/${CAREER_LAUNCH_STEPS.length}`}
           />
           <ul class="d-list">
             {CAREER_LAUNCH_STEPS.map((st) => {
@@ -1261,7 +1312,7 @@ function CareerHqTab({
           <CardTitle
             mark="罠"
             text="20 ловушек техсобесов и антифрода 2026"
-            aside={`${data.career.trapsDone.length}/20 отработано`}
+            aside={`${countSeedDone(data.career.trapsDone, CAREER_TRAPS_20)}/${CAREER_TRAPS_20.length} отработано`}
           />
           <ul class="d-list">
             {CAREER_TRAPS_20.map((tr) => {
@@ -1294,7 +1345,7 @@ function CareerHqTab({
           <CardTitle
             mark="問"
             text="Защита опыта «Три почему» (10 глубоких вопросов по резюме)"
-            aside={`${data.career.whyDone.length}/10`}
+            aside={`${countSeedDone(data.career.whyDone, CAREER_WHY_10)}/${CAREER_WHY_10.length}`}
           />
           <ul class="d-list">
             {CAREER_WHY_10.map((item) => {
@@ -1732,9 +1783,11 @@ function CrmGapsTaxTab({
               step={5000}
               min={50000}
               value={data.career.ndflNetMonthly}
-              onInput={(e) =>
-                patchCareer(set, { ndflNetMonthly: Number(e.currentTarget.value) || 220_000 })
-              }
+              onInput={(e) => {
+                // Пустое поле/промежуточный ввод не перезаписываем дефолтом — сохраняем только валидное число.
+                const n = Number(e.currentTarget.value);
+                if (e.currentTarget.value !== '' && Number.isFinite(n) && n > 0) patchCareer(set, { ndflNetMonthly: n });
+              }}
             />
           </label>
           <dl class="d-rows">

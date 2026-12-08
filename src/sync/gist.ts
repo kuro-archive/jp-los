@@ -47,7 +47,13 @@ export interface RemoteSnapshot {
 
 /** Токен хранится только в localStorage этого браузера. В репозиторий, gist и копии не попадает. */
 export function loadConfig(): SyncConfig | null {
-  const raw = localStorage.getItem(CONFIG_KEY);
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(CONFIG_KEY);
+  } catch {
+    // localStorage недоступен (приватный режим / политика безопасности) — работаем без синка
+    return null;
+  }
   if (!raw) return null;
   try {
     const c = JSON.parse(raw) as Partial<SyncConfig>;
@@ -61,8 +67,12 @@ export function loadConfig(): SyncConfig | null {
 }
 
 export function saveConfig(c: SyncConfig | null): void {
-  if (c) localStorage.setItem(CONFIG_KEY, JSON.stringify(c));
-  else localStorage.removeItem(CONFIG_KEY);
+  try {
+    if (c) localStorage.setItem(CONFIG_KEY, JSON.stringify(c));
+    else localStorage.removeItem(CONFIG_KEY);
+  } catch {
+    // хранилище недоступно — конфиг живёт только до перезагрузки
+  }
 }
 
 function headers(token: string, extra: Record<string, string> = {}): Record<string, string> {

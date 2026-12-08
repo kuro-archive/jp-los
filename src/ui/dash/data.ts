@@ -6,9 +6,12 @@ import {
   type LegendPassport,
 } from '../../data/career';
 import {
+  codeReviewCases,
   defaultFlashcards,
   type FlashcardBlockId,
 } from '../../data/dotnet';
+import { extraFlashcards } from '../../data/dotnet-extra';
+import { seniorFlashcards } from '../../data/dotnet-extra-senior';
 import {
   defaultDebts,
   type DebtScheduleItem,
@@ -317,7 +320,7 @@ export const DEFAULT_CARDS: readonly Card[] = [
     box: 0,
     due: null,
   })),
-  ...defaultFlashcards.map<Card>((c) => ({
+  ...[...defaultFlashcards, ...extraFlashcards, ...seniorFlashcards].map<Card>((c) => ({
     id: c.id,
     deck: 'net',
     block: c.b,
@@ -647,16 +650,74 @@ const isJpSessionType: Guard<JpSessionType> = (v): v is JpSessionType =>
 
 /* ---------- Чтение UiData из единого AppState ---------- */
 
+/* ---------- Наложение актуальных текстов seed на сохранённый прогресс ----------
+ * Сохранённые записи — полные копии seed на момент первого запуска. Чтобы правки текстов
+ * в src/data/* доходили до пользователя, при чтении подставляем свежие тексты по id,
+ * оставляя пользовательское состояние (done, SRS-поля, отредактированные гайды) нетронутым.
+ * Новые этапы Мастер-плана (коды вне исторических 01–08) дописываются в конец.
+ * Ключи и форма данных не меняются; в базу ничего не пишется до следующей правки.
+ */
+const LEGACY_PLAN_STAGE_CODES: ReadonlySet<string> = new Set(['01', '02', '03', '04', '05', '06', '07', '08']);
+
+const SEED_PLAN_STAGES = new Map(DEFAULT_JP28_PROJECT_STAGES().map((st) => [st.code, st]));
+const SEED_PLAN_STEPS = new Map(defaultPlanStages.flatMap((st) => st.steps.map((s) => [s.id, s] as const)));
+const SEED_JP_STAGES = new Map(defaultJpStages.map((st) => [`jpst_${st.code}`, st]));
+const SEED_JP_STEPS = new Map(defaultJpStages.flatMap((st) => st.steps.map((s) => [s.id, s] as const)));
+const SEED_MILESTONES = new Map(defaultMilestones.map((m) => [m.id, m]));
+const SEED_CARDS_BY_ID = new Map(DEFAULT_CARDS.map((c) => [c.id, c]));
+
+function DEFAULT_JP28_PROJECT_STAGES(): readonly ProjectStage[] {
+  return DEFAULT_JP28_PROJECT.stages ?? [];
+}
+
+function overlayProject(p: Project): Project {
+  if (p.id !== DEFAULT_JP28_PROJECT.id || !p.stages) return p;
+  const stages = p.stages.map((st) => {
+    const seed = SEED_PLAN_STAGES.get(st.code);
+    const steps = st.steps.map((s) => {
+      const seedStep = SEED_PLAN_STEPS.get(s.id);
+      return seedStep ? { ...s, text: seedStep.title, tag: seedStep.tag } : s;
+    });
+    return seed ? { ...st, title: seed.title, summary: seed.summary, date: seed.date, unlockRule: seed.unlockRule, steps } : { ...st, steps };
+  });
+  const presentCodes = new Set(stages.map((st) => st.code));
+  const added = DEFAULT_JP28_PROJECT_STAGES().filter((st) => !LEGACY_PLAN_STAGE_CODES.has(st.code) && !presentCodes.has(st.code));
+  return { ...p, stages: added.length > 0 ? [...stages, ...added] : stages };
+}
+
+function overlayJpStage(st: JpStage): JpStage {
+  const seed = SEED_JP_STAGES.get(st.id);
+  const steps = st.steps.map((s) => {
+    const seedStep = SEED_JP_STEPS.get(s.id);
+    return seedStep
+      ? { ...s, title: seedStep.title, tag: seedStep.tag, mins: seedStep.mins, mobile: seedStep.mobile, guide: seedStep.guide, links: seedStep.links }
+      : s;
+  });
+  return seed
+    ? { ...st, short: seed.short, date: seed.date, targetHours: seed.targetHours, title: seed.title, summary: seed.summary, steps }
+    : { ...st, steps };
+}
+
+function overlayMilestone(m: Milestone): Milestone {
+  const seed = SEED_MILESTONES.get(m.id);
+  return seed ? { ...m, title: seed.title } : m;
+}
+
+function overlayCard(c: Card): Card {
+  const seed = SEED_CARDS_BY_ID.get(c.id);
+  return seed && seed.deck === c.deck ? { ...c, front: seed.front, back: seed.back, block: seed.block } : c;
+}
+
 export function readUiData(state: AppState): UiData {
   return {
     tasks: readList(state, 'tasks', isTask),
     study: readList(state, 'study', isTask),
     studySubjects: readList(state, 'studySubjects', isStudySubject),
-    projects: readList(state, 'projects', isProject),
-    milestones: readList(state, 'milestones', isMilestone),
+    projects: readList(state, 'projects', isProject).map(overlayProject),
+    milestones: readList(state, 'milestones', isMilestone).map(overlayMilestone),
     notes: readList(state, 'notes', isNote),
     lists: readList(state, 'lists', isCustomList),
-    cards: readList(state, 'cards', isCard),
+    cards: readList(state, 'cards', isCard).map(overlayCard),
     wishes: readList(state, 'wishes', isWish),
     inbox: readOne(state, 'inbox', isStr, ''),
     habitItems: readOne(state, 'habitItems', isHabitItemList, DEFAULT_HABIT_ITEMS),
@@ -680,7 +741,7 @@ export function readUiData(state: AppState): UiData {
     jpLog: readMap(state, 'jpLog', isNum),
     jpTypeLog: readMap(state, 'jpTypeLog', isJpSessionType),
     jpVocab: readOne(state, 'jpVocab', isJpVocab, DEFAULT_JP_VOCAB),
-    jpStages: readList(state, 'jpStages', isJpStage),
+    jpStages: readList(state, 'jpStages', isJpStage).map(overlayJpStage),
     flashLog: readMap(state, 'flashLog', isNum),
   };
 }
@@ -937,8 +998,10 @@ export function projectStepsCount(p: Project): { readonly done: number; readonly
 export function buildCounters(data: UiData, financeLabel: string): Record<SectionId, string> {
   const netCards = data.cards.filter((c) => c.deck === 'net');
   const netKnown = netCards.filter((c) => c.known).length;
-  const crDone = data.codeReviewDone.length;
-  const launchDone = data.career.launchDone.length;
+  const crIds = new Set(data.codeReviewDone);
+  const crDone = codeReviewCases.filter((c) => crIds.has(c.id)).length;
+  const launchIds = new Set(data.career.launchDone);
+  const launchDone = CAREER_LAUNCH_STEPS.filter((s) => launchIds.has(s.id)).length;
 
   const jpHrs = totalJpHours(data);
   const jpStepsAll = data.jpStages.flatMap((s) => s.steps);
@@ -962,7 +1025,7 @@ export function buildCounters(data: UiData, financeLabel: string): Record<Sectio
 
   return {
     finance: financeLabel,
-    dotnet: `${netKnown}/${netCards.length} карт · CR ${crDone}/16 · штаб ${launchDone}/${CAREER_LAUNCH_STEPS.length}`,
+    dotnet: `${netKnown}/${netCards.length} карт · CR ${crDone}/${codeReviewCases.length} · штаб ${launchDone}/${CAREER_LAUNCH_STEPS.length}`,
     japanese: `${jpHrs} ч / 950 ч · шаги ${jpStepsDone}/${jpStepsAll.length} · ${data.jpVocab.words} сл.`,
     projects: `${pCounts.done}/${pCounts.total} шагов · вехи ${milestonesDone}/${data.milestones.length}`,
     study: `${data.studySubjects.length} курса · ${studyOpen} в работе · ${studyDone} сдано`,

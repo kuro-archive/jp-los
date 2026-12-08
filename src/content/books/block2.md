@@ -488,3 +488,442 @@ dotnet-dump analyze ./core_20261205_032300
 1. Создай эндпоинт `/slow-work`, который принимает `CancellationToken ct`, связывает его с 2-секундным таймаутом через `CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token)` и запускает цикл из 10 шагов с `await Task.Delay(500, linkedCts.Token)`.
 2. Протестируй два сценария: 1) дождись срабатывания таймаута (2 сек); 2) отправь запрос и оборви его со стороны клиента через 300 мс (Ctrl+C в `curl`).
 3. **Критерий проверки:** В логах сервера в обоих случаях цикл немедленно прерывается с `OperationCanceledException` (а не дорабатывает все 5 секунд вхолостую), фиксируя причину отмены.
+
+---
+
+# Блок 2 (Senior-углубление): Конкурентные пайплайны, модель памяти и диагностика
+
+Middle-уровень отвечает на вопрос «как написать `async`-метод и не заблокировать пул». Senior-уровень — на вопрос «как спроектировать конкурентную подсистему, которая выдерживает перегрузку, корректно останавливается при деплое и диагностируется в проде за минуты».
+
+---
+
+## 10. System.Threading.Channels: bounded/unbounded, backpressure и producer/consumer-пайплайны
+
+`System.Threading.Channels` — асинхронная замена `BlockingCollection<T>` из раздела 8: та же модель «производитель → буфер → потребитель», но ожидание реализовано через `ValueTask`, а не через блокировку потока. `Channel<T>` разделён на `ChannelWriter<T>` (`WriteAsync`, `TryWrite`, `WaitToWriteAsync`, `TryComplete`) и `ChannelReader<T>` (`ReadAsync`, `TryRead`, `WaitToReadAsync`, `ReadAllAsync`, `Completion`).
+
+`Channel.CreateUnbounded<T>()` не ограничивает буфер: производитель никогда не ждёт. Если потребитель (БД, внешний API) деградировал, очередь растёт вплоть до `OutOfMemoryException`. `Channel.CreateBounded<T>` вводит **backpressure**, и поведение при заполнении задаёт `BoundedChannelFullMode`: `Wait` (по умолчанию: `WriteAsync` асинхронно ждёт места, `TryWrite` возвращает `false`), `DropNewest`, `DropOldest` и `DropWrite`. Для режимов с потерей есть перегрузка `CreateBounded` с коллбэком `itemDropped` — в него стоит повесить метрику, иначе потери останутся невидимыми.
+
+Флаги `SingleReader`/`SingleWriter` — обещание, а не проверка: фабрика выберет более быструю реализацию, а при нарушении обещания поведение не определено. Завершение — часть контракта: писатель вызывает `TryComplete(exception?)`, после чего `ReadAllAsync` дочитывает остаток и выходит, а ошибка всплывает у читателей. Многоэтапный пайплайн строится цепочкой каналов, где каждый этап в `finally` завершает свой выходной канал. Граница применимости: канал живёт в памяти процесса, и при рестарте пода его содержимое теряется — то, что терять нельзя, идёт через Outbox или брокер.
+
+```csharp
+using System.Threading.Channels;
+
+public sealed class AuditQueue
+{
+    private readonly Channel<AuditEvent> _channel = Channel.CreateBounded<AuditEvent>(
+        new BoundedChannelOptions(capacity: 10_000)
+        {
+            FullMode = BoundedChannelFullMode.Wait, // backpressure: WriteAsync ждёт свободного места
+            SingleReader = true
+        });
+
+    public ChannelReader<AuditEvent> Reader => _channel.Reader;
+
+    public ValueTask EnqueueAsync(AuditEvent evt, CancellationToken ct) =>
+        _channel.Writer.WriteAsync(evt, ct); // ждёт не дольше, чем живёт HTTP-запрос
+}
+
+public sealed class AuditWriter(AuditQueue queue, IAuditRepository repo) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var batch = new List<AuditEvent>(500);
+        while (await queue.Reader.WaitToReadAsync(stoppingToken))
+        {
+            // Вычитываем накопленное без лишних await и пишем пачкой
+            while (batch.Count < 500 && queue.Reader.TryRead(out AuditEvent? evt)) batch.Add(evt);
+            await repo.InsertBatchAsync(batch, stoppingToken);
+            batch.Clear();
+        }
+    }
+}
+```
+
+**Ключевые тезисы:**
+* `Channel<T>` — асинхронный producer/consumer без блокировки потоков, с раздельными `ChannelWriter<T>` и `ChannelReader<T>`.
+* Unbounded-канал не даёт backpressure; в проде по умолчанию нужен bounded с осознанным `BoundedChannelFullMode` и метрикой потерь.
+* `SingleReader`/`SingleWriter` — оптимизация-обещание; завершение (`TryComplete(ex)`) распространяется по пайплайну.
+* Содержимое канала теряется при рестарте процесса — это локальный буфер, а не гарантированная доставка.
+
+---
+
+## 11. IAsyncEnumerable: await foreach, WithCancellation и [EnumeratorCancellation]
+
+`IAsyncEnumerable<T>` — асинхронный аналог `IEnumerable<T>`: `GetAsyncEnumerator(CancellationToken)` возвращает перечислитель с `ValueTask<bool> MoveNextAsync()` и `DisposeAsync()`. Метод с `async` и `yield return` компилируется в класс, который одновременно является перечислимым, перечислителем и `IValueTaskSource<bool>` (на базе `ManualResetValueTaskSourceCore<bool>`), поэтому пошаговая итерация не аллоцирует `Task` на каждый элемент. Ценность — потоковая обработка с постоянной памятью: EF Core отдаёт `AsAsyncEnumerable()` поверх открытого ридера, а ASP.NET Core сериализует возвращённый `IAsyncEnumerable<T>` в JSON-массив по мере `yield`. Обратная сторона — соединение с БД удерживается всё время итерации.
+
+Самое тонкое место — отмена. Токен можно передать параметром метода-итератора или через `source.WithCancellation(ct)`, который передаёт его в `GetAsyncEnumerator`. Чтобы итератор увидел токен из `WithCancellation`, параметр должен быть помечен `[EnumeratorCancellation]`: тогда компилятор подставит токен перечислителя, а если переданы оба — создаст связанный источник. Без атрибута токен из `WithCancellation` молча игнорируется, а компилятор выдаёт предупреждение CS8425 — его стоит поднять до ошибки.
+
+`ConfigureAwait(false)` для стримов применяется к самой последовательности и действует на все внутренние `MoveNextAsync`/`DisposeAsync`. Ранний выход из `await foreach` (`break`, исключение) вызывает `DisposeAsync`, который выполняет `finally` итератора — там закрываются ридеры. LINQ-операторы для `IAsyncEnumerable<T>` раньше жили в пакете `System.Linq.Async`, а в .NET 10 вошли в стандартную библиотеку. `Task.WhenEach` (.NET 9) возвращает `IAsyncEnumerable<Task<T>>` и заменяет ручной цикл с `Task.WhenAny` из раздела 6.
+
+```csharp
+using System.Runtime.CompilerServices;
+
+public sealed class OrderExporter(AppDbContext db)
+{
+    public async IAsyncEnumerable<OrderDto> StreamAsync(
+        DateTime fromUtc,
+        [EnumeratorCancellation] CancellationToken ct = default) // связывает параметр с WithCancellation
+    {
+        var source = db.Orders.AsNoTracking()
+            .Where(o => o.CreatedAtUtc >= fromUtc)
+            .OrderBy(o => o.Id)
+            .AsAsyncEnumerable();
+
+        await foreach (Order o in source.WithCancellation(ct))
+        {
+            yield return new OrderDto(o.Id, o.Total); // по одному элементу, без List<T> в памяти
+        }
+    }
+}
+
+// Потребитель передаёт токен, не зная сигнатуры итератора
+public static async Task ExportAsync(OrderExporter exporter, IOrderSink sink, DateTime fromUtc, CancellationToken ct)
+{
+    await foreach (OrderDto dto in exporter.StreamAsync(fromUtc).WithCancellation(ct).ConfigureAwait(false))
+    {
+        await sink.WriteAsync(dto, ct);
+    }
+}
+```
+
+**Ключевые тезисы:**
+* Async-итератор — класс-перечислитель на `ManualResetValueTaskSourceCore<bool>`, без `Task` на каждый элемент.
+* Стриминг даёт постоянную память, но удерживает соединение на всё время итерации.
+* Без `[EnumeratorCancellation]` токен из `WithCancellation` игнорируется (CS8425); при двух токенах компилятор их связывает.
+* `break` или исключение в `await foreach` вызывает `DisposeAsync` и выполняет `finally` итератора.
+
+---
+
+## 12. System.Threading.Lock (.NET 9) и выбор примитива: когда что
+
+В .NET 9 появился тип `System.Threading.Lock`, а C# 13 научил оператор `lock` распознавать его: для поля типа `Lock` конструкция `lock (_sync)` компилируется не в `Monitor.Enter/Exit`, а в `using (_sync.EnterScope())`, где `Lock.Scope` — `ref struct`. Состояние хранится в самом объекте `Lock`, а не в заголовке объекта и sync block. Ловушка миграции: если `Lock` привести к `object`, `lock` по такой ссылке снова станет `Monitor`, и два участка, «лочащихся на одно и то же», перестанут исключать друг друга (компилятор предупреждает). Семантика прежняя: реентерабельность, привязка к потоку, никакого `await` внутри.
+
+Выбор примитива определяется длительностью секции, наличием `await` и соотношением чтений и записей:
+* **`Lock`/`lock`** — по умолчанию для коротких синхронных секций (правка словаря, несколько полей).
+* **`Interlocked`** — когда инвариант укладывается в одну ячейку (счётчик, флаг, замена ссылки через CAS).
+* **`SpinLock`** — только для сверхкоротких секций по результатам замеров. Это изменяемый `struct`: его нельзя копировать и объявлять `readonly`-полем — вызовы пойдут на защитные копии, и взаимное исключение сломается.
+* **`ReaderWriterLockSlim`** — длинные чтения и редкие записи; на коротких секциях часто проигрывает `lock`, привязан к потоку и несовместим с `await`.
+* **`SemaphoreSlim`** — единственный с `WaitAsync`: асинхронные секции и ограничение параллелизма. Не привязан к потоку и нереентерабелен: повторный `WaitAsync` в той же логической цепочке — дедлок.
+
+Для read-mostly данных часто лучше вообще не блокировать читателей: держать неизменяемый снимок (`FrozenDictionary` из .NET 8 или `ImmutableDictionary`) и атомарно заменять ссылку при редких обновлениях.
+
+```csharp
+public sealed class RateCounter
+{
+    private readonly Lock _sync = new();              // .NET 9+, C# 13
+    private readonly Dictionary<string, int> _hits = new();
+
+    public int Hit(string key)
+    {
+        lock (_sync) // компилируется в using (_sync.EnterScope())
+        {
+            _hits.TryGetValue(key, out int n);
+            return _hits[key] = n + 1;
+        }
+    }
+    // ОШИБКА: object o = _sync; lock (o) { } — это Monitor, он НЕ исключает секцию выше
+}
+
+public sealed class TokenCache(Func<CancellationToken, Task<string>> refresh)
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private string? _token;
+
+    public async ValueTask<string> GetAsync(CancellationToken ct)
+    {
+        if (Volatile.Read(ref _token) is { } cached) return cached; // быстрый путь без блокировки
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (_token is { } again) return again;   // обновили, пока мы ждали
+            string fresh = await refresh(ct);        // await внутри секции — только с SemaphoreSlim
+            Volatile.Write(ref _token, fresh);
+            return fresh;
+        }
+        finally { _gate.Release(); }
+    }
+}
+```
+
+**Ключевые тезисы:**
+* `lock` по полю типа `Lock` компилируется в `EnterScope()`; приведение к `object` возвращает `Monitor` и ломает взаимное исключение.
+* `Lock`, `Monitor`, `SpinLock` и `ReaderWriterLockSlim` привязаны к потоку; для async-секций — `SemaphoreSlim.WaitAsync`.
+* `SpinLock` — изменяемый `struct`: никогда не `readonly`-поле и не копировать.
+* Для read-mostly данных неизменяемый снимок с атомарной заменой ссылки часто лучше `ReaderWriterLockSlim`.
+
+---
+
+## 13. Модель памяти глубже: volatile, store→load, x64 против ARM64 и безопасная публикация
+
+Раздел 7 описал базовые гарантии `Volatile` и `Interlocked`. На Senior-уровне важно, какие именно перестановки они запрещают. `Volatile.Read` даёт **acquire**-семантику, `Volatile.Write` — **release**; этого достаточно для схемы «записал данные → опубликовал флаг → другой поток прочитал флаг → читает данные». Но acquire/release **не запрещают перестановку store→load**: запись одного поля и последующее чтение другого могут поменяться местами. Поэтому схема «поставил свой `volatile`-флаг → проверил чужой» (алгоритм Деккера) не работает — оба потока могут войти одновременно. Между записью и чтением нужен полный барьер: `Interlocked.*` или `Interlocked.MemoryBarrier()`.
+
+Переставляют и JIT, и процессор. JIT вправе вынести чтение обычного поля из цикла: `while (!_stop) { }` в Release может стать бесконечным. x64 имеет сильную модель (TSO), где переставляется фактически только store→load, а ARM64 (Apple Silicon, AWS Graviton) — слабую. Гонка, незаметная на x64, может проявиться на ARM64-нодах. На неявные гарантии рантайма лучше не опираться — явные `Volatile`, `lock` или `Lazy<T>` видны ревьюеру.
+
+`volatile` не делает составные операции атомарными: `_counter++` по `volatile int` теряет инкременты — нужен `Interlocked.Increment`. Ключевое слово нельзя применить к `long`/`double`. Double-checked locking корректен только с `volatile`-полем, но почти всегда проще `Lazy<T>` (режим по умолчанию `ExecutionAndPublication` вызывает фабрику ровно один раз, но кэширует её исключение) или `LazyInitializer.EnsureInitialized`.
+
+```csharp
+public sealed class ConfigHolder
+{
+    private volatile AppConfig? _config;   // чтение — acquire, запись — release
+    private readonly Lock _sync = new();
+
+    public AppConfig Get()                 // double-checked locking: корректен ТОЛЬКО с volatile
+    {
+        if (_config is { } cfg) return cfg;
+        lock (_sync) { return _config ??= AppConfig.Load(); }
+    }
+
+    private static readonly Lazy<AppConfig> s_shared = new(AppConfig.Load); // проще и безопаснее
+    public static AppConfig Shared => s_shared.Value;
+}
+
+public sealed class DekkerBroken
+{
+    private volatile int _wantA, _wantB;
+
+    // Store→Load: оба потока могут увидеть у соседа 0 и войти одновременно
+    public bool TryEnterA() { _wantA = 1; return _wantB == 0; }
+
+    // Исправление: полный барьер между записью своего флага и чтением чужого
+    public bool TryEnterAFixed() { Interlocked.Exchange(ref _wantA, 1); return Volatile.Read(ref _wantB) == 0; }
+}
+```
+
+**Ключевые тезисы:**
+* Acquire/release не запрещают перестановку store→load; для неё нужен полный барьер (`Interlocked`, `MemoryBarrier`, `lock`).
+* JIT может вынести чтение поля из цикла, а ARM64 переставляет обращения к памяти агрессивнее x64.
+* `volatile` не делает `++` атомарным и годится лишь для флагов и публикации неизменяемых объектов.
+* Для ленивой инициализации — `Lazy<T>`; double-checked locking допустим только с `volatile`-полем.
+
+---
+
+## 14. Parallel.ForEachAsync, ограничение параллелизма и TPL Dataflow
+
+Если передать `async`-лямбду в `Parallel.ForEach`, она станет `async void`, и цикл завершится, не дождавшись операций. Для асинхронного тела есть `Parallel.ForEachAsync` (.NET 6) и `Parallel.ForAsync` (.NET 8): тело имеет вид `(item, ct) => ValueTask`, а `MaxDegreeOfParallelism` ограничивает число одновременных итераций. По умолчанию оно равно `Environment.ProcessorCount` — разумно для CPU-bound, но для HTTP и БД лимит подбирают под downstream, а не под число ядер. При первом исключении `ForEachAsync` перестаёт брать элементы и отменяет токен тела; через `await` прилетит первое исключение, полный набор — в `task.Exception`.
+
+Антипаттерн `await Task.WhenAll(items.Select(CallApiAsync))` — неограниченный fan-out: десятки тысяч одновременных запросов упираются в лимиты соединений и rate limit партнёра, вызывают таймауты и шторм ретраев, а к БД — исчерпывают пул. Вариант «`SemaphoreSlim(N)` + `Task.WhenAll`» ограничивает параллелизм, но создаёт задачи сразу для всей коллекции, а `ForEachAsync` берёт элементы по мере освобождения слотов.
+
+**TPL Dataflow** (пакет `System.Threading.Tasks.Dataflow`) — блоки `TransformBlock`, `ActionBlock`, `BatchBlock`, `BroadcastBlock` и другие, соединяемые через `LinkTo`. У каждого блока свои `MaxDegreeOfParallelism` и `BoundedCapacity`, а `PropagateCompletion = true` протягивает завершение и ошибки по цепочке. Dataflow уместен, когда у этапов разная природа и оптимальный DOP (скачать с DOP 16 → распарсить по числу ядер → записать пачками с DOP 1); для одного этапа хватит `ForEachAsync` или канала. Для backpressure используют `SendAsync` (ждёт места), а не `Post`, который при заполненном блоке сразу возвращает `false`.
+
+```csharp
+using System.Threading.Tasks.Dataflow;
+
+// 1) I/O-bound fan-out с явным лимитом
+await Parallel.ForEachAsync(skuIds,
+    new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct },
+    async (sku, token) => prices[sku] = await client.GetPriceAsync(sku, token)); // prices — ConcurrentDictionary
+
+// 2) Dataflow: этапы с разным DOP и bounded-буферами
+var download = new TransformBlock<Uri, string>(uri => http.GetStringAsync(uri, ct),
+    new ExecutionDataflowBlockOptions { MaxDegreeOfParallelism = 16, BoundedCapacity = 64 });
+var parse = new TransformBlock<string, Report>(Report.Parse,
+    new ExecutionDataflowBlockOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, BoundedCapacity = 64 });
+var batch = new BatchBlock<Report>(batchSize: 500);
+var save = new ActionBlock<Report[]>(reports => repo.InsertBatchAsync(reports, ct),
+    new ExecutionDataflowBlockOptions { MaxDegreeOfParallelism = 1, BoundedCapacity = 4 });
+
+var link = new DataflowLinkOptions { PropagateCompletion = true };
+download.LinkTo(parse, link);
+parse.LinkTo(batch, link);
+batch.LinkTo(save, link);
+
+foreach (Uri uri in uris) await download.SendAsync(uri, ct); // ждёт, если буфер заполнен
+download.Complete();
+await save.Completion; // ошибка любого этапа всплывёт здесь
+```
+
+**Ключевые тезисы:**
+* `async`-лямбда в `Parallel.ForEach` — это `async void`; для асинхронного тела — `Parallel.ForEachAsync`/`ForAsync`.
+* DOP по умолчанию равен числу ядер; для I/O его подбирают под пулы соединений и rate limit.
+* Неограниченный `Task.WhenAll(items.Select(...))` — антипаттерн при любом разделяемом ресурсе.
+* TPL Dataflow оправдан для многоэтапных пайплайнов с разным DOP и `BoundedCapacity` + `SendAsync`.
+
+---
+
+## 15. PeriodicTimer, BackgroundService и graceful shutdown
+
+`PeriodicTimer` (.NET 6) — асинхронный таймер для циклов «раз в N секунд»: `WaitForNextTickAsync(ct)` возвращает `ValueTask<bool>`, а после `Dispose()` — `false`. В отличие от `System.Threading.Timer`, итерации не накладываются, а пропущенные во время долгой работы тики не копятся (накапливается максимум один). С .NET 8 есть конструктор с `TimeProvider`, что позволяет тестировать фоновые циклы через `FakeTimeProvider`.
+
+`BackgroundService.StopAsync` отменяет `stoppingToken` и ждёт завершения `ExecuteAsync`, но не дольше бюджета хоста. Необработанное исключение из `ExecuteAsync` с .NET 6 по умолчанию останавливает хост (`BackgroundServiceExceptionBehavior.StopHost`); режим `Ignore` оставляет под «здоровым», но с мёртвым воркером. Правильно ловить ошибки отдельной итерации внутри цикла.
+
+Graceful shutdown: оркестратор шлёт SIGTERM, хост отменяет `IHostApplicationLifetime.ApplicationStopping`, Kestrel перестаёт принимать соединения и дожидается текущих запросов, hosted-сервисы получают `StopAsync` (по умолчанию последовательно, в обратном порядке регистрации). Общий бюджет — `HostOptions.ShutdownTimeout`, по умолчанию 30 секунд с .NET 6. Он должен быть **меньше** окна до SIGKILL (`terminationGracePeriodSeconds` в Kubernetes, по умолчанию 30 секунд) с запасом на `preStop`, иначе процесс убьют посреди обработки. Дубли при рестартах всё равно неизбежны (at-least-once), поэтому обработка должна быть идемпотентной.
+
+```csharp
+public sealed class OutboxPublisher(IServiceScopeFactory scopes, TimeProvider time,
+    ILogger<OutboxPublisher> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5), time); // .NET 8+: тестируется FakeTimeProvider
+        try
+        {
+            do
+            {
+                try
+                {
+                    await using var scope = scopes.CreateAsyncScope(); // scoped DbContext на итерацию
+                    await scope.ServiceProvider.GetRequiredService<IOutboxBatchPublisher>()
+                        .PublishPendingAsync(100, stoppingToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogError(ex, "Outbox batch failed, retry on next tick"); // итерация не валит хост
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+    }
+}
+
+// Program.cs
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(20)); // < grace period - preStop
+builder.Services.AddHostedService<OutboxPublisher>();
+```
+
+**Ключевые тезисы:**
+* `PeriodicTimer` не допускает наложения итераций и не копит тики; с .NET 8 принимает `TimeProvider`.
+* Исключение в `ExecuteAsync` по умолчанию останавливает хост; ошибки итераций ловят внутри цикла.
+* SIGTERM → `ApplicationStopping` → `stoppingToken`; бюджет — `HostOptions.ShutdownTimeout` (30 с по умолчанию).
+* `ShutdownTimeout` должен быть меньше grace period оркестратора; обработка — идемпотентной.
+
+---
+
+## 16. Диагностика дедлоков и голодания: dotnet-dump, dotnet-stack и dotnet-counters
+
+Зависания бывают трёх видов со своей «подписью». **Синхронный дедлок** — два потока держат по блокировке и ждут чужую: CPU около нуля, потоки стоят в `Monitor.Enter`, число потоков пула нормальное. **ThreadPool starvation** — сотни потоков пула заблокированы в `.Result`/`.Wait()`, очередь пула растёт, число потоков медленно ползёт вверх. **Асинхронный дедлок** — самый коварный: ни один поток не заблокирован, CPU и очередь в норме, но запросы висят, потому что `await` ждёт задачу, которую никто не завершит (`SemaphoreSlim` без `Release`, забытый `TaskCompletionSource`, канал без `Complete`). На стеках потоков такие операции не видны — они существуют только как машины состояний в куче.
+
+Порядок действий: сначала дешёвая телеметрия, потом снимок. `dotnet-counters` по `dotnet.thread_pool.queue.length`, `dotnet.thread_pool.thread.count` и `dotnet.monitor.lock_contentions` различает три сценария; те же данные доступны из кода (`ThreadPool.PendingWorkItemCount`, `ThreadPool.ThreadCount`) для алертов. `dotnet-stack report` печатает стеки всех управляемых потоков живого процесса без полного дампа. В `dotnet-dump analyze` полезны: `syncblk` (какие `Monitor`-блокировки захвачены и кем — восстанавливает цикл ожидания), `clrstack -all`, `pstacks` (сворачивает одинаковые стеки: «300 потоков в `TaskAwaiter.GetResult`» — массовый sync-over-async) и `dumpasync` (цепочки ожидающих async-машин состояний — единственный практичный способ увидеть асинхронный дедлок).
+
+Профилактика ценнее диагностики: единый порядок захвата блокировок; `Release` строго в `finally` и `WaitAsync` с таймаутом, чтобы зависание стало исключением в логе; `TaskCreationOptions.RunContinuationsAsynchronously` для `TaskCompletionSource`, иначе продолжения выполнятся синхронно внутри `SetResult`.
+
+```bash
+# Телеметрия: starvation / lock contention / async deadlock
+dotnet-counters monitor -p 4807 --counters System.Runtime
+
+# Стеки управляемых потоков живого процесса без полного дампа
+dotnet-stack report -p 4807
+
+# Полный дамп и интерактивный анализ
+dotnet-dump collect -p 4807 --type Full -o ./hang.dmp
+dotnet-dump analyze ./hang.dmp
+
+# Внутри сессии analyze:
+#   syncblk          захваченные Monitor-блокировки и потоки-владельцы
+#   clrstack -all    стеки всех потоков
+#   pstacks          свёрнутые одинаковые стеки (массовое sync-over-async)
+#   dumpasync        цепочки ожидающих async-машин состояний (async deadlock)
+```
+
+**Ключевые тезисы:**
+* Синхронный дедлок, starvation и async-дедлок различаются по счётчикам и стекам: заблокированные потоки, растущая очередь или «всё в норме, но висит».
+* `dotnet-stack report` даёт стеки без дампа; `pstacks` мгновенно показывает массовый sync-over-async.
+* `syncblk` восстанавливает цикл владения блокировками, а `dumpasync` показывает async-дедлок без заблокированных потоков.
+* Профилактика: порядок захвата, `Release` в `finally`, таймауты, `RunContinuationsAsynchronously`.
+
+---
+
+## 17. Lock-free, устройство Concurrent-коллекций и false sharing
+
+Lock-free алгоритм гарантирует прогресс системы в целом: вытесненный посреди операции поток не останавливает остальных, в отличие от владельца блокировки. Строительный блок — `Interlocked.CompareExchange` (CAS) в цикле. Lock-free не означает «быстрее»: под высокой конкуренцией CAS-циклы постоянно проигрывают гонку и гоняют кэш-линию между ядрами, и обычный `lock` может оказаться эффективнее.
+
+`ConcurrentStack<T>` — стек Трайбера (CAS на голову списка, узел на каждый `Push`). `ConcurrentQueue<T>` — связный список сегментов-кольцевых буферов с номерами последовательности в ячейках; индексы головы и хвоста разнесены по разным кэш-линиям. `ConcurrentBag<T>` держит очередь на каждый поток и выгоден, только когда один поток и кладёт, и забирает. `ConcurrentDictionary` использует **striped locking** (блокировка на полосу бакетов) и читает без блокировок. Две ловушки: `Count` и `ToArray` захватывают все блокировки и сериализуют горячий путь, а фабрики `GetOrAdd`/`AddOrUpdate` выполняются вне блокировки и при гонке вызываются несколько раз — дорогое значение оборачивают в `Lazy<T>`.
+
+**False sharing** — деградация, когда независимые переменные, которые часто пишут разные ядра, попадают в одну кэш-линию (64 байта на x64, на части ARM64 — 128). Протокол когерентности гоняет линию между ядрами при каждой записи, и массив `long[]` «по ячейке на поток» работает в разы медленнее кода с паддингом. Лечится разнесением полей (`StructLayout` с `Size = 128`) или локальными аккумуляторами, как в `localInit/localFinally` из раздела 8; выявляется бенчмарком, а не догадками.
+
+```csharp
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+
+public sealed class ShardedCounter
+{
+    [StructLayout(LayoutKind.Explicit, Size = 128)] // каждый шард в своей кэш-линии
+    private struct PaddedLong { [FieldOffset(64)] public long Value; }
+
+    private readonly PaddedLong[] _shards = new PaddedLong[Environment.ProcessorCount];
+
+    public void Increment() =>
+        Interlocked.Increment(ref _shards[Thread.GetCurrentProcessorId() % _shards.Length].Value);
+
+    public long Read()
+    {
+        long sum = 0;
+        foreach (ref PaddedLong s in _shards.AsSpan()) sum += Volatile.Read(ref s.Value);
+        return sum; // приближённый снимок — для метрик достаточно
+    }
+}
+
+public sealed class TenantRegistry(ITenantStore store)
+{
+    // Lazy гарантирует один вызов LoadAsync даже при гонке в GetOrAdd
+    private readonly ConcurrentDictionary<string, Lazy<Task<Tenant>>> _tenants = new();
+
+    public Task<Tenant> GetAsync(string id) =>
+        _tenants.GetOrAdd(id, key => new Lazy<Task<Tenant>>(() => store.LoadAsync(key))).Value;
+}
+```
+
+**Ключевые тезисы:**
+* Lock-free гарантирует прогресс, а не скорость: под сильной конкуренцией CAS может проигрывать `lock`.
+* `ConcurrentBag<T>` хорош только для сценария «тот же поток кладёт и забирает»; общая очередь — `ConcurrentQueue<T>`.
+* `ConcurrentDictionary`: `Count`/`ToArray` захватывают все блокировки, фабрики `GetOrAdd` не атомарны — нужен `Lazy<T>`.
+* False sharing выявляется бенчмарком и лечится паддингом до 64–128 байт или локальными аккумуляторами.
+
+---
+
+## Каверзные вопросы от тимлида (Senior)
+
+1. **Вопрос:** *События складываются в `Channel.CreateUnbounded<T>()` и разбираются в `BackgroundService`. На нагрузочном тесте всё отлично. Что может пойти не так в проде?*
+   * **Слабый ответ:** «Ничего, канал потокобезопасный и асинхронный, он сам разрулит нагрузку».
+   * **Сильный ответ сеньора:** «Нет backpressure: если потребитель замедлится, очередь растёт без ограничения — латентность хвоста, затем OOM и потеря всего содержимого вместе с подом. Нужен bounded-канал с осознанным `FullMode`: `Wait`, чтобы притормозить производителя и через него клиента (вплоть до 429/503), или режим с потерей и метрикой в `itemDropped`. Если терять нельзя — Outbox или брокер».
+
+2. **Вопрос:** *Итератор `async IAsyncEnumerable<T> ReadAsync(CancellationToken ct)` вызывают как `ReadAsync().WithCancellation(token)`, но отмена не срабатывает. Почему?*
+   * **Слабый ответ:** «Наверное, `WithCancellation` работает только для EF Core».
+   * **Сильный ответ сеньора:** «`WithCancellation` передаёт токен в `GetAsyncEnumerator`, а параметр итератора получит его, только если помечен `[EnumeratorCancellation]`. Без атрибута внутри остаётся `default`, а компилятор выдал CS8425, которое проигнорировали. Предупреждение стоит перевести в ошибку».
+
+3. **Вопрос:** *Мы перевели все `private readonly object _lock` на `System.Threading.Lock`. Что это даёт и где можно сломаться?*
+   * **Слабый ответ:** «Это тот же `lock`, просто новый синтаксис — ничего не меняется».
+   * **Сильный ответ сеньора:** «`lock` по полю типа `Lock` компилируется в `EnterScope()` без заголовка объекта и sync block — чуть дешевле и с явным намерением. Сломаться можно, если `Lock` где-то приводится к `object` или уходит в обобщённый хелпер: `lock` по такой ссылке — снова `Monitor`, и участки перестают исключать друг друга. Для async по-прежнему нужен `SemaphoreSlim`».
+
+4. **Вопрос:** *Вход в секцию сделан на двух `volatile`-флагах: «поставил свой → проверил чужой». На x64 тесты зелёные, на ARM64 — редкие гонки. Где ошибка?*
+   * **Слабый ответ:** «`volatile` на ARM не работает, надо заменить на `lock`».
+   * **Сильный ответ сеньора:** «`volatile` работает, но даёт только acquire/release, а здесь нужен запрет перестановки store→load: запись своего флага и чтение чужого меняются местами, и оба потока видят у соседа ноль. На x64 это тоже возможно (store→load — единственное, что разрешает TSO), просто окно узкое; на ARM64 модель слабее. Нужен полный барьер (`Interlocked.Exchange`, `MemoryBarrier`), а лучше — обычная блокировка вместо самописного алгоритма».
+
+5. **Вопрос:** *Нужно обогатить 50 000 записей вызовом партнёрского API, коллега пишет `await Task.WhenAll(items.Select(EnrichAsync))`. Твои замечания?*
+   * **Слабый ответ:** «Нормально, это максимально параллельно и поэтому быстрее всего».
+   * **Сильный ответ сеньора:** «Это неограниченный fan-out: 50 000 задач сразу, тысячи соединений, rate limit партнёра, таймауты и шторм ретраев. Я бы взял `Parallel.ForEachAsync` с явным `MaxDegreeOfParallelism` под лимиты партнёра и `MaxConnectionsPerServer` (дефолт по числу ядер для I/O не подходит) и ретраями с джиттером. Первая ошибка отменит остальные итерации, поэтому при необходимости ошибки ловят внутри тела».
+
+6. **Вопрос:** *При каждом деплое теряются или дублируются сообщения, которые обрабатывал `BackgroundService`. Что проверишь?*
+   * **Слабый ответ:** «Увеличим `ShutdownTimeout` до 5 минут, чтобы всё успевало доработать».
+   * **Сильный ответ сеньора:** «Проверю цепочку SIGTERM → `ApplicationStopping` → `stoppingToken`. `ShutdownTimeout` должен быть меньше `terminationGracePeriodSeconds` с запасом на `preStop` — 5 минут ничего не дадут, Kubernetes убьёт под через 30 секунд. Текущее сообщение дорабатываю с коротким таймаутом и подтверждаю после обработки, новые не беру. Дубли при рестартах неустранимы (at-least-once), поэтому обработчик делаю идемпотентным».
+
+7. **Вопрос:** *Сервис завис: CPU 1%, очередь пула пустая, `lock_contentions` не растёт, в `clrstack -all` нет потоков в нашем коде, но запросы висят. Как искать?*
+   * **Слабый ответ:** «Раз потоки не заблокированы, значит, проблема в сети или в базе».
+   * **Сильный ответ сеньора:** «Это подпись асинхронного дедлока: операции ждут задачи, которые никто не завершит, и висят машинами состояний в куче, а не на стеках. В дампе запущу `dumpasync` и посмотрю цепочки ожиданий. Типичные виновники — `SemaphoreSlim` без `Release` в `finally`, `TaskCompletionSource`, не завершённый на ветке ошибки, канал без `Complete`, повторный `WaitAsync` на том же семафоре.».
+
+8. **Вопрос:** *Агрегация в `long[ProcessorCount]` (каждый поток делает `Interlocked.Increment` в свою ячейку) масштабируется хуже однопоточной версии. Почему, если конкуренции за ячейки нет?*
+   * **Слабый ответ:** «`Interlocked` медленный, нужно убрать его и писать обычным `++`».
+   * **Сильный ответ сеньора:** «Это false sharing: восемь соседних `long` лежат в одной 64-байтной кэш-линии, и каждая запись инвалидирует её у всех ядер — логически конкуренции нет, аппаратно она максимальная. Лечится паддингом (структура с `Size = 128`) или локальными аккумуляторами с одним финальным `Interlocked.Add`, как в `localInit/localFinally`. Замена на `++` false sharing не уберёт».
+
+---
+
+## Практические лабораторные работы (Senior)
+
+### Лаба 5: Bounded-канал и backpressure против unbounded
+1. Создай консольное приложение: производитель пишет 2 млн объектов с полезной нагрузкой 1 КБ, два потребителя обрабатывают элемент примерно за 1 мс.
+2. Вариант на `Channel.CreateUnbounded<T>()`: раз в секунду выводи `GC.GetTotalMemory(false)`, `Reader.Count` и задержку от записи до обработки.
+3. Замени на `Channel.CreateBounded<T>` с `capacity: 1000` и `FullMode = Wait`, затем на `DropOldest` с коллбэком `itemDropped`, считающим потери через `Interlocked.Increment`; заверши производителя через `TryComplete()`, а потребителей — через `ReadAllAsync`.
+4. **Критерий проверки:** В unbounded-варианте память и задержка растут весь прогон; в `Wait` память стабилизируется, а производитель замедляется до скорости потребителей; в `DropOldest` память стабильна, а счётчик потерь ненулевой; все варианты завершаются без зависаний.
+
+### Лаба 6: Graceful shutdown воркера с PeriodicTimer
+1. Создай проект `dotnet new worker` с `BackgroundService`, который по `PeriodicTimer` раз в 2 секунды обрабатывает пачку за 8 секунд (`await Task.Delay(8000, ct)`) и логирует начало, конец и отмену.
+2. Задай `HostOptions.ShutdownTimeout = TimeSpan.FromSeconds(3)`, нажми Ctrl+C посреди обработки и зафиксируй судьбу пачки.
+3. Перепиши так, чтобы текущая пачка дорабатывалась с собственным таймаутом 5 секунд, а новые не начинались после `stoppingToken`; подними `ShutdownTimeout` до 10 секунд. Добавь итерацию с исключением — сначала без `try/catch` в цикле, затем с ним.
+4. **Критерий проверки:** При 3 секундах лог показывает оборванную пачку; во втором варианте текущая пачка завершается (или отменяется по своему таймауту), новых пачек нет, процесс выходит с кодом 0; без `try/catch` исключение останавливает хост (`StopHost`), с ним — только логируется.
+
+### Лаба 7: Разбор синхронного и асинхронного дедлока по дампу
+1. Создай Web API с эндпоинтами `/deadlock-sync` (два потока берут `lock (_a)` и `lock (_b)` в противоположном порядке со `Thread.Sleep(100)` между захватами) и `/deadlock-async` (`SemaphoreSlim.WaitAsync()`, затем исключение до `Release()` без `finally`; следующий вызов ждёт вечно).
+2. Вызови оба эндпоинта, сними `dotnet-counters monitor` и `dotnet-stack report`, затем дамп `dotnet-dump collect -p <PID> --type Full`.
+3. В `dotnet-dump analyze` выполни `syncblk`, `clrstack -all`, `pstacks` и `dumpasync`; затем исправь дефекты: единый порядок захвата, `Release()` в `finally` и `WaitAsync` с таймаутом.
+4. **Критерий проверки:** Для синхронного дедлока `syncblk` показывает два захваченных объекта, а стеки — два потока в `Monitor.Enter`; для асинхронного ни один поток не стоит в коде эндпоинта, но `dumpasync` показывает машину состояний, ожидающую `SemaphoreSlim`; после исправлений оба эндпоинта отвечают, а зависание семафора превращается в исключение по таймауту.

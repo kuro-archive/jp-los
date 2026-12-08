@@ -23,7 +23,7 @@ body.ds-mode::before {
   --hairline: rgba(255, 255, 255, 0.04);
   --text: #ede9e0;
   --text-muted: #8e98a8;
-  --text-faint: #596374;
+  --text-faint: #7a8496; /* было #596374 — контраст < 3:1 */
   --accent: #d4a36a;
   --accent-2: #7ba4c7;
   --positive: #74b08a;
@@ -76,7 +76,7 @@ html[data-theme='showa'] .ds {
   --border-strong: rgba(200, 155, 106, 0.3);
   --text: #eee7dc;
   --text-muted: #9b9187;
-  --text-faint: #675e56;
+  --text-faint: #877d73; /* было #675e56 */
   --accent: #c89b6a;
   --accent-2: #b98a6f;
   --positive: #7da88b;
@@ -97,7 +97,7 @@ html[data-theme='pine'] .ds {
   --border-strong: rgba(200, 155, 106, 0.28);
   --text: #ede9e0;
   --text-muted: #8b948e;
-  --text-faint: #5b655f;
+  --text-faint: #7b857f; /* было #5b655f */
   --accent: #c89b6a;
   --accent-2: #7da88b;
   --positive: #7da88b;
@@ -280,11 +280,19 @@ html[data-theme='pine'] .ds {
 }
 
 .ds *, .ds *::before, .ds *::after { box-sizing: border-box; }
-.ds h1, .ds h2, .ds h3, .ds h4, .ds p, .ds ul, .ds dl, .ds dd, .ds pre { margin: 0; padding: 0; }
-.ds ul { list-style: none; }
-.ds button, .ds input, .ds textarea, .ds select { font-family: inherit; }
+/* Сброс с нулевой специфичностью: не перебивает отступы компонентов (.d-guide-box, .d-md-ul …). */
+:where(.ds) :where(h1, h2, h3, h4, p, ul, dl, dd, pre) { margin: 0; padding: 0; }
+:where(.ds) :where(ul) { list-style: none; }
+/* Базовый вид «сырых» контролов дашборда (раньше приходил из классических стилей, но без min-height 44px,
+   который превращал круглые кнопки в эллипсы и раздувал тосты/ползунки). */
+:where(.ds) :where(button, input, textarea, select) { font: inherit; color: inherit; }
+:where(.ds) :where(button, input, select) { background: transparent; border: 1px solid var(--border); padding: 0 12px; transition: border-color var(--t), background-color var(--t), color var(--t); }
+:where(.ds) :where(select) { background: var(--surface-2); }
+:where(.ds) :where(button) { cursor: pointer; }
+:where(.ds) :where(button:disabled) { opacity: .5; cursor: default; }
+:where(.ds) :where(input[type='checkbox'], input[type='radio'], input[type='range'], input[type='color'], input[type='file']) { padding: 0; border: 0; background: none; }
 .ds button { -webkit-tap-highlight-color: transparent; }
-.ds :focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
+.ds :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ds .d-num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .ds .d-nowrap { white-space: nowrap; }
 .ds-wrap {
@@ -3768,11 +3776,12 @@ button.d-heatmap__cell { cursor: pointer; }
   .d-grid-study-add--subj { grid-template-columns: 1fr 1fr; }
 }
 
-/* ---------- Телефон (360px – 430px и до 719px) ---------- */
-@media (max-width: 719px) {
+/* ---------- Телефон (360px – 430px и до 768px — граница совпадает с нижней навигацией) ---------- */
+@media (max-width: 768px) {
   .ds {
     padding-top: calc(14px + env(safe-area-inset-top));
-    padding-bottom: calc(92px + env(safe-area-inset-bottom));
+    /* Нижний отступ под навигацию задаёт .d-screen — не дублируем. */
+    padding-bottom: 0;
     overflow-x: clip;
   }
   .ds-wrap { padding: 0 14px; }
@@ -3998,7 +4007,7 @@ html[data-theme='pine'] .ds { --bg:#151715; --surface:#1b201b; --surface-2:#222a
 .d-qc,.d-sheet-bg {z-index:100}
 @media (min-width:769px) and (max-width:1100px) { .desk-left {display:flex} }
 @media (max-width:1099px) { .d-main .d-col > * {order:initial} }
-@media (max-width:719px) {
+@media (max-width:768px) {
   .ds {padding-top:env(safe-area-inset-top)}
   .d-banner {margin:0;border:0;border-top:5px solid var(--folder-accent);border-radius:0}
   .d-toast,.d-sw-bar {z-index:101;bottom:calc(78px + env(safe-area-inset-bottom))}
@@ -4097,3 +4106,107 @@ html[data-theme='pine'] .ds { --bg:#151715; --surface:#1b201b; --surface-2:#222a
 .d-guide-lab label {display:flex;align-items:center;gap:8px}.d-guide-lab label input {accent-color:var(--positive)}
 .d-guide-lab p,.d-guide-lab ol {font-size:12px;line-height:1.55;color:var(--text-muted)}.d-guide-lab__verify {padding:8px;background:rgba(125,168,139,.08)}
 @media(max-width:600px){.d-readiness__list li{align-items:flex-start;flex-direction:column;gap:2px}.d-readiness__list small{text-align:left}.d-guide-trap__answers{grid-template-columns:1fr}}
+
+/* ======================================================================
+   Polish layer (аудит 2026-12): фокус, контраст, мобильные цели нажатия,
+   локальные скроллы, safe-area, плавные микро-анимации. Эстетика та же.
+   ====================================================================== */
+
+/* Страница: никакого горизонтального скролла (hidden — фолбэк для старых iOS без clip). */
+body.ds-mode { overflow-x: hidden; overflow-x: clip; background: #141618; }
+html[data-theme='showa'] body.ds-mode { background: #191614; }
+html[data-theme='pine'] body.ds-mode { background: #151715; }
+
+/* Тонкие скроллбары в цвет темы. */
+.ds, .ds * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-faint) 55%, transparent) transparent; }
+.ds ::-webkit-scrollbar { width: 8px; height: 8px; }
+.ds ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background: color-mix(in srgb, var(--text-faint) 55%, transparent) padding-box; }
+.ds ::-webkit-scrollbar-thumb:hover { background-color: var(--text-muted); }
+.ds ::-webkit-scrollbar-track { background: transparent; }
+
+/* Фокус: заметный, в акцентном цвете. */
+.ds .d-input:focus, .ds .d-textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.ds input[type='range']:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent); }
+.ds input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent); }
+.d-date-bar:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.d-task:focus-within .d-task__x { opacity: 1; }
+.d-subtab:focus-visible, .d-cat:focus-visible, .d-chip:focus-visible, .d-btn:focus-visible, .d-seg > button:focus-visible, .d-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Ховеры, которые были почти невидимы / захардкожены в зелёный. */
+.d-btn:hover { background: color-mix(in srgb, var(--surface-2) 82%, var(--text) 6%); }
+.d-btn--plus:hover { background: rgba(125, 168, 139, 0.18); }
+.d-btn--primary:hover { background: color-mix(in srgb, var(--accent) 88%, #fff 12%); }
+.d-chip:hover { background: var(--surface-2); }
+.d-btn:not(:disabled):hover, .d-chip:hover, .d-cat:hover { transform: translateY(-1px); }
+.d-btn:not(:disabled):active, .d-chip:active, .d-cat:active, .d-subtab:active { transform: scale(0.97); }
+.d-cat, .d-chip { transition: background var(--t), border-color var(--t), color var(--t), transform var(--t), box-shadow var(--t); }
+
+/* Активные табы — единая визуальная логика + мягкое появление. */
+.d-subtab.is-on, .d-cat.is-on { animation: d-tab-on 260ms var(--ease) both; }
+.d-rhythm__modes button.is-active, .air__modes button.is-on { background: rgba(200, 155, 106, 0.14); color: var(--accent); box-shadow: 0 0 0 1px var(--border-strong) inset; }
+@keyframes d-tab-on { from { box-shadow: 0 0 0 1px transparent inset; } }
+
+/* Списки, которые обнулял слишком сильный сброс. */
+.d-md-ul, .d-guide-takeaways { list-style: disc; padding-left: 22px; }
+.d-md-ul li::marker, .d-guide-takeaways li::marker { color: var(--accent); }
+.d-guide-takeaways { padding: 10px 12px 10px 30px; }
+
+/* Локальные скроллы без побочной горизонтальной прокрутки. */
+.d-scroll-list, .d-scroll-tall { overflow-x: hidden; overscroll-behavior: contain; }
+.d-guide-code pre, .d-cs-code, .d-code-block { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+
+/* Длинные тексты — читаемая ширина колонки. */
+.d-md-view, .d-guide-section__body, .d-guide-box { max-width: 80ch; }
+.d-guide-section__body { font-size: 13.5px; line-height: 1.7; }
+
+/* Плавное раскрытие details-аккордеонов. */
+.d-guide-section[open] > :not(summary), .d-guide-trap[open] > :not(summary), .d-qa[open] > :not(summary) { animation: d-reveal 260ms var(--ease) both; }
+.d-guide-section summary, .d-guide-trap summary { transition: color var(--t); }
+.d-guide-section summary:hover, .d-guide-trap summary:hover { color: var(--accent); }
+@keyframes d-reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* Чекбоксы: мягкий отклик при отметке. */
+.ds .d-checkbox { transition: background var(--t), border-color var(--t), transform var(--t); }
+.ds .d-checkbox:active { transform: scale(0.9); }
+
+/* Прогресс-бары двигаются плавно. */
+.d-progress > span, .d-bar > span, .d-meter > span, .d-progress__fill { transition: width 600ms var(--ease), transform 600ms var(--ease); }
+
+/* Hero-метрики не обрезаются на 360px. */
+.d-sec-hero__right, .d-sec-hero__metric { flex: 0 1 auto; min-width: 0; }
+
+/* Нижний лист быстрого ввода — с учётом клавиатуры iOS. */
+.d-qc__sheet { max-height: 92vh; max-height: 92dvh; overscroll-behavior: contain; }
+
+/* Подсказки клавиатуры прячем на тач-устройствах. */
+@media (max-width: 768px), (pointer: coarse) { .d-only-desktop { display: none !important; } }
+
+/* Пустые состояния — чуть заметнее и единообразнее. */
+.d-empty { color: var(--text-muted); }
+.d-empty-state { display: grid; justify-items: start; gap: 4px; padding: 18px 0; animation: d-reveal 260ms var(--ease) both; }
+.d-filter-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 8px; color: var(--text-muted); font-size: 12.5px; }
+
+/* Выбор блока для учебника/практики. */
+.d-block-picker__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 8px; }
+.d-block-picker__item { display: grid; gap: 4px; min-height: 64px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text-muted); text-align: left; font: 12.5px/1.35 var(--sans); cursor: pointer; transition: border-color var(--t), color var(--t), transform var(--t), background var(--t); }
+.d-block-picker__item strong { color: var(--accent); font: 600 15px/1 var(--mono); }
+.d-block-picker__item:hover { border-color: var(--border-strong); color: var(--text); background: var(--surface-2); transform: translateY(-2px); }
+.d-block-picker__item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 768px) {
+  /* Цели нажатия ≥ 40px. */
+  .d-seg > button { min-height: 42px; }
+  .d-tl-node, .d-now__next, .d-date-step, .d-date-clear, .d-confirm-pill__no, .d-confirm-pill__yes { min-width: 40px; min-height: 40px; }
+  .d-cat--xs, .d-cat--sm, .d-chip--sm { min-height: 40px; }
+  .d-link-btn { min-height: 36px; display: inline-flex; align-items: center; }
+  .d-day { min-height: 52px; }
+  /* Подсказка, что ленты табов скроллятся вбок. */
+  .d-subtabs, .d-cats, .d-strip { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); padding-right: 24px; }
+  /* Кнопки SRS-оценки — во всю ширину и крупные. */
+  .d-flash__answers .d-btn { min-height: 48px; font-size: 14.5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .d-subtab.is-on, .d-cat.is-on, .d-guide-section[open] > :not(summary), .d-guide-trap[open] > :not(summary) { animation: none; }
+  .d-btn:not(:disabled):hover, .d-chip:hover, .d-cat:hover { transform: none; }
+}

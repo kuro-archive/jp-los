@@ -459,3 +459,412 @@ dotnet-dump analyze core_20261205_031800
 6. **Критерий проверки:** `gcroot` должен чётко вывести цепочку удержания от статического корня (`List<Customer>`) до конкретного экземпляра `Customer` и `System.String`.
 
 ---
+
+---
+
+# Блок 1 (Senior-углубление): производительность, GC в контейнерах и диагностика рантайма
+
+Эта часть надстраивается над разделами 1–10: там — как устроены CLR и GC, здесь — как измерять, настраивать и защищать решения цифрами в проде. Бери по одной теме раз в 1–2 месяца: сначала лабораторная локально, затем перенос приёма в рабочий сервис (бенчмарк в PR, метрика на дашборде, конфиг GC в репозитории). За 2–3 года каждый раздел должен превратиться в историю «было → измерил → изменил → стало» для собеседования на Senior.
+
+---
+
+## 11. Профилирование аллокаций и CPU: dotnet-trace, EventPipe/PerfView, BenchmarkDotNet MemoryDiagnoser
+
+Оптимизация без измерения — гадание. Методика всегда одна: (1) зафиксировать симптом метрикой (p99, CPU, доля времени в GC, скорость аллокаций), (2) снять профиль на реалистичной нагрузке и найти горячую точку, (3) воспроизвести её в микробенчмарке, (4) изменить ровно одну вещь, (5) подтвердить эффект бенчмарком и метрикой в проде. Профиль отвечает на вопрос «где», бенчмарк — «насколько», метрика прода — «стоило ли оно того».
+
+**EventPipe** — встроенный в рантайм кроссплатформенный механизм трассировки: события CLR (GC, JIT, исключения, ThreadPool) и пользовательские `EventSource` отдаются наружу через диагностический IPC-канал (Unix domain socket на Linux, named pipe на Windows). `dotnet-trace` подключается к процессу по PID без агента, перезапуска и прав администратора и пишет файл `.nettrace` — поэтому это основной инструмент в Linux-контейнерах, где нет ETW.
+
+Оба вида профиля **сэмплирующие**. CPU: примерно раз в миллисекунду снимаются стеки управляемых потоков, поэтому методы с долями процента тонут в шуме, а ожидание I/O не выглядит как работа CPU. Аллокации: событие `GCAllocationTick` срабатывает примерно на каждые 100 КБ выделенной памяти и несёт тип объекта и стек — массовые аллокации видны отлично, редкие мелкие нет, и это нормально, ведь давление на GC создают именно массовые. Профиль `cpu-sampling` собирает стеки CPU, `gc-verbose` — сборки GC и `GCAllocationTick`.
+
+Трассу читают в PerfView (*CPU Stacks* и *GC Heap Alloc Ignore Free (Coarse Sampling) Stacks*), Visual Studio или speedscope.app. Колонка **Inclusive** — ресурс метода вместе с вызываемыми, **Exclusive** — только в его теле: сначала идёшь по Inclusive сверху вниз (какой путь дорогой), затем ищешь большой Exclusive (что именно дорого). Во flame graph ширина — доля ресурса, высота — глубина стека, цвет ничего не значит.
+
+**BenchmarkDotNet** снимает проблемы самописных замеров: прогрев и Tiered Compilation, выбросы, отдельный процесс на бенчмарк. `[MemoryDiagnoser]` добавляет колонки `Gen0`/`Gen1`/`Gen2` (сборки **на 1000 операций**) и `Allocated` (управляемые байты **на одну операцию**). `Mean` сравнивают только вместе с `Error`/`StdDev` (интервалы пересекаются — разницы нет), `Baseline = true` даёт колонку `Ratio`, а `Allocated` почти не шумит и годится для регрессионного контроля в CI. Запуск — только `dotnet run -c Release` без отладчика, и бенчмарк обязан возвращать результат, иначе JIT вправе выбросить вычисления.
+
+* `dotnet-trace collect -p <PID> --profile cpu-sampling --duration 00:00:00:30` — 30 секунд сэмплов CPU.
+* `dotnet-trace collect -p <PID> --profile gc-verbose` — сборки GC и сэмплы аллокаций.
+* `dotnet-trace convert trace.nettrace --format speedscope` — файл для speedscope; доступные профили версии утилиты — `dotnet-trace list-profiles`.
+
+```csharp
+using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Running;
+
+BenchmarkRunner.Run<CsvParsingBenchmarks>();
+
+[MemoryDiagnoser]
+public class CsvParsingBenchmarks
+{
+    private const string Line = "SKU-10042;Tokyo;17;2026-12-08";
+
+    [Benchmark(Baseline = true)]
+    public int WithSplit()
+    {
+        string[] parts = Line.Split(';'); // массив + 4 новые строки в куче на каждый вызов
+        return int.Parse(parts[2]);
+    }
+
+    [Benchmark]
+    public int WithSpan()
+    {
+        ReadOnlySpan<char> rest = Line.AsSpan();
+        for (int i = 0; i < 2; i++)
+        {
+            rest = rest[(rest.IndexOf(';') + 1)..]; // срезы без аллокаций
+        }
+        return int.Parse(rest[..rest.IndexOf(';')]);
+    }
+}
+
+// Форма вывода (цифры условные):
+// | Method    | Mean    | Ratio | Gen0   | Allocated |
+// | WithSplit | 61.9 ns | 1.00  | 0.0331 | 208 B     |
+// | WithSpan  | 15.2 ns | 0.25  | -      | -         |
+```
+
+**Ключевые тезисы:**
+* Порядок: метрика симптома → профиль на реальной нагрузке → микробенчмарк → одно изменение → подтверждение цифрами в проде.
+* `dotnet-trace` работает через EventPipe без агентов; CPU и аллокации сэмплируются, поэтому видны массовые, а не единичные затраты.
+* В профиле сначала Inclusive (какой путь дорогой), затем Exclusive (что именно дорого).
+* `Gen0` в BenchmarkDotNet — сборки на 1000 операций, `Allocated` — байты на операцию; именно `Allocated` удобно делать порогом в CI.
+
+---
+
+## 12. GC в контейнерах: GCHeapHardLimit, DATAS, Server vs Workstation в Kubernetes, GCConserveMemory
+
+Рантайм понимает cgroup-лимиты: `Environment.ProcessorCount` учитывает CPU quota (с округлением вверх), а GC — лимит памяти контейнера. Если лимит задан, по умолчанию жёсткий лимит управляемой кучи `GCHeapHardLimit` = max(20 МБ, 75% лимита контейнера). Оставшаяся четверть — бюджет на стеки потоков, JIT-код, нативные библиотеки (драйверы БД, TLS, компрессия) и memory-mapped файлы. Поэтому `OOMKilled` (exit code 137) при «небольшой» куче обычно означает, что память съела нативная часть или лимит слишком мал для выбранного режима GC.
+
+Лимит задаётся через `System.GC.HeapHardLimit` (байты) или `System.GC.HeapHardLimitPercent` в runtimeconfig, либо переменными `DOTNET_GCHeapHardLimit` / `DOTNET_GCHeapHardLimitPercent`. Ловушка: числовые GC-настройки в переменных окружения читаются как **шестнадцатеричные** (`0xC800000` — 200 МБ). Упёршись в hard limit, GC становится агрессивнее, а если места нет — бросает `OutOfMemoryException` внутри процесса. Это лучше SIGKILL от ядра: исключение логируется, и в метриках видно, что кончилась именно куча.
+
+**Server vs Workstation.** ASP.NET Core по умолчанию использует Server GC: отдельная куча и GC-поток на каждое доступное ядро, большие бюджеты Gen0 — максимум пропускной способности ценой памяти. В Kubernetes под с лимитом 2 CPU под Server GC держит заметно больше памяти, чем под Workstation, а десятки мелких реплик с Server GC тратят RAM узла неэффективно. На машине с одним логическим процессором всегда используется Workstation GC. Для небольших воркеров с лимитом около 1 CPU Workstation с Background GC часто честнее, для нагруженного API на 4+ ядрах — Server.
+
+**DATAS** (Dynamic Adaptation To Application Sizes) снимает эту дилемму. Он работает поверх Server GC и **регионов** (в .NET 7 на 64-битных платформах крупные сегменты кучи заменены небольшими регионами, которые переназначаются между поколениями и кучами и возвращаются ОС): стартует с одной кучи, добавляет и убирает кучи по нагрузке и стоимости сборок, а бюджет Gen0 привязывает к объёму живых данных. В .NET 8 это opt-in (`<GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>` в csproj, `System.GC.DynamicAdaptationMode` в runtimeconfig или `DOTNET_GCDynamicAdaptationMode=1`), в .NET 9+ включён по умолчанию для Server GC. Цена: на резком всплеске куч сначала мало, сборок больше, латентность в первые секунды выше. На выделенном узле с упором на пропускную способность DATAS можно выключить значением `0` — по результатам нагрузочного теста.
+
+`GCConserveMemory` (`System.GC.ConserveMemory` / `DOTNET_GCConserveMemory`, 0–9) — ручка для фрагментированной LOH: чем выше значение, тем охотнее GC уплотняет LOH ценой более долгих полных сборок. Это не замена устранению причины (`ArrayPool`, потоковая обработка), а инструмент, когда переписать нельзя. Правило: меняешь один параметр, сравниваешь паузы GC, число сборок, working set и p99 на одинаковой нагрузке и фиксируешь конфиг в репозитории, а не правкой манифеста вручную.
+
+* `DOTNET_gcServer=0` / `1` — Workstation / Server GC; `DOTNET_GCDynamicAdaptationMode=0` / `1` — DATAS.
+* `DOTNET_GCHeapHardLimit=0xC800000` — лимит кучи 200 МБ (значение в hex!).
+
+Пример `runtimeconfig.template.json` в корне проекта (значения здесь десятичные):
+
+```json
+{
+  "configProperties": {
+    "System.GC.Server": true,
+    "System.GC.Concurrent": true,
+    "System.GC.DynamicAdaptationMode": 1,
+    "System.GC.HeapHardLimitPercent": 70,
+    "System.GC.ConserveMemory": 3
+  }
+}
+```
+
+**Ключевые тезисы:**
+* В контейнере куча по умолчанию ограничена 75% лимита памяти; остаток — нативная память, стеки и JIT-код, и обычно именно он виноват в `OOMKilled`.
+* GC-настройки в переменных окружения — в hex, в runtimeconfig — в десятичном виде.
+* DATAS (opt-in в .NET 8, по умолчанию для Server GC в .NET 9+) динамически меняет число куч и экономит память, но может ухудшить латентность на всплесках.
+* Режим GC выбирается под профиль пода и подтверждается нагрузочным тестом, а не копируется из шаблона.
+
+---
+
+## 13. Span, Memory и ref struct глубже: stackalloc, ArrayPool vs MemoryPool, System.IO.Pipelines
+
+`Span<T>` — `ref struct` из управляемого указателя (`ref T`) и длины. Управляемый указатель может смотреть в середину объекта в куче, на стек или в нативную память, и GC отслеживает его, только пока он живёт на стеке. Отсюда ограничения `ref struct`: нельзя боксить, хранить в поле класса, захватывать в лямбду. В `async`-методах и итераторах до C# 13 такие локальные переменные были запрещены, с C# 13 — разрешены, если не используются через границу `await`/`yield`. C# 13 также позволил `ref struct` реализовывать интерфейсы и ввёл anti-constraint `allows ref struct` для дженериков, но приведение такой структуры к интерфейсу по-прежнему запрещено.
+
+`Memory<T>` — обычная структура: её можно хранить в полях и передавать через `await`, а `Span<T>` получают через `.Span` на синхронном участке (один раз, а не на каждой итерации). Правило API-дизайна: синхронные методы принимают `Span<T>`/`ReadOnlySpan<T>`, асинхронные — `Memory<T>`/`ReadOnlyMemory<T>`, как `Stream.ReadAsync(Memory<byte>, CancellationToken)`.
+
+`stackalloc` даёт буфер в кадре стека без давления на GC, но стек ограничен (типично около 1 МБ на поток на Windows), а переполнение стека не перехватывается — процесс падает. Стандартный паттерн из исходников .NET: маленький константный порог (256–1024 байт) — на стеке, больше — аренда у `ArrayPool`. Никогда не делай `stackalloc` с размером из пользовательского ввода или внутри цикла. `[SkipLocalsInit]` (требует `AllowUnsafeBlocks`) убирает обнуление буфера: быстрее, но читать его до записи нельзя.
+
+**ArrayPool vs MemoryPool.** `ArrayPool<T>.Shared.Rent(n)` возвращает массив длиной **не меньше** `n` из потоко-локальных и per-core кешей и почти бесплатен на горячем пути. Ответственность на тебе: вернуть ровно один раз, не трогать после `Return`, работать только со срезом нужной длины, очищать при возврате, если данные чувствительные. `MemoryPool<T>.Shared.Rent()` возвращает `IMemoryOwner<T>`: владение выражено через `IDisposable`, что удобно для передачи буфера между компонентами, но это лишний объект на каждую аренду (по умолчанию поверх `ArrayPool`). Локальный буфер метода — `ArrayPool`, передаваемое владение — `IMemoryOwner<T>`.
+
+**System.IO.Pipelines** — фундамент Kestrel. `PipeWriter` пишет в буферы из пула, `PipeReader` отдаёт `ReadOnlySequence<byte>` — цепочку сегментов без склейки. Pipelines решают три проблемы ручного разбора `Stream`: сообщение приходит частями (pipe хранит неразобранный хвост), буферы пулятся, встроен backpressure (пороги `pauseWriterThreshold`/`resumeWriterThreshold` в `PipeOptions`). Главный контракт: после каждого `ReadAsync` вызвать `AdvanceTo(consumed, examined)`. Если при неполном сообщении передать `examined` равным началу буфера, `ReadAsync` будет мгновенно возвращать те же данные — busy loop со 100% CPU.
+
+```csharp
+using System.Buffers;
+using System.IO.Pipelines;
+using System.Text;
+
+// 1. stackalloc для маленьких данных, ArrayPool для больших
+static int Utf8Checksum(string s)
+{
+    byte[]? rented = null;
+    int max = Encoding.UTF8.GetMaxByteCount(s.Length);
+    Span<byte> buf = max <= 512
+        ? stackalloc byte[512]
+        : (rented = ArrayPool<byte>.Shared.Rent(max));
+    try
+    {
+        int written = Encoding.UTF8.GetBytes(s, buf);
+        int sum = 0;
+        foreach (byte b in buf[..written]) sum += b; // работаем только со срезом
+        return sum;
+    }
+    finally
+    {
+        if (rented is not null) ArrayPool<byte>.Shared.Return(rented);
+    }
+}
+
+// 2. Построчный разбор потока через PipeReader без промежуточных строк
+static async Task<int> CountLinesAsync(Stream stream, CancellationToken ct)
+{
+    PipeReader reader = PipeReader.Create(stream);
+    int lines = 0;
+    while (true)
+    {
+        ReadResult result = await reader.ReadAsync(ct);
+        ReadOnlySequence<byte> buffer = result.Buffer;
+        while (TryReadLine(ref buffer, out ReadOnlySequence<byte> line))
+        {
+            lines++; // здесь синхронно разбираем line
+        }
+        // consumed = начало неразобранного хвоста, examined = весь буфер
+        reader.AdvanceTo(buffer.Start, buffer.End);
+        if (result.IsCompleted) break;
+    }
+    await reader.CompleteAsync();
+    return lines;
+}
+
+static bool TryReadLine(ref ReadOnlySequence<byte> buffer, out ReadOnlySequence<byte> line)
+{
+    var sr = new SequenceReader<byte>(buffer);
+    if (sr.TryReadTo(out line, (byte)'\n'))
+    {
+        buffer = buffer.Slice(sr.Position);
+        return true;
+    }
+    line = default;
+    return false;
+}
+```
+
+**Ключевые тезисы:**
+* `Span<T>` живёт только на стеке; с C# 13 ref struct-локальные разрешены в async/итераторах, если не пересекают `await`/`yield`, а асинхронные API принимают `Memory<T>`.
+* `stackalloc` — только с маленьким константным порогом и fallback на `ArrayPool`.
+* `ArrayPool` — для локальных буферов (строгий `try/finally`, срез нужной длины), `IMemoryOwner<T>` — когда владение передаётся.
+* В Pipelines каждый `ReadAsync` завершается `AdvanceTo(consumed, examined)`; неверный `examined` превращает чтение в busy loop.
+
+---
+
+## 14. Unsafe, MemoryMarshal, CollectionsMarshal и InlineArray (C# 12): границы безопасности
+
+`MemoryMarshal`, `CollectionsMarshal` и `Unsafe` дают низкоуровневый доступ к памяти без ключевого слова `unsafe`, но **с отключёнными гарантиями**: нет проверок типов, частично нет проверок границ, и ошибка проявляется не исключением, а порчей данных или падением процесса спустя минуты после бага. Это инструменты для библиотечного кода горячих путей (сериализаторы, парсеры протоколов), где выигрыш доказан бенчмарком, а не для бизнес-логики.
+
+`MemoryMarshal.Cast<TFrom, TTo>` переинтерпретирует span без копирования, `Read<T>` читает структуру из байтов, `AsBytes` даёт байтовое представление. Для типов со ссылками эти методы бросают исключение — иначе сломался бы GC. Но остаются молчаливые ловушки: **порядок байт** (`Read<int>` использует порядок платформы, а сетевые протоколы обычно big-endian — нужен `BinaryPrimitives`), **padding и layout** структур (раздел 2) и **отсутствие валидации**: структура из сырых байтов может содержать любые значения enum и длин.
+
+`CollectionsMarshal.AsSpan(list)` даёт span над внутренним массивом `List<T>`, но после `Add` с ресайзом span смотрит на **старый** массив, и изменения молча теряются. `CollectionsMarshal.GetValueRefOrAddDefault(dict, key, out exists)` возвращает `ref` на значение в `Dictionary` — счётчик обновляется за один хеш-поиск вместо `TryGetValue` + индексатор; ссылка валидна до следующего изменения словаря. `Unsafe.As`, `Unsafe.Add`, `Unsafe.ReadUnaligned` позволяют выйти за границы объекта, и GC перестаёт понимать, на что указывает ссылка. Правило ревью: каждый такой вызов инкапсулирован в маленьком методе с комментарием об инвариантах, рядом `Debug.Assert`, тесты на граничных длинах и бенчмарк; если безопасная версия медленнее на единицы процентов — оставляй безопасную.
+
+`[InlineArray(N)]` (C# 12, .NET 8) — безопасная альтернатива `fixed`-буферам: структура с ровно одним полем, которое рантайм размещает N раз подряд. Такой буфер индексируется с проверкой границ, неявно приводится к `Span<T>` и может хранить любые типы, включая ссылочные, тогда как `fixed`-буфер работает только с примитивами и требует `unsafe`. Применение — маленькие буферы фиксированной длины внутри структур без аллокации массива. Помни, что копирование структуры копирует все N элементов, поэтому крупные inline-массивы передают по `ref`/`in`.
+
+```csharp
+using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+byte[] header = [0x00, 0x00, 0x00, 0x2A, 0x2A, 0x00, 0x00, 0x00];
+
+int bigEndian = BinaryPrimitives.ReadInt32BigEndian(header);           // 42: порядок байт задан явно
+int native = MemoryMarshal.Read<int>(header.AsSpan(4));                // 42 только на little-endian
+ReadOnlySpan<int> asInts = MemoryMarshal.Cast<byte, int>(header.AsSpan()); // 2 элемента без копирования
+
+var counts = new Dictionary<string, int>();
+ref int slot = ref CollectionsMarshal.GetValueRefOrAddDefault(counts, "sku-1", out bool existed);
+slot++; // один хеш-поиск; ref валиден до следующего изменения словаря
+
+var list = new List<int> { 1, 2, 3 };
+Span<int> view = CollectionsMarshal.AsSpan(list);
+// list.Add(4); // после ресайза view продолжит смотреть на СТАРЫЙ массив
+
+Ints4 buf = default;
+for (int i = 0; i < 4; i++) buf[i] = i * i; // индексация с проверкой границ
+Span<int> span = buf;                        // неявное приведение к Span<int>
+
+Console.WriteLine($"{bigEndian} {native} {asInts.Length} {counts["sku-1"]} {view[0]} {span[3]}");
+
+[InlineArray(4)]
+public struct Ints4
+{
+    private int _element0; // единственное поле — рантайм размещает 4 таких подряд
+}
+```
+
+**Ключевые тезисы:**
+* `MemoryMarshal`/`CollectionsMarshal`/`Unsafe` убирают проверки ради скорости: ошибка — не исключение, а порча памяти; применять точечно и только с бенчмарком.
+* Бинарные протоколы читаются через `BinaryPrimitives` с явным порядком байт и валидацией значений.
+* Span из `CollectionsMarshal.AsSpan` и ref из `GetValueRefOrAddDefault` живут только до следующего изменения коллекции.
+* `[InlineArray]` — безопасный буфер фиксированной длины с проверкой границ вместо `unsafe fixed`.
+
+---
+
+## 15. JIT глубже: inlining, devirtualization, PGO, ReadyToRun vs NativeAOT, trimming и source generators
+
+**Inlining** открывает остальные оптимизации: после подстановки тела метода JIT видит константы, устраняет проверки границ и boxing. Решение принимается эвристиками по размеру IL: маленькие геттеры инлайнятся почти всегда, большие методы и методы с обработкой исключений — хуже, виртуальные вызовы — только после девиртуализации. `[MethodImpl(MethodImplOptions.AggressiveInlining)]` — подсказка, а не приказ, и злоупотребление раздувает машинный код. Практичный приём — выносить `throw` в helper (или использовать `ArgumentNullException.ThrowIfNull`, `ArgumentOutOfRangeException.ThrowIfNegative`), чтобы горячий метод оставался маленьким.
+
+**Девиртуализация** — замена виртуального или интерфейсного вызова прямым. Статически она возможна, когда JIT точно знает тип: класс `sealed`, объект создан тут же, дженерик специализирован под struct. Поэтому `sealed` по умолчанию — ещё и производительная практика (проверки `is`/`as` для sealed-типа тоже дешевле). Динамически работает **guarded devirtualization**: Dynamic PGO записывает, какой тип реально приходит в вызов, и Tier1 генерирует проверку «тип совпал — заинлайненное тело, иначе обычный виртуальный вызов».
+
+Жизнь метода в .NET 8+: Tier0 без оптимизаций → инструментированная версия для горячих методов → Tier1 с оптимизациями по профилю; для долгих циклов работает OSR (On-Stack Replacement). Выводы: первые секунды после старта сервис работает на неоптимизированном коде (нужен warm-up до включения в балансировку), а замер без прогрева меряет не тот код. Посмотреть результат JIT можно через `DOTNET_JitDisasm="ИмяМетода"` и `DOTNET_JitDisasmSummary=1` на обычном релизном рантайме начиная с .NET 7, в BenchmarkDotNet — `[DisassemblyDiagnoser]`.
+
+**ReadyToRun** (`<PublishReadyToRun>true</PublishReadyToRun>`) кладёт в сборку заранее скомпилированный код: старт быстрее, но R2R-код консервативнее, поэтому горячие методы всё равно перекомпилируются в Tier1 с PGO, а файлы крупнее. Это почти бесплатный выигрыш старта без ограничений на код. **NativeAOT** (`<PublishAot>true</PublishAot>`) убирает JIT целиком: старт за десятки миллисекунд, меньше памяти, один бинарник. Цена: нет Dynamic PGO (пиковая пропускная способность может быть ниже), нет загрузки сборок и `Reflection.Emit`, обязательна совместимость с trimming. В ASP.NET Core AOT поддерживается для Minimal API и gRPC, но не для MVC; поддержка в EF Core ограничена.
+
+**Trimming** удаляет неиспользуемый код по статическому анализу, а reflection (`Type.GetType("...")`, `Activator.CreateInstance`, сериализация через рефлексию) этот анализ ломает. Компилятор сообщает об этом предупреждениями IL2026 (`RequiresUnreferencedCode`) и IL3050 (`RequiresDynamicCode`); каждое — потенциальный `MissingMethodException` в проде. Лекарство — **source generators**: `JsonSerializerContext` для `System.Text.Json`, `[LoggerMessage]`, `[GeneratedRegex]`, генератор привязки конфигурации, `[LibraryImport]`. Они полезны и без AOT: меньше аллокаций, быстрее старт, ошибки ловятся при компиляции.
+
+```csharp
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+
+public sealed record OrderDto(int Id, string Sku, decimal Amount);
+
+// Метаданные сериализации генерируются при компиляции: без рефлексии, совместимо с trimming/AOT
+[JsonSerializable(typeof(OrderDto))]
+[JsonSerializable(typeof(List<OrderDto>))]
+public partial class AppJsonContext : JsonSerializerContext
+{
+}
+
+public static partial class OrderLog
+{
+    // Без boxing аргументов и без разбора шаблона на каждый вызов
+    [LoggerMessage(EventId = 1001, Level = LogLevel.Information, Message = "Order {OrderId} created for {Sku}")]
+    public static partial void OrderCreated(ILogger logger, int orderId, string sku);
+}
+
+public static partial class SkuRules
+{
+    [GeneratedRegex(@"^SKU-\d{5}$")] // регулярка генерируется в C# при сборке
+    public static partial Regex SkuFormat();
+}
+
+public sealed class OrderSerializer // sealed: JIT может девиртуализировать вызовы
+{
+    public string Serialize(OrderDto dto)
+    {
+        ArgumentNullException.ThrowIfNull(dto); // throw вынесен из тела метода
+        return JsonSerializer.Serialize(dto, AppJsonContext.Default.OrderDto);
+    }
+}
+```
+
+**Ключевые тезисы:**
+* Inlining открывает остальные оптимизации; `sealed`, маленькие методы и вынос `throw` помогают JIT больше, чем `AggressiveInlining` везде.
+* Dynamic PGO даёт guarded devirtualization по реальному профилю типов — то, чего у NativeAOT нет.
+* ReadyToRun — дешёвый выигрыш старта с сохранением JIT и PGO; NativeAOT — минимальные старт и память ценой ограничений на reflection и часть фреймворков.
+* Предупреждения IL2026/IL3050 — будущие падения в проде; лечатся source generators.
+
+---
+
+## 16. Диагностика в проде: System.Diagnostics.Metrics vs EventCounters, dotnet-gcdump
+
+**EventCounters** (`EventSource` + `EventCounter`/`PollingCounter`) — одномерные счётчики без тегов, читаемые через EventPipe (`dotnet-counters`) или `EventListener`. **System.Diagnostics.Metrics** (с .NET 6) спроектирован вместе с OpenTelemetry: `Meter` создаёт `Counter<T>`, `UpDownCounter<T>`, `Histogram<T>`, `ObservableGauge<T>` (и `Gauge<T>` с .NET 9), каждое измерение несёт теги. С .NET 8 ASP.NET Core, Kestrel и `HttpClient` публикуют метрики через Meter (например, `http.server.request.duration`), с .NET 9 — и рантайм через метр `System.Runtime` (`dotnet.gc.collections`, `dotnet.gc.pause.time` и другие). Для нового кода выбор однозначен — Metrics.
+
+`Meter` создают через `IMeterFactory` из DI (с .NET 8) — так метрики изолированы между хостами и тестируемы через `MetricCollector<T>` из `Microsoft.Extensions.Diagnostics.Testing`. Монотонно растущее — `Counter`, текущее значение — `UpDownCounter` или observable gauge, длительности — `Histogram`, потому что из неё строятся p95/p99, а среднее латентности почти бесполезно. Главная опасность — **кардинальность**: каждая комбинация тегов — отдельный временной ряд, и `userId`, `orderId` или сырой URL в тегах взрывают память хранилища метрик и самого процесса. В теги идут только значения из маленьких закрытых множеств (метод, шаблон маршрута, код ответа).
+
+`dotnet-counters`, `dotnet-trace`, `dotnet-gcdump` и `dotnet-dump` общаются с процессом через диагностический сокет во временной директории, поэтому в Kubernetes их запускают в том же контейнере (`kubectl exec`) или в отладочном/sidecar-контейнере с общим `/tmp` и пространством процессов. Для постоянной работы есть `dotnet-monitor` (обычно sidecar), который отдаёт метрики, трассы и дампы по HTTP, в том числе по триггерам. `DOTNET_EnableDiagnostics=0` выключает диагностический канал целиком — тогда ни один инструмент не подключится, и это решение надо принимать осознанно.
+
+**dotnet-gcdump vs dotnet-dump.** `dotnet-gcdump collect -p <PID>` через EventPipe получает **граф объектов кучи**: типы, количество, размеры и связи — без значений полей и содержимого строк. Файл намного меньше полного дампа, без пользовательских данных, два снимка можно сравнить в PerfView или Visual Studio, а `dotnet-gcdump report <файл>` выводит топ типов в консоль. Цена: рантайм выполняет **полную блокирующую сборку Gen2**, что на куче в гигабайты — заметная пауза. `dotnet-dump` снимает всю память процесса вместе с токенами, паролями и персональными данными — такой файл хранят и передают как секрет. Правило: «что растёт» — gcdump, «почему завис, что в полях, какие стеки» — полный dump.
+
+* `dotnet-counters monitor -n Shop.Api --counters System.Runtime,Shop.Orders` — рантайм и свой Meter вживую.
+* `dotnet-gcdump collect -p <PID> -o before.gcdump`, через 10–15 минут — `after.gcdump`, затем `dotnet-gcdump report before.gcdump`.
+
+```csharp
+using System.Diagnostics.Metrics;
+
+public sealed class OrderMetrics
+{
+    private readonly Counter<long> _ordersCreated;
+    private readonly Histogram<double> _checkoutDuration;
+
+    public OrderMetrics(IMeterFactory meterFactory)
+    {
+        Meter meter = meterFactory.Create("Shop.Orders");
+        _ordersCreated = meter.CreateCounter<long>("shop.orders.created", unit: "{order}");
+        _checkoutDuration = meter.CreateHistogram<double>("shop.checkout.duration", unit: "s");
+    }
+
+    // В тег — только значение из маленького закрытого множества (web, mobile, partner)
+    public void OrderCreated(string channel) =>
+        _ordersCreated.Add(1, new KeyValuePair<string, object?>("shop.channel", channel));
+
+    // Гистограмма вместо среднего: на дашборде строим p95/p99
+    public void CheckoutCompleted(TimeSpan elapsed) =>
+        _checkoutDuration.Record(elapsed.TotalSeconds);
+}
+
+// Program.cs: builder.Services.AddSingleton<OrderMetrics>();
+// IMeterFactory регистрируется стандартным хостом .NET 8+ автоматически.
+```
+
+**Ключевые тезисы:**
+* Для новых метрик — `System.Diagnostics.Metrics` через `IMeterFactory`: теги, гистограммы, OpenTelemetry; с .NET 9 рантайм тоже публикует метрики через Meter.
+* Кардинальность тегов — главный риск: никаких идентификаторов пользователей, заказов и сырых URL.
+* `dotnet-gcdump` — лёгкий граф кучи без данных, но с блокирующей сборкой Gen2; `dotnet-dump` — вся память, включая секреты и PII.
+* В Kubernetes диагностика требует доступа к диагностическому сокету: `kubectl exec`, debug/sidecar-контейнер или `dotnet-monitor`.
+
+---
+
+## Каверзные вопросы от тимлида (Senior)
+
+1. **Вопрос:** *После перехода с .NET 8 на .NET 9 память подов упала почти вдвое, но p99 на пиках вырос. Что произошло?*
+   * **Слабый ответ:** «Новый рантайм медленнее, откатываемся на .NET 8».
+   * **Сильный ответ сеньора:** «Первая гипотеза — DATAS, который в .NET 9 включён по умолчанию для Server GC: он стартует с одной кучи и подстраивает число куч и бюджет Gen0 под живые данные, поэтому память падает, а на всплесках сборок больше. Сравниваю метрики GC до и после, гоняю нагрузочный тест с `DOTNET_GCDynamicAdaptationMode=0`. Если важна пропускная способность на выделенном узле — выключаю DATAS в конфиге проекта, если плотность подов — оставляю и работаю с warm-up и числом реплик».
+
+2. **Вопрос:** *Под получает OOMKilled, хотя управляемая куча 250 МБ при лимите 512 МБ. Как это возможно?*
+   * **Слабый ответ:** «GC не успевает, надо периодически вызывать `GC.Collect()`».
+   * **Сильный ответ сеньора:** «Лимит контейнера учитывает всю память процесса. Куча по умолчанию ограничена 75% лимита, а остальное занимают стеки потоков (сотни потоков при голодании ThreadPool), JIT-код, нативные аллокации драйверов, TLS, компрессии, memory-mapped файлы. Сравниваю RSS с committed-памятью GC: растёт разница — проблема нативная, смотрю число потоков, хэндлы и `Dispose` нативных ресурсов. Снижение `GCHeapHardLimitPercent` — временная мера, лечить надо причину».
+
+3. **Вопрос:** *BenchmarkDotNet показывает 0 байт аллокаций в новом методе, но Gen0-сборок в проде меньше не стало. Почему?*
+   * **Слабый ответ:** «BenchmarkDotNet врёт, надо мерить `Stopwatch` прямо в проде».
+   * **Сильный ответ сеньора:** «Бенчмарк измерил изолированный метод на синтетике, а основные аллокации могли быть в другом месте. Смотрю профиль аллокаций (`gc-verbose`, GC Heap Alloc в PerfView): часто топ — логирование с интерполяцией, async state machine, LINQ вокруг, сериализация. Ещё варианты: реальные данные длиннее и уходят из `stackalloc`-ветки в кучу; бенчмарк не возвращал результат, и JIT выкинул работу. Правильный порядок — профиль прода, потом бенчмарк найденной точки».
+
+4. **Вопрос:** *Зачем помечать классы `sealed`, если их всё равно никто не наследует?*
+   * **Слабый ответ:** «Это вопрос стиля, на производительность не влияет».
+   * **Сильный ответ сеньора:** «`sealed` даёт JIT точный тип: виртуальные вызовы через ссылку такого типа девиртуализируются и инлайнятся, а `is`/`as` сводятся к сравнению указателя на `MethodTable` без обхода иерархии. Guarded devirtualization из PGO частично компенсирует это для незапечатанных классов, но ценой проверки и только на горячих путях. Для внутренних типов это подсказывает анализатор CA1852».
+
+5. **Вопрос:** *Почему нельзя принять `Span<byte>` параметром async-метода и как спроектировать асинхронный парсер?*
+   * **Слабый ответ:** «Можно, если передать его по `ref`».
+   * **Сильный ответ сеньора:** «`Span<T>` — ref struct, он может указывать на стек и обязан жить только на стеке, а state machine async-метода при реальной асинхронности переезжает в кучу. Поэтому параметры async-метода не могут быть ref struct, а с C# 13 ref struct-локальные допустимы только без пересечения `await`. Асинхронный слой принимает `Memory<T>` или читает через `PipeReader`, а синхронный разбор вынесен в метод со `ReadOnlySpan<byte>`/`SequenceReader<byte>`, вызываемый между `await`».
+
+6. **Вопрос:** *Чем опасен `ArrayPool<byte>.Shared` в коде, который обрабатывает платёжные данные?*
+   * **Слабый ответ:** «Ничем, это просто кеш массивов».
+   * **Сильный ответ сеньора:** «Тремя вещами. `Rent` возвращает массив не меньше запрошенного, и в хвосте лежат данные предыдущего арендатора — отдав наружу весь массив, а не срез, можно отправить чужие байты клиенту или в лог. Без очистки при `Return` секреты остаются в пуле и попадают в дампы. Использование после `Return` или двойной `Return` — гонка, где два запроса пишут в один массив без единого исключения. Отсюда строгий `try/finally`, только срез, `clearArray: true` для секретов и `IMemoryOwner<T>` при передаче владения».
+
+7. **Вопрос:** *Давай переведём все сервисы на NativeAOT — он же быстрее?*
+   * **Слабый ответ:** «Да, нативный код всегда быстрее JIT».
+   * **Сильный ответ сеньора:** «AOT выигрывает в старте, памяти и размере образа — это важно для scale-to-zero, коротких джоб, плотного размещения. Но пиковая пропускная способность долгоживущего API часто не лучше, а иногда хуже JIT: нет Dynamic PGO. Плюс ограничения: нет загрузки сборок и `Reflection.Emit`, нужен trimming-совместимый код, MVC не поддерживается, у EF Core поддержка ограничена. Начал бы с ReadyToRun, а AOT взял бы точечно там, где старт и память — измеренная проблема».
+
+8. **Вопрос:** *Память в проде растёт. Ты сразу снимешь полный дамп через `dotnet-dump`?*
+   * **Слабый ответ:** «Да, полный дамп показывает всё».
+   * **Сильный ответ сеньора:** «Не сразу. Сначала метрики: растёт куча после Gen2 или только working set — это разделяет управляемую и нативную проблему. Для управляемой снимаю два `dotnet-gcdump` с интервалом и сравниваю растущие типы, помня, что gcdump вызывает блокирующую сборку Gen2 — на большой куче снимаю с пода, выведенного из балансировки. Полный dump — когда нужны значения полей, стеки или нативное состояние; он содержит секреты и PII, поэтому снимается по согласованному процессу и удаляется после анализа».
+
+---
+
+## Практические лабораторные работы (Senior)
+
+### Лаба 5: Аллокации в BenchmarkDotNet — от сотен байт к нулю
+1. Создай `dotnet new console -n AllocBench`, добавь пакет `BenchmarkDotNet` и перенеси бенчмарк из раздела 11, добавив вариант `Split` + LINQ (`parts.Select(int.Parse)` по числовым полям).
+2. Запусти `dotnet run -c Release` и сохрани таблицу (`Mean`, `Error`, `Ratio`, `Gen0`, `Allocated`).
+3. Посчитай вручную, из чего складываются байты варианта со `Split`: массив `string[]` и каждая подстрока (заголовок, длина, символы UTF-16, выравнивание до 8 байт).
+4. **Критерий проверки:** вариант со `Span` показывает `Allocated` = 0 и `Ratio` меньше 1 с непересекающимися интервалами, а ты объясняешь происхождение каждого байта в вариантах со `Split`.
+
+### Лаба 6: GC в Docker — лимиты, Server/Workstation и DATAS
+1. Создай `dotnet new web -n GcLab` с эндпоинтами `/alloc` (выделяет списки по 64 КБ и держит часть в ограниченном статическом кольцевом буфере) и `/info` (`GCSettings.IsServerGC`, `Environment.ProcessorCount`, `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`, `GC.GetConfigurationVariables()`).
+2. Собери multi-stage Dockerfile на образах `mcr.microsoft.com/dotnet/sdk` и `mcr.microsoft.com/dotnet/aspnet` своей версии (8.0 или 10.0) и запусти `docker run --rm -p 8080:8080 -m 512m --cpus 2 gclab`.
+3. После нескольких вызовов `/alloc` проверь `/info`: `ProcessorCount` равен 2, доступная GC память заметно меньше 512 МБ.
+4. Дай 60-секундную нагрузку на `/alloc` (bombardier, k6 или hey) в трёх конфигурациях: по умолчанию, с `-e DOTNET_GCDynamicAdaptationMode=0` (или `=1` на .NET 8) и с `-e DOTNET_gcServer=0`; фиксируй RPS, p99 и пиковую память из `docker stats`.
+5. **Критерий проверки:** есть таблица «3 конфигурации × (RPS, p99, память)», различия объяснены через число куч, бюджеты Gen0 и DATAS, и выбран режим для этого сервиса с обоснованием.
+
+### Лаба 7: Горячая точка CPU через dotnet-trace
+1. Создай Web API, где на каждый запрос создаётся `new Regex(@"^SKU-\d{5}$")`, ответ сериализуется reflection-перегрузкой `JsonSerializer.Serialize`, а список из 10 000 элементов фильтруется LINQ.
+2. Установи `dotnet tool install -g dotnet-trace`, запусти приложение в Release под нагрузкой и сними `dotnet-trace collect -p <PID> --profile cpu-sampling --duration 00:00:00:30 --format speedscope`.
+3. Открой результат на speedscope.app (режим Left Heavy) и найди методы с наибольшим Inclusive и Exclusive.
+4. Исправь горячие места (`[GeneratedRegex]`, `JsonSerializerContext`, лишние материализации LINQ), повтори нагрузку и профиль, затем сними `gc-verbose` и сравни топ аллокаций.
+5. **Критерий проверки:** есть два flame graph «до/после» с кратно уменьшившейся долей исправленных методов и цифры RPS/p99 из одного сценария нагрузки.
+
+### Лаба 8: NativeAOT, ReadyToRun и trimming-предупреждения
+1. Установи prerequisites NativeAOT (на Windows — C++ workload в Visual Studio, на Linux — clang и zlib) и создай `dotnet new webapiaot -n AotLab`.
+2. Добавь эндпоинт с типом `ReportDto`, сериализуемым через `JsonSerializer.Serialize(obj)` без контекста; выполни `dotnet publish -c Release -r <RID>` и зафиксируй предупреждения IL2026/IL3050.
+3. Исправь их через `[JsonSerializable(typeof(ReportDto))]` в `JsonSerializerContext` проекта и добейся публикации без предупреждений.
+4. Опубликуй три варианта с одним `-r <RID>`: JIT (`-p:PublishAot=false`), ReadyToRun (`-p:PublishAot=false -p:PublishReadyToRun=true`) и NativeAOT; измерь время до первого успешного ответа, память после 1 000 запросов, размер публикации и RPS после прогрева.
+5. **Критерий проверки:** публикация без trimming/AOT-предупреждений и таблица «JIT / R2R / AOT × (старт, память, размер, RPS)» с объяснением, почему AOT выигрывает в старте и памяти, но может уступать JIT с Dynamic PGO по пиковому RPS.
+
+---

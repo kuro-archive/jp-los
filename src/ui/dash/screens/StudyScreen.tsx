@@ -232,6 +232,8 @@ export function StudyScreen({ today, ui, onNotify }: StudyScreenProps) {
                       onConfirm={() => {
                         removeSubject(set, s.id);
                         if (selectedSubj === s.id) setSelectedSubj('all');
+                        // Не оставляем выбранным удалённый курс в форме новой задачи.
+                        if (taskSubjId === s.id) setTaskSubjId(data.studySubjects.find((x) => x.id !== s.id)?.id ?? '');
                       }}
                     />
                   </div>

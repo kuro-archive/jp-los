@@ -377,7 +377,9 @@ function NotesTab({
     [activeNotes],
   );
 
-  const visible = activeNotes.filter((n) => filter === '' || n.collection === filter);
+  // Если выбранная коллекция исчезла (последняя заметка удалена/переименована) — фильтр не «залипает».
+  const activeFilter = filter !== '' && collections.includes(filter) ? filter : '';
+  const visible = activeNotes.filter((n) => activeFilter === '' || n.collection === activeFilter);
   const current = activeNotes.find((n) => n.id === selected) ?? visible[0] ?? null;
 
   const inboxLines = useMemo(
@@ -425,6 +427,7 @@ function NotesTab({
             type="button"
             class="d-btn d-btn--plus d-notes__new"
             onClick={() => {
+              setFilter('');
               setSelected(addNote(set));
               setPreview(false);
             }}
@@ -436,7 +439,7 @@ function NotesTab({
             <div class="d-cats" role="group" aria-label="Коллекции заметок">
               <button
                 type="button"
-                class={filter === '' ? 'd-cat d-cat--xs is-on' : 'd-cat d-cat--xs'}
+                class={activeFilter === '' ? 'd-cat d-cat--xs is-on' : 'd-cat d-cat--xs'}
                 onClick={() => setFilter('')}
               >
                 Все
@@ -445,7 +448,7 @@ function NotesTab({
                 <button
                   type="button"
                   key={c}
-                  class={filter === c ? 'd-cat d-cat--xs is-on' : 'd-cat d-cat--xs'}
+                  class={activeFilter === c ? 'd-cat d-cat--xs is-on' : 'd-cat d-cat--xs'}
                   onClick={() => setFilter(c)}
                 >
                   {c}
@@ -455,7 +458,7 @@ function NotesTab({
           ) : null}
 
           {visible.length === 0 ? (
-            <p class="d-empty">Заметок пока нет.</p>
+            <p class="d-empty">{activeNotes.length === 0 ? 'Заметок пока нет — создайте первую или переведите строку из блокнота.' : 'В этой коллекции нет заметок.'}</p>
           ) : (
             <ul class="d-list">
               {visible.map((note) => (

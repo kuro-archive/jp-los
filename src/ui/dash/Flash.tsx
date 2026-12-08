@@ -43,6 +43,9 @@ export function Flash({
   const card = pickCard(deckCards, today);
   const known = deckCards.filter((c) => c.known).length;
 
+  // Карточка сменилась не из-за ответа (синк/удаление) — открываем её лицом, а не ответом.
+  useEffect(() => { setFlipped(false); }, [card?.id]);
+
   const answer = (isKnown: boolean): void => {
     if (card === null) return;
     onAnswer(card.id, isKnown);
@@ -55,6 +58,13 @@ export function Flash({
     const onKey = (e: KeyboardEvent): void => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
       if (document.querySelector('[role="dialog"]') !== null) return;
+      // Пробел на любом сфокусированном контроле (кнопка, ссылка, summary…) работает штатно:
+      // переворачиваем карточку, только если фокус на странице в целом.
+      if (e.code === 'Space') {
+        const target = e.target;
+        const onPage = target === null || target === document.body || target === document.documentElement;
+        if (!onPage) return;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         setFlipped((v) => !v);

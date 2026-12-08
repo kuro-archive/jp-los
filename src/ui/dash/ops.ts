@@ -365,7 +365,7 @@ export function addCard(
   set('cards', (prev) => [...prev, card]);
 }
 
-/** Импорт пачки строк или Anki `.tsv`/`.txt` (`\t` или `|`, `Блок(1..6) | Вопрос | Ответ` или `Вопрос | Ответ`). */
+/** Импорт пачки строк или Anki `.tsv`/`.txt` (`\t` или `|`, `Блок(1..9) | Вопрос | Ответ` или `Вопрос | Ответ`). */
 export function importNetCards(
   set: Setter,
   rawText: string,
@@ -398,7 +398,7 @@ export function importNetCards(
     added = fresh.length;
     return fresh.length === 0 ? prev : [...prev, ...fresh];
   });
-  return added || toAdd.length;
+  return added;
 }
 
 export function removeCard(set: Setter, id: string): void {
@@ -440,7 +440,7 @@ export function importJpCards(set: Setter, rawText: string): number {
     added = fresh.length;
     return fresh.length === 0 ? prev : [...prev, ...fresh];
   });
-  return added || toAdd.length;
+  return added;
 }
 
 export type SrsGrade = 'again' | 'good' | 'easy';

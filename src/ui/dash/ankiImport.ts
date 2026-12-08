@@ -107,8 +107,8 @@ function splitAnkiLine(line: string, forcedSep: string | null): string[] | null 
 
 function parseBlockHint(raw: string): FlashcardBlockId | null {
   const clean = raw.trim();
-  if (/^[1-6]$/.test(clean)) return Number(clean) as FlashcardBlockId;
-  const m = /^[бb]\s*([1-6])$/i.exec(clean);
+  if (/^[1-9]$/.test(clean)) return Number(clean) as FlashcardBlockId;
+  const m = /^[бb]\s*([1-9])$/i.exec(clean);
   if (m) return Number(m[1]) as FlashcardBlockId;
   return null;
 }
@@ -151,7 +151,7 @@ export function parseJpAnkiDeck(rawText: string): ParsedJpAnkiCard[] {
 
 /**
  * Разбирает текст или `.tsv`/`.txt` из Anki для колоды `.NET`.
- * Поддерживает `Блок(1..6) \t Вопрос \t Ответ`, `Блок | Вопрос | Ответ` и стандартный 2-колоночный Anki `Вопрос \t Ответ`.
+ * Поддерживает `Блок(1..9) \t Вопрос \t Ответ`, `Блок | Вопрос | Ответ` и стандартный 2-колоночный Anki `Вопрос \t Ответ`.
  */
 export function parseNetAnkiDeck(
   rawText: string,
