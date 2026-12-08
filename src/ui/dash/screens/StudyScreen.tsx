@@ -424,14 +424,7 @@ export function StudyScreen({ today, ui, onNotify }: StudyScreenProps) {
                   >
                     <IconEdit size={14} />
                   </button>
-                  <button
-                    type="button"
-                    class="d-task__x"
-                    aria-label="Удалить"
-                    onClick={() => removeTask(set, 'study', t.id)}
-                  >
-                    ×
-                  </button>
+                  <ConfirmDeleteBtn iconOnly ariaLabel="Удалить задачу" onConfirm={() => removeTask(set, 'study', t.id)} />
                 </li>
               );
             })}

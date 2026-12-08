@@ -1659,14 +1659,7 @@ function CrmGapsTaxTab({
                           </button>
                         ))}
                       </div>
-                      <button
-                        type="button"
-                        class="d-icon-btn"
-                        aria-label="Удалить"
-                        onClick={() => removeCrmRow(set, row.id)}
-                      >
-                        ×
-                      </button>
+                      <ConfirmDeleteBtn iconOnly ariaLabel="Удалить компанию из CRM" onConfirm={() => removeCrmRow(set, row.id)} />
                     </div>
                   </li>
                 );
@@ -1759,14 +1752,7 @@ function CrmGapsTaxTab({
                       → В колоду
                     </button>
                   )}
-                  <button
-                    type="button"
-                    class="d-task__x"
-                    aria-label="Удалить"
-                    onClick={() => removeTechGap(set, g.id)}
-                  >
-                    ×
-                  </button>
+                  <ConfirmDeleteBtn iconOnly ariaLabel="Удалить техпробел" onConfirm={() => removeTechGap(set, g.id)} />
                 </div>
               </li>
             ))}

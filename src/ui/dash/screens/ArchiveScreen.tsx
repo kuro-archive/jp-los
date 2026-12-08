@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { formatMoney } from '../../../domain/money';
 import { CardTitle } from '../CardTitle';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
@@ -617,13 +617,11 @@ function NotesTab({
                     <option key={c} value={c} />
                   ))}
                 </datalist>
-                <textarea
-                  class="d-textarea d-textarea--tall"
-                  placeholder={'Поддерживается Markdown:\n# Заголовок\n- Список\n```csharp\n// Код\n```'}
+                <DraftTextarea
+                  key={current.id}
                   value={current.body}
-                  onInput={(e) =>
-                    updateNote(set, current.id, { body: e.currentTarget.value })
-                  }
+                  placeholder={'Поддерживается Markdown:\n# Заголовок\n- Список\n```csharp\n// Код\n```'}
+                  onCommit={(body) => updateNote(set, current.id, { body })}
                 />
               </>
             )}
@@ -952,5 +950,41 @@ function ArchiveAndDiffTab({
         </section>
       </div>
     </div>
+  );
+}
+
+/** Текст заметки: локальный черновик, запись в базу/синк — через 500 мс тишины и при уходе из поля (а не на каждую букву). */
+function DraftTextarea({ value, placeholder, onCommit }: { readonly value: string; readonly placeholder: string; readonly onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  const pending = useRef<string | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
+  const flush = (): void => {
+    window.clearTimeout(timer.current);
+    if (pending.current !== null) {
+      commitRef.current(pending.current);
+      pending.current = null;
+    }
+  };
+  // Внешнее изменение (синк с другого устройства) применяем, если нет несохранённого ввода.
+  useEffect(() => {
+    if (pending.current === null) setDraft(value);
+  }, [value]);
+  useEffect(() => () => flush(), []);
+  return (
+    <textarea
+      class="d-textarea d-textarea--tall"
+      placeholder={placeholder}
+      value={draft}
+      onInput={(e) => {
+        const v = e.currentTarget.value;
+        setDraft(v);
+        pending.current = v;
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(flush, 500);
+      }}
+      onBlur={flush}
+    />
   );
 }
