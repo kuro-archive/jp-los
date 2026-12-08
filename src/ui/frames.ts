@@ -3,13 +3,13 @@ import type { DayKey } from '../domain/types';
 
 /** Файлы из public/bg/. Порядок любой, от 6 до 10 штук. */
 export const FRAMES: readonly string[] = [
-  'v2/01.jpg',
+  'v3/01.jpg',
   'v2/02.jpg',
   'v2/03.jpg',
   'v2/04.jpg',
   'v2/05.jpg',
   'v2/06.jpg',
-  'v2/07.jpg',
+  'v3/07.jpg',
   'v2/08.jpg',
 ];
 

@@ -331,7 +331,20 @@ export function SettingsScreen({
             {(coverTab === 'banners' ? SLOTS.map(({slot, label}) => ({slot, label, folderId: null})) : FOLDERS.map((folder) => ({slot: folderPosterSlot(folder.path), label: folder.title, folderId: folderCoverId(folder.path)}))).map(({ slot, label, folderId }) => (
               <li key={slot} class="d-cover">
                 <span class={folderId === null ? 'd-cover__thumb' : 'd-cover__thumb d-cover__thumb--poster'}>
-                  {folderId !== null && plainFolders.includes(folderId) ? <span class="d-cover__plain">КАРТОН</span> : <img key={covers.urlFor(slot)} src={covers.urlFor(slot)} alt="" onError={hideBrokenImage} />}
+                  {folderId !== null && plainFolders.includes(folderId) ? (
+                    <span class="d-cover__plain">КАРТОН</span>
+                  ) : (
+                    <a
+                      class="d-cover__zoom"
+                      href={covers.urlFor(slot)}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`Открыть обложку «${label}» в полном размере`}
+                      title="Открыть в полном размере"
+                    >
+                      <img key={covers.urlFor(slot)} src={covers.urlFor(slot)} alt="" onError={hideBrokenImage} />
+                    </a>
+                  )}
                 </span>
                 <span class="d-cover__name">{label}{folderId !== null && !covers.isCustom(slot) ? <small class="d-cover__hint">обложка раздела</small> : null}</span>
                 <span class="d-cover__actions">
