@@ -63,7 +63,7 @@ public class OrderReportService
 ```csharp
 public class CachedPriceProvider
 {
-    private readonly Dictionary<int, decimal> _localCache = new() { = 199.90m };
+    private readonly Dictionary<int, decimal> _localCache = new() { [1] = 199.90m };
 
     // Горячий путь: при попадании в локальный кэш возвращается ValueTask<decimal> без аллокации Task в куче
     public ValueTask<decimal> GetPriceAsync(int skuId, CancellationToken ct)

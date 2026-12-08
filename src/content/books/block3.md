@@ -26,7 +26,7 @@ var app = builder.Build();
 app.MapPost("/upload-stream", async (HttpRequest request, Stream body, CancellationToken ct) =>
 {
     long totalBytes = 0;
-    byte[] buffer = new byte;
+    byte[] buffer = new byte[8192];
     int read;
     while ((read = await body.ReadAsync(buffer, ct)) > 0)
     {
@@ -534,5 +534,3 @@ app.MapGet("/exports/{fileName}", (string fileName) =>
 4. **Критерий проверки:** `/opt` продолжает отдавать `false`, в то время как `/snap` и `/mon` сразу отдают обновлённое значение `true`.
 
 ---
-
-Если всё понятно и конспект усвоен — напиши **«Тест»**, и я проведу жёсткий экзамен по Блоку 3, или переходи к **Блоку 4: PostgreSQL, EF Core и Dapper**!
