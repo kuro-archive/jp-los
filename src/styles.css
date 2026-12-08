@@ -36,6 +36,9 @@ body {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
+/* Дашборд сам учитывает safe-area (верх .ds, низ .d-screen / нижняя навигация). */
+body.ds-mode { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+
 .wrap { max-width: 620px; margin: 0 auto; padding: 0 18px 32px; }
 
 .dim { color: var(--dim); }
@@ -107,7 +110,8 @@ body {
   color: var(--dim);
 }
 
-h2 {
+/* Элементные стили классического экрана не должны протекать в дашборд (.ds-mode). */
+:where(body:not(.ds-mode)) h2 {
   font-family: var(--serif);
   font-style: italic;
   font-weight: 500;
@@ -169,7 +173,7 @@ h2 {
 
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); }
 
-input, select, button {
+:where(body:not(.ds-mode)) :is(input, select, button) {
   min-height: 44px;
   font: inherit;
   color: var(--cream);
@@ -179,9 +183,9 @@ input, select, button {
   transition: border-color var(--t), background-color var(--t);
 }
 
-select { background: var(--panel); }
+:where(body:not(.ds-mode)) select { background: var(--panel); }
 
-input:focus, select:focus, button:focus-visible { outline: 1px solid var(--cream); outline-offset: 0; }
+:where(body:not(.ds-mode)) :is(input:focus, select:focus, button:focus-visible) { outline: 1px solid var(--cream); outline-offset: 0; }
 
 button { cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }

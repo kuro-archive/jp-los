@@ -232,6 +232,8 @@ export function StudyScreen({ today, ui, onNotify }: StudyScreenProps) {
                       onConfirm={() => {
                         removeSubject(set, s.id);
                         if (selectedSubj === s.id) setSelectedSubj('all');
+                        // Не оставляем выбранным удалённый курс в форме новой задачи.
+                        if (taskSubjId === s.id) setTaskSubjId(data.studySubjects.find((x) => x.id !== s.id)?.id ?? '');
                       }}
                     />
                   </div>
@@ -422,14 +424,7 @@ export function StudyScreen({ today, ui, onNotify }: StudyScreenProps) {
                   >
                     <IconEdit size={14} />
                   </button>
-                  <button
-                    type="button"
-                    class="d-task__x"
-                    aria-label="Удалить"
-                    onClick={() => removeTask(set, 'study', t.id)}
-                  >
-                    ×
-                  </button>
+                  <ConfirmDeleteBtn iconOnly ariaLabel="Удалить задачу" onConfirm={() => removeTask(set, 'study', t.id)} />
                 </li>
               );
             })}

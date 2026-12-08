@@ -534,3 +534,633 @@ app.MapGet("/exports/{fileName}", (string fileName) =>
 4. **Критерий проверки:** `/opt` продолжает отдавать `false`, в то время как `/snap` и `/mon` сразу отдают обновлённое значение `true`.
 
 ---
+
+---
+
+# Блок 3 (Senior-углубление): ASP.NET Core в продакшене — хостинг, защита периметра и контракты API
+
+Middle-уровень отвечает на вопрос «как это настроить», Senior — на вопрос «что сломается под нагрузкой, за прокси, в нескольких репликах и при атаке». В этом углублении разбираем внутреннюю механику Kestrel и обратных прокси, защиту периметра (rate limiting, кэширование, сжатие), глубокую авторизацию и multi-tenant, продвинутые DI/Options, health checks и контракты API, устойчивые к повторам и эволюции. Акцент — на компромиссах и типовых продакшен-инцидентах, о которых спрашивают на собеседованиях уровня Senior.
+
+---
+
+## 10. Kestrel и хостинг глубже: HTTP/2, HTTP/3, лимиты, YARP и Forwarded Headers
+
+Kestrel поддерживает три версии протокола, и у каждой своя модель соединения. **HTTP/1.1** обрабатывает запросы на соединении строго последовательно (pipelining браузерами фактически не используется), поэтому клиенты открывают несколько TCP-соединений. **HTTP/2** мультиплексирует множество потоков (streams) в одном TCP-соединении с бинарным фреймингом и сжатием заголовков HPACK, но страдает от head-of-line blocking на уровне TCP: потеря одного пакета тормозит все потоки. **HTTP/3** работает поверх QUIC (UDP), убирает TCP-HOL-blocking и ускоряет установку соединения, сжимая заголовки через QPACK. В Kestrel HTTP/3 реализован поверх библиотеки **MsQuic**: на Windows нужна поддерживаемая версия ОС (Windows 11 / Windows Server 2022+), на Linux — установленный пакет `libmsquic`. По умолчанию эндпоинт слушает `Http1AndHttp2`; HTTP/3 включается явно через `HttpProtocols.Http1AndHttp2AndHttp3`, а клиент узнаёт о нём из заголовка `Alt-Svc` в ответе по HTTP/1.1 или HTTP/2.
+
+Важная тонкость согласования версий: выбор между HTTP/1.1 и HTTP/2 на TLS-соединении происходит через **ALPN** во время TLS-рукопожатия. Без TLS ALPN недоступен, поэтому эндпоинт с `Http1AndHttp2` без HTTPS фактически работает только как HTTP/1.1. Нешифрованный HTTP/2 (h2c, prior knowledge) возможен лишь при явной настройке эндпоинта на `HttpProtocols.Http2` — типичный сценарий для gRPC внутри кластера, когда TLS терминируется на sidecar или ingress. Именно поэтому «gRPC не работает за прокси» чаще всего означает, что прокси отдаёт в Kestrel HTTP/1.1.
+
+**Лимиты Kestrel** (`KestrelServerOptions.Limits`) — первая линия защиты от исчерпания ресурсов (OWASP API4: Unrestricted Resource Consumption). Ключевые параметры: `MaxRequestBodySize` (по умолчанию около 30 МБ; на конкретном эндпоинте переопределяется атрибутом `[RequestSizeLimit]` / `[DisableRequestSizeLimit]` или через `IHttpMaxRequestBodySizeFeature`), `MaxRequestHeadersTotalSize` (32 КБ), `MaxConcurrentConnections` и `MaxConcurrentUpgradedConnections` (WebSockets), `KeepAliveTimeout`, `RequestHeadersTimeout`, а также `MinRequestBodyDataRate` / `MinResponseDataRate` — защита от Slowloris-подобных атак, когда клиент шлёт тело по байту в секунду и удерживает соединение. Для HTTP/2 есть отдельная секция `Limits.Http2` (`MaxStreamsPerConnection`, размеры окон flow control); атака HTTP/2 Rapid Reset (CVE-2023-44487) закрывалась патчами рантайма, поэтому обновление патч-версии .NET — часть безопасности.
+
+**YARP** (`Yarp.ReverseProxy`) — библиотека Microsoft для построения обратного прокси на самом ASP.NET Core: маршруты (`Routes`) ведут на кластеры (`Clusters`) из адресатов (`Destinations`), есть балансировка, активные и пассивные health checks адресатов и трансформации, а конфигурация берётся из `IConfiguration` (`AddReverseProxy().LoadFromConfig(...)` + `app.MapReverseProxy()`). Преимущество перед NGINX — прокси становится обычным .NET-приложением с той же аутентификацией, rate limiting и OpenTelemetry (типичный сценарий — BFF или API Gateway).
+
+**Forwarded Headers** — самая частая ошибка развёртывания за прокси. Kestrel видит TCP-подключение от прокси, поэтому `HttpContext.Connection.RemoteIpAddress` содержит IP прокси, а `Request.Scheme` — `http` (TLS снят на прокси). Отсюда — бесконечные редиректы `UseHttpsRedirection`, неверные `redirect_uri` в OIDC, бесполезный rate limiting по IP (все клиенты в одной партиции) и неверные IP в аудит-логах. `ForwardedHeadersMiddleware` переписывает эти значения из `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host`, но **только если запрос пришёл от доверенного прокси** (`KnownProxies` / известные сети; по умолчанию доверен только loopback). Очищать списки доверенных прокси «чтобы заработало» опасно: любой клиент сможет подделать свой IP заголовком `X-Forwarded-For`. Middleware должен стоять **первым** в конвейере — до HSTS, аутентификации, rate limiting и логирования запросов.
+
+```csharp
+using System.Net;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.WebHost.ConfigureKestrel(kestrel =>
+{
+    kestrel.AddServerHeader = false; // не раскрываем "Server: Kestrel"
+    kestrel.Limits.MaxRequestBodySize = 10 * 1024 * 1024;              // 10 МБ глобально
+    kestrel.Limits.MaxConcurrentConnections = 10_000;
+    kestrel.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
+    kestrel.Limits.MinRequestBodyDataRate =
+        new MinDataRate(bytesPerSecond: 240, gracePeriod: TimeSpan.FromSeconds(5));
+    kestrel.Limits.Http2.MaxStreamsPerConnection = 100;
+
+    kestrel.ListenAnyIP(5001, listen =>
+    {
+        listen.Protocols = HttpProtocols.Http1AndHttp2AndHttp3; // HTTP/3 требует TLS и MsQuic
+        listen.UseHttps();
+    });
+});
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownProxies.Add(IPAddress.Parse("10.0.0.10")); // доверяем только своему ingress/YARP
+    options.ForwardLimit = 1;                                // сколько прокси-хопов разбирать
+});
+
+var app = builder.Build();
+
+app.UseForwardedHeaders(); // строго первым: до HSTS, Auth, RateLimiter и логирования
+
+app.MapPost("/import", (HttpContext ctx) =>
+        Results.Ok(new { ClientIp = ctx.Connection.RemoteIpAddress?.ToString(), ctx.Request.Scheme }))
+   .WithMetadata(new RequestSizeLimitAttribute(100 * 1024 * 1024)); // 100 МБ только для импорта
+
+app.Run();
+```
+
+**Ключевые тезисы:**
+* HTTP/2 мультиплексирует потоки в одном TCP-соединении и согласуется через ALPN (без TLS — только явный h2c); HTTP/3 работает поверх QUIC/MsQuic и включается явно.
+* Лимиты Kestrel (`MaxRequestBodySize`, таймауты заголовков, `MinRequestBodyDataRate`, лимиты HTTP/2) — встроенная защита от исчерпания ресурсов и Slowloris.
+* YARP превращает обратный прокси в .NET-приложение с маршрутами, кластерами, балансировкой и health checks адресатов, конфигурируемыми через `IConfiguration`.
+* `UseForwardedHeaders()` ставится первым и доверяет только явно известным прокси; без него ломаются HTTPS-редиректы, OIDC и rate limiting по IP, а с «доверием всем» IP клиента подделывается.
+
+---
+
+## 11. Minimal APIs vs Controllers: route groups, endpoint filters, TypedResults и OpenAPI в .NET 9/10
+
+Выбор между Minimal APIs и контроллерами на уровне Senior — это не вопрос вкуса, а вопрос модели исполнения. Контроллеры строятся поверх MVC: `ApplicationModel`, конвенции, `ModelState`, пятиэтапный конвейер фильтров, активация контроллера на каждый запрос и рефлексия при старте. Minimal APIs компилируют обработчик в `RequestDelegate` с минимальными накладными расходами, а в .NET 8+ **Request Delegate Generator** (source generator) умеет генерировать код биндинга на этапе компиляции — это обязательное условие для **Native AOT** (`WebApplication.CreateSlimBuilder`), где рефлексия и динамическая генерация кода недоступны. Контроллеры с Native AOT не поддерживаются, поэтому для serverless и плотной упаковки контейнеров выбор фактически предопределён.
+
+Главный архитектурный риск Minimal APIs — «всё в `Program.cs`». Решение — **route groups** (`MapGroup`) и организация эндпоинтов по фичам (vertical slices): каждая фича экспонирует метод-расширение `MapOrdersEndpoints(this IEndpointRouteBuilder app)`, внутри которого создаётся группа с общим префиксом, тегами OpenAPI, политикой авторизации, rate limiting и фильтрами. Группы вкладываются друг в друга, а конвенции (метаданные, фильтры) наследуются: фильтры внешней группы выполняются раньше фильтров внутренней группы, а те — раньше фильтров самого эндпоинта; среди фильтров одного уровня первый зарегистрированный является самым внешним.
+
+**Endpoint filters** бывают двух видов. `AddEndpointFilter<T>()` вызывается на каждый запрос и работает с аргументами через `EndpointFilterInvocationContext.GetArgument<T>(index)` — индексная адресация хрупка при рефакторинге сигнатуры. `AddEndpointFilterFactory((factoryContext, next) => ...)` выполняется **один раз при построении эндпоинта**: через `factoryContext.MethodInfo` можно проанализировать параметры обработчика, заранее вычислить индексы нужных аргументов и вернуть либо фильтр, либо исходный `next` без накладных расходов, если фильтр к этому эндпоинту неприменим. Именно так строятся эффективные универсальные фильтры валидации и идемпотентности.
+
+**TypedResults и union-типы.** Возврат `IResult` скрывает от OpenAPI реальные коды ответа. Тип `Results<Ok<OrderDto>, NotFound, ValidationProblem>` (из `Microsoft.AspNetCore.Http.HttpResults`) фиксирует контракт прямо в сигнатуре: компилятор не даст вернуть незаявленный тип, генератор OpenAPI автоматически опишет все три ответа, а unit-тест проверит конкретный тип через pattern matching без поднятия `TestServer`. В .NET 10 Minimal APIs получили и встроенную валидацию: `builder.Services.AddValidation()` подключает source-generated проверку атрибутов `DataAnnotations` для параметров и тел запросов с ответом `400` в формате `ValidationProblemDetails` — это закрывает исторический разрыв с `[ApiController]`.
+
+**OpenAPI в .NET 9/10.** С .NET 9 шаблоны не включают Swashbuckle: встроенный `Microsoft.AspNetCore.OpenApi` генерирует документ через `AddOpenApi()` и `MapOpenApi()` (по умолчанию `/openapi/v1.json`), а кастомизация выполняется трансформерами (`AddDocumentTransformer`, `AddOperationTransformer`, `AddSchemaTransformer`). UI подключают отдельно (Scalar или Swagger UI), обычно только в Development. В .NET 10 по умолчанию генерируется OpenAPI 3.1 и поддерживается YAML; пакет `Microsoft.OpenApi` сменил мажорную версию, и самописные трансформеры может потребоваться адаптировать. Документ можно генерировать и при сборке (`Microsoft.Extensions.ApiDescription.Server`), чтобы хранить контракт в репозитории и ловить breaking changes в CI. Контроллеры остаются оправданными при большой MVC-кодовой базе, OData и тяжёлом использовании конвенций MVC; для новых сервисов выбор по умолчанию — Minimal APIs.
+
+```csharp
+using Microsoft.AspNetCore.Http.HttpResults;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddOpenApi();
+builder.Services.AddAuthentication().AddJwtBearer();
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+
+if (app.Environment.IsDevelopment())
+    app.MapOpenApi(); // /openapi/v1.json
+
+app.MapOrdersEndpoints();
+app.Run();
+
+public static class OrdersEndpoints
+{
+    public static IEndpointRouteBuilder MapOrdersEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/api/orders")
+            .WithTags("Orders")
+            .RequireAuthorization()
+            .AddEndpointFilterFactory((factoryContext, next) =>
+            {
+                // Выполняется ОДИН раз при построении эндпоинта
+                var hasCt = factoryContext.MethodInfo.GetParameters()
+                    .Any(p => p.ParameterType == typeof(CancellationToken));
+                if (!hasCt) return next; // фильтр не нужен — нулевая цена
+
+                return async invocationContext =>
+                {
+                    var ct = invocationContext.HttpContext.RequestAborted;
+                    if (ct.IsCancellationRequested)
+                        return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+                    return await next(invocationContext);
+                };
+            });
+
+        group.MapGet("/{id:guid}", GetById).WithName("GetOrderById");
+        return app;
+    }
+
+    private static async Task<Results<Ok<OrderDto>, NotFound>> GetById(
+        Guid id, IOrderReader reader, CancellationToken ct)
+    {
+        var order = await reader.FindAsync(id, ct);
+        return order is null ? TypedResults.NotFound() : TypedResults.Ok(order);
+    }
+}
+
+public sealed record OrderDto(Guid Id, decimal Total);
+public interface IOrderReader { Task<OrderDto?> FindAsync(Guid id, CancellationToken ct); }
+```
+
+**Ключевые тезисы:**
+* Minimal APIs с Request Delegate Generator совместимы с Native AOT, контроллеры — нет; структура достигается через `MapGroup` и методы-расширения по фичам.
+* `AddEndpointFilterFactory` анализирует сигнатуру обработчика один раз при старте и может вообще не добавлять фильтр — это эффективнее индексного `GetArgument` на каждый запрос.
+* `Results<T1, T2, ...>` фиксирует контракт ответов в сигнатуре: проверка компилятором, автоматический OpenAPI и простые unit-тесты.
+* С .NET 9 OpenAPI встроен (`AddOpenApi`/`MapOpenApi` + трансформеры, UI отдельно), в .NET 10 — OpenAPI 3.1 по умолчанию и встроенная валидация `AddValidation()`.
+
+---
+
+## 12. Rate Limiting, Output Caching и Response Compression: алгоритмы и подводные камни
+
+Встроенный middleware `Microsoft.AspNetCore.RateLimiting` (.NET 7+) построен на абстракциях `System.Threading.RateLimiting`: лимитер выдаёт `RateLimitLease`, а при исчерпании разрешений запрос либо ставится в очередь (`QueueLimit`), либо отклоняется. Четыре встроенных алгоритма имеют разную семантику. **Fixed Window** считает запросы в фиксированных интервалах — прост, но допускает всплеск до 2× лимита на стыке окон. **Sliding Window** делит окно на сегменты (`SegmentsPerWindow`) и сглаживает этот эффект ценой чуть большей памяти. **Token Bucket** пополняет «ведро» токенами с постоянной скоростью (`TokensPerPeriod` за `ReplenishmentPeriod`) и допускает контролируемые всплески до `TokenLimit` — лучший выбор для публичных API. **Concurrency** ограничивает не частоту, а число одновременно выполняющихся запросов — защищает дорогие эндпоинты (генерация отчётов) и пул соединений БД.
+
+Подводные камни, которые регулярно всплывают в продакшене. Первый: **код отказа по умолчанию — `503 Service Unavailable`**, а не `429`; его нужно явно задать через `RejectionStatusCode`, а в `OnRejected` выставить заголовок `Retry-After` из метаданных лизинга (`MetadataName.RetryAfter`). Второй: лимитеры живут **в памяти процесса** — при 5 репликах эффективный лимит «100 запросов в минуту» превращается в 500, причём неравномерно из-за балансировки. Для точного глобального лимита нужен распределённый счётчик (Redis) или лимитирование на gateway; встроенный middleware остаётся локальной защитой экземпляра от перегрузки. Третий: **партиционирование** (`RateLimitPartition.Get*Limiter(key, ...)`) по IP без корректных Forwarded Headers сводит всех клиентов в одну партицию IP прокси, а партиционирование по значению из заголовка, которое контролирует клиент, позволяет обойти лимит ротацией значения. Ключ партиции должен строиться из аутентифицированной идентичности (`sub`, `client_id`, tenant), а для анонимных — из проверенного IP.
+
+Порядок в конвейере: `UseRateLimiter()` должен стоять после `UseRouting()`, если используются политики на конкретных эндпоинтах (`.RequireRateLimiting("policy")`, `[EnableRateLimiting]`), и, как правило, после `UseAuthentication()`, если ключ партиции строится из `HttpContext.User`. Глобальный лимитер (`GlobalLimiter`) применяется ко всем запросам и комбинируется с эндпоинтными политиками. Health checks и служебные эндпоинты исключают через `.DisableRateLimiting()`, иначе оркестратор под нагрузкой начнёт получать отказы проб и перезапускать здоровые поды.
+
+**Output Caching** (.NET 7+) — серверный кэш готовых ответов, и это не то же самое, что старый **Response Caching**. Response Caching следует HTTP-семантике: учитывает заголовки `Cache-Control` клиента, и любой клиент с `Cache-Control: no-cache` обходит кэш, что превращает его в вектор DoS. Output Caching управляется только сервером: политики (`AddBasePolicy`, именованные политики), вариации (`SetVaryByQuery`, `SetVaryByHeader`, `SetVaryByRouteValue`), **инвалидация по тегам** через `IOutputCacheStore.EvictByTagAsync` и встроенная защита от cache stampede (resource locking: при промахе только один запрос вычисляет ответ, остальные ждут). По умолчанию кэшируются только ответы `200` на `GET`/`HEAD`, и **не кэшируются** запросы с заголовком `Authorization` и ответы, устанавливающие cookie — это защита от утечки персональных данных между пользователями. Отключать эти ограничения в своей политике можно, только если ключ кэша гарантированно включает идентичность пользователя или tenant. Хранилище по умолчанию — память процесса; для нескольких реплик в .NET 8 появился Redis-store (`AddStackExchangeRedisOutputCache`), иначе инвалидация по тегу на одном поде не затронет остальные.
+
+**Response Compression** (Brotli/Gzip) экономит трафик ценой CPU. Для HTTPS оно по умолчанию отключено (`EnableForHttps = false`) из-за атак **BREACH/CRIME**: если в сжатый ответ попадают секрет (CSRF-токен) и отражённый ввод атакующего, секрет восстанавливается по размеру ответа. На практике сжатие выгоднее выполнять на reverse proxy или CDN, а уже сжатые форматы (изображения, zip) повторно не сжимать.
+
+```csharp
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.RateLimiting;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddAuthentication().AddJwtBearer();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests; // по умолчанию 503!
+    options.OnRejected = (context, _) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            context.HttpContext.Response.Headers.RetryAfter = ((int)retryAfter.TotalSeconds).ToString();
+        return ValueTask.CompletedTask;
+    };
+
+    // Token Bucket на пользователя (или IP для анонимов — после UseForwardedHeaders!)
+    options.AddPolicy("per-user", httpContext =>
+    {
+        var key = httpContext.User.FindFirst("sub")?.Value
+                  ?? httpContext.Connection.RemoteIpAddress?.ToString()
+                  ?? "anonymous";
+        return RateLimitPartition.GetTokenBucketLimiter(key, _ => new TokenBucketRateLimiterOptions
+        {
+            TokenLimit = 20,
+            TokensPerPeriod = 10,
+            ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        });
+    });
+
+    options.AddConcurrencyLimiter("reports", o => { o.PermitLimit = 4; o.QueueLimit = 10; });
+});
+
+builder.Services.AddOutputCache(options =>
+{
+    options.AddPolicy("catalog", policy => policy
+        .Expire(TimeSpan.FromMinutes(5))
+        .SetVaryByQuery("page", "pageSize")
+        .Tag("catalog"));
+});
+
+var app = builder.Build();
+
+app.UseRouting();
+app.UseAuthentication();
+app.UseRateLimiter();   // после Routing (эндпоинтные политики) и Authentication (ключ из User)
+app.UseOutputCache();
+
+app.MapGet("/catalog", () => TypedResults.Ok(new[] { "item-1", "item-2" }))
+   .CacheOutput("catalog")
+   .RequireRateLimiting("per-user");
+
+app.MapPost("/catalog/invalidate", async (IOutputCacheStore store, CancellationToken ct) =>
+{
+    await store.EvictByTagAsync("catalog", ct); // in-memory store инвалидирует только текущий под!
+    return TypedResults.NoContent();
+});
+
+app.MapGet("/reports/heavy", () => TypedResults.Ok()).RequireRateLimiting("reports");
+
+app.Run();
+```
+
+**Ключевые тезисы:**
+* Fixed Window допускает всплески на стыке окон, Sliding Window их сглаживает, Token Bucket даёт контролируемый burst, Concurrency ограничивает параллелизм дорогих операций.
+* Встроенный rate limiter по умолчанию отвечает `503` и работает в памяти одного процесса: задавайте `429` + `Retry-After` и помните, что при N репликах лимит умножается.
+* Output Caching управляется сервером (теги, вариации, защита от stampede) и по умолчанию не кэширует запросы с `Authorization` и ответы с cookie; для нескольких реплик нужен распределённый store.
+* Сжатие HTTPS-ответов отключено по умолчанию из-за BREACH/CRIME; чаще его выгоднее перенести на прокси или CDN.
+
+---
+
+## 13. AuthN/AuthZ глубже: OAuth2/OIDC, валидация JWT, refresh tokens, policy- и resource-based авторизация, multi-tenant
+
+**OAuth 2.0** — протокол делегирования доступа (выдача access token клиенту), а **OpenID Connect** — надстройка над ним для аутентификации: добавляет `id_token` (JWT о пользователе для клиента), endpoint `userinfo` и discovery-документ `/.well-known/openid-configuration` с адресом JWKS (публичных ключей подписи). Актуальные потоки (по OAuth 2.0 Security BCP и черновику OAuth 2.1): **Authorization Code + PKCE** — для веб-приложений, SPA и мобильных клиентов; **Client Credentials** — для service-to-service без пользователя; **Device Authorization** — для устройств без браузера. **Implicit** и **Resource Owner Password Credentials** считаются устаревшими: первый отдаёт токен во фрагменте URL (утечки через историю и Referer), второй передаёт пароль пользователя клиенту. Важное разделение: API (resource server) принимает только **access token**; `id_token` предназначен клиенту и не должен использоваться как пропуск к API.
+
+**Валидация JWT в API.** При указании `Authority` обработчик `JwtBearer` сам скачивает discovery-документ и JWKS, кэширует ключи и подхватывает ротацию по `kid` в заголовке токена. Проверяются подпись, `iss`, `aud`, `exp`/`nbf` с допуском `ClockSkew` (по умолчанию **5 минут** — для коротких access token его разумно уменьшить). Асимметричная подпись **RS256/ES256** предпочтительнее HS256: API хранит только публичный ключ и не может выпускать токены, тогда как общий симметричный секрет HS256 позволяет любому сервису, который его знает, подделать токен от имени IdP. Известные атаки — `alg: none` и algorithm confusion (подпись HS256 публичным RSA-ключом как секретом) — закрываются явным списком `ValidAlgorithms` и тем, что ключи берутся из доверенного JWKS. Проверка `aud` критична в микросервисах: без неё токен, выданный для сервиса «Уведомления», будет принят сервисом «Платежи». В .NET 8 обработчик перешёл на `JsonWebTokenHandler`, а свойство `MapInboundClaims = false` отключает переименование коротких клеймов (`sub`, `role`) в длинные URI-типы из WS-Federation.
+
+**Refresh tokens.** Короткий access token (5–15 минут) плюс долгоживущий refresh token — компромисс между stateless-проверкой и возможностью отзыва. Senior-требования к реализации: хранить в БД **хеш** refresh token, а не сам токен; применять **ротацию** (каждое использование выдаёт новый токен и инвалидирует старый) с **детекцией повторного использования**: если предъявлен уже использованный токен, значит, его украли — отзывается вся «семья» токенов этой сессии. Для SPA современная рекомендация — паттерн **BFF** (Backend for Frontend): токены хранятся на сервере, браузер получает только `HttpOnly; Secure; SameSite` cookie, а значит, XSS не может вытащить токен из `localStorage`.
+
+**Policy-based и resource-based авторизация.** Роли (`RequireRole`) быстро превращаются во «взрыв ролей». Политика — это набор `IAuthorizationRequirement`, каждое требование проверяется одним или несколькими `AuthorizationHandler<TRequirement>`. Семантика важна: требование считается выполненным, если хотя бы один обработчик вызвал `context.Succeed(requirement)` и **никто** не вызвал `context.Fail()`; невызов ни того, ни другого означает «не моя компетенция». Атрибут `[Authorize(Policy=...)]` и `.RequireAuthorization()` не знают о конкретном объекте, поэтому проверку «может ли этот пользователь редактировать **этот** заказ» выполняют императивно через `IAuthorizationService.AuthorizeAsync(User, resource, requirement)` с обработчиком `AuthorizationHandler<TRequirement, TResource>` — это **resource-based** авторизация и главное средство против **BOLA** (OWASP API1). Безопасный дефолт — `FallbackPolicy` с `RequireAuthenticatedUser()`: любой эндпоинт без явных атрибутов требует аутентификации, а публичные помечаются `AllowAnonymous()` осознанно. Помните семантику кодов: `401` (challenge) — «не знаю, кто ты», `403` (forbid) — «знаю, но нельзя»; для чужих ресурсов часто возвращают `404`, чтобы не раскрывать факт их существования.
+
+**Multi-tenant.** Tenant берётся из **проверенного** источника — клейма токена (`tid`, `tenant_id`) или поддомена, сверенного с клеймом, но никогда только из заголовка `X-Tenant-Id`, который контролирует клиент; при отдельном issuer на tenant `iss` проверяют кастомным `IssuerValidator`. Изоляция многоуровневая: scoped `ITenantContext`, глобальные query-фильтры EF Core по `TenantId`, ключи кэша и партиции rate limiting по tenant, а для строгих требований — отдельная схема/БД или Row-Level Security в PostgreSQL.
+
+```csharp
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.IdentityModel.Tokens;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddAuthentication().AddJwtBearer(options =>
+{
+    options.Authority = "https://idp.example.com"; // discovery + JWKS + ротация ключей по kid
+    options.Audience = "orders-api";
+    options.MapInboundClaims = false;              // оставляем "sub", "role" как есть
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = true,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+        ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+        ClockSkew = TimeSpan.FromSeconds(30)
+    };
+});
+
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+builder.Services.AddSingleton<IAuthorizationHandler, OrderOwnerHandler>();
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapPut("/orders/{id:guid}", async (Guid id, IAuthorizationService authz, HttpContext ctx,
+    IOrderRepository repo, CancellationToken ct) =>
+{
+    var order = await repo.FindAsync(id, ct);
+    if (order is null) return Results.NotFound();
+
+    var result = await authz.AuthorizeAsync(ctx.User, order, new SameTenantOwnerRequirement());
+    return result.Succeeded ? Results.NoContent() : Results.NotFound(); // не раскрываем существование
+});
+
+app.Run();
+
+public sealed record Order(Guid Id, string TenantId, string OwnerId);
+public sealed class SameTenantOwnerRequirement : IAuthorizationRequirement;
+public interface IOrderRepository { Task<Order?> FindAsync(Guid id, CancellationToken ct); }
+
+public sealed class OrderOwnerHandler : AuthorizationHandler<SameTenantOwnerRequirement, Order>
+{
+    protected override Task HandleRequirementAsync(
+        AuthorizationHandlerContext context, SameTenantOwnerRequirement requirement, Order resource)
+    {
+        var tenant = context.User.FindFirst("tenant_id")?.Value;
+        var sub = context.User.FindFirst("sub")?.Value;
+
+        if (tenant == resource.TenantId && (sub == resource.OwnerId || context.User.IsInRole("support")))
+            context.Succeed(requirement);
+
+        return Task.CompletedTask; // не вызываем Fail — даём шанс другим обработчикам
+    }
+}
+```
+
+**Ключевые тезисы:**
+* Для пользователей — Authorization Code + PKCE, для сервисов — Client Credentials; Implicit и ROPC устарели, а API принимает только access token с проверенным `aud`.
+* JWT валидируется по JWKS с явными `ValidAlgorithms`, коротким `ClockSkew` и асимметричной подписью; HS256 с общим секретом позволяет подделывать токены любому его владельцу.
+* Refresh token хранится хешем, ротируется при каждом использовании, а повторное предъявление отзывает всю семью токенов; для SPA предпочтителен BFF с `HttpOnly` cookie.
+* Против BOLA — resource-based авторизация через `IAuthorizationService` и `FallbackPolicy` по умолчанию; tenant берётся только из проверенного клейма и изолируется на уровне данных, кэша и лимитов.
+
+---
+
+## 14. DI и Options на уровне Senior: keyed services, декораторы, ValidateOnStart, IOptionsMonitor
+
+**Keyed services** (.NET 8) закрывают сценарий «несколько реализаций одного интерфейса, выбор по ключу» без самописных фабрик и словарей. Помимо `[FromKeyedServices]` и `GetRequiredKeyedService`, полезны две детали: атрибут `[ServiceKey]` позволяет реализации получить в конструктор ключ, под которым её разрешили (удобно для именованных конфигураций), а `KeyedService.AnyKey` регистрирует реализацию-«fallback» для любого ключа. Обратная сторона — keyed services легко скатываются в service locator: если выбор реализации зависит от данных запроса (тип платёжного провайдера из заказа), честнее внедрить `IEnumerable<IPaymentProvider>` или явную стратегию-резолвер, чем раскидывать строковые ключи по коду. Ключ лучше делать константой или enum, а не «магической строкой».
+
+**Декораторы.** Встроенный контейнер не поддерживает декорирование «из коробки». Есть два пути. Библиотека **Scrutor** (`services.Decorate<IService, Decorator>()`) переписывает существующую регистрацию, сохраняя её время жизни. Ручной способ — зарегистрировать конкретную реализацию как саму себя, а интерфейс — через фабрику, которая оборачивает её декоратором (`ActivatorUtilities.CreateInstance` подставит остальные зависимости декоратора). При ручном способе легко ошибиться со временами жизни: декоратор не должен жить дольше декорируемого объекта, а кэширующий декоратор-синглтон над Scoped-репозиторием — это та же Captive Dependency. Декораторы — идиоматичный способ добавить кэширование, метрики, ретраи или аудит к сервису без изменения его кода (Open/Closed), и в отличие от middleware они работают на уровне бизнес-интерфейсов, а не HTTP.
+
+**Ограничения ValidateOnBuild.** `ValidateOnBuild` проверяет, что для каждой регистрации можно построить граф конструкторов, а `ValidateScopes` в рантайме ловит разрешение Scoped из корня. Но проверка при старте не видит зависимостей, которые разрешаются внутри фабричных делегатов (`sp => new X(sp.GetRequiredService<Y>())`) или через `IServiceProvider` вручную, а также не проверяет открытые generic-регистрации для всех возможных подстановок. Поэтому интеграционный тест «приложение стартует и каждый эндпоинт разрешает свои зависимости» через `WebApplicationFactory` остаётся обязательной страховкой.
+
+**Options: fail fast.** Конфигурация, которая валидируется лениво, падает на первом запросе в 3 часа ночи. Цепочка `AddOptions<T>().BindConfiguration("Section").ValidateDataAnnotations().Validate(predicate, message).ValidateOnStart()` заставляет хост проверить опции при старте — некорректный деплой не пройдёт readiness и не получит трафик, а rolling update остановится на первом поде. `ValidateOnStart` проверяет значения только один раз при запуске; при горячей перезагрузке через `IOptionsMonitor` валидация выполнится при следующем построении значения, и обращение к `CurrentValue` после невалидной правки файла приведёт к `OptionsValidationException`. Для опций, которым нужны другие сервисы при конфигурировании, используют `IConfigureOptions<T>` / `IPostConfigureOptions<T>`, а не `BuildServiceProvider()` внутри `Program.cs` (это создаёт второй контейнер с дублями синглтонов).
+
+**IOptionsMonitor на практике.** `OnChange` возвращает `IDisposable` — подписку нужно освобождать, а из-за особенностей `FileSystemWatcher` колбэк может сработать несколько раз на одно сохранение, поэтому реакция должна быть идемпотентной. **Named options** (`Configure<T>("name", ...)` + `IOptionsMonitor<T>.Get("name")`) держат несколько конфигураций одного типа и естественно сочетаются с keyed services и `[ServiceKey]`.
+
+```csharp
+using System.ComponentModel.DataAnnotations;
+using Microsoft.Extensions.Options;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Fail fast: невалидная конфигурация роняет хост при старте, а не на первом запросе
+builder.Services.AddOptions<PaymentOptions>()
+    .BindConfiguration("Payments")
+    .ValidateDataAnnotations()
+    .Validate(o => o.TimeoutSeconds < o.MaxRetryWindowSeconds, "Timeout должен быть меньше окна ретраев")
+    .ValidateOnStart();
+
+// Named options + keyed services + [ServiceKey]
+builder.Services.Configure<ProviderOptions>("stripe", builder.Configuration.GetSection("Providers:Stripe"));
+builder.Services.Configure<ProviderOptions>("adyen", builder.Configuration.GetSection("Providers:Adyen"));
+builder.Services.AddKeyedSingleton<IPaymentProvider, HttpPaymentProvider>("stripe");
+builder.Services.AddKeyedSingleton<IPaymentProvider, HttpPaymentProvider>("adyen");
+
+// Ручной декоратор: реализация регистрируется как есть, интерфейс — через фабрику
+builder.Services.AddScoped<OrderService>();
+builder.Services.AddScoped<IOrderService>(sp =>
+    ActivatorUtilities.CreateInstance<LoggingOrderService>(sp, sp.GetRequiredService<OrderService>()));
+
+var app = builder.Build();
+app.Run();
+
+public sealed class PaymentOptions
+{
+    [Range(1, 60)] public int TimeoutSeconds { get; set; } = 10;
+    [Range(1, 600)] public int MaxRetryWindowSeconds { get; set; } = 60;
+}
+
+public sealed class ProviderOptions
+{
+    [Required, Url] public string BaseUrl { get; set; } = string.Empty;
+}
+
+public interface IPaymentProvider { string Name { get; } }
+
+public sealed class HttpPaymentProvider([ServiceKey] string key, IOptionsMonitor<ProviderOptions> monitor)
+    : IPaymentProvider
+{
+    public string Name => $"{key} → {monitor.Get(key).BaseUrl}"; // ключ = имя named options
+}
+
+public interface IOrderService { Task PlaceAsync(Guid id, CancellationToken ct); }
+public sealed class OrderService : IOrderService
+{
+    public Task PlaceAsync(Guid id, CancellationToken ct) => Task.CompletedTask;
+}
+public sealed class LoggingOrderService(IOrderService inner, ILogger<LoggingOrderService> logger) : IOrderService
+{
+    public Task PlaceAsync(Guid id, CancellationToken ct)
+    {
+        logger.LogInformation("Placing order {OrderId}", id);
+        return inner.PlaceAsync(id, ct);
+    }
+}
+```
+
+**Ключевые тезисы:**
+* Keyed services удобны для статически известных вариантов; при выборе по данным запроса предпочтительнее `IEnumerable<T>` или явная стратегия, иначе код превращается в service locator.
+* MS.DI не умеет декораторы из коробки: Scrutor `Decorate` или фабрика с `ActivatorUtilities`, следя за тем, чтобы декоратор не жил дольше декорируемого сервиса.
+* `ValidateOnBuild` не видит зависимости внутри фабричных делегатов — нужен интеграционный тест старта через `WebApplicationFactory`.
+* `ValidateOnStart` делает конфигурацию fail-fast при деплое; `IOptionsMonitor.OnChange` может срабатывать многократно и требует освобождения подписки.
+
+---
+
+## 15. Health Checks, readiness/liveness и graceful degradation
+
+Оркестратор (Kubernetes) использует три типа проб, и у каждой своя цена ошибки. **Liveness** отвечает на вопрос «не завис ли процесс»: при провале под **перезапускается**. **Readiness** — «можно ли слать трафик»: при провале под **исключается из балансировки**, но не перезапускается. **Startup** — «закончилась ли инициализация»: пока она не прошла, остальные пробы не выполняются, что защищает медленно стартующие сервисы (прогрев кэша, миграции) от убийства liveness-пробой. Классическая ошибка — проверять базу данных в liveness: при кратковременной недоступности PostgreSQL все поды одновременно провалят liveness и будут перезапущены, превратив проблему зависимости в полный отказ сервиса и шторм холодных стартов. Liveness должна проверять только сам процесс (отвечает ли он вообще), а зависимости — readiness.
+
+В ASP.NET Core пробы строятся на одном наборе проверок с **тегами** и разными эндпоинтами: `MapHealthChecks("/health/live", ...)` с предикатом по тегу `live` и `/health/ready` с тегом `ready`. Статусы `Healthy`/`Degraded`/`Unhealthy` по умолчанию маппятся в HTTP `200`/`200`/`503` (настраивается через `ResultStatusCodes`). `Degraded` — инструмент graceful degradation: сервис работает, но в ухудшенном режиме (недоступен необязательный рекомендательный сервис), трафик продолжает идти, а мониторинг получает сигнал. Каждой проверке стоит задать таймаут (параметр `timeout` в `AddCheck`) — зависшая проверка не должна вешать пробу дольше, чем `timeoutSeconds` пробы в Kubernetes. Готовые проверки для PostgreSQL, Redis, RabbitMQ и прочих есть в community-пакетах `AspNetCore.HealthChecks.*`, а `IHealthCheckPublisher` позволяет периодически публиковать результаты в метрики независимо от входящих проб.
+
+Health-эндпоинты обычно открыты анонимно (`AllowAnonymous()`), поэтому не раскрывают детали инфраструктуры; подробный отчёт выдают только на внутреннем порту (`RequireHost("*:8081")`), пробы исключают из rate limiting и output caching, а проверки делают дешёвыми — `SELECT 1` с коротким таймаутом, а не тяжёлый запрос, который под нагрузкой сам вызовет деградацию.
+
+**Graceful degradation** — архитектурное свойство: при отказе необязательной зависимости сервис отвечает урезанно, а не падает целиком. Приёмы: circuit breaker с fallback на кэш или дефолт, stale-while-revalidate, feature flags для отключения тяжёлых функций и bulkhead — отдельные лимиты concurrency на зависимости, чтобы медленные отчёты не исчерпали ресурсы оформления заказов.
+
+**Graceful shutdown.** При удалении пода Kubernetes одновременно отправляет SIGTERM и начинает убирать под из Endpoints — эти процессы асинхронны, и какое-то время трафик ещё приходит на останавливающийся под. Хост .NET по SIGTERM запускает `IHostApplicationLifetime.ApplicationStopping`, Kestrel перестаёт принимать новые соединения и ждёт завершения текущих запросов в пределах `HostOptions.ShutdownTimeout` (в .NET 8 значение по умолчанию увеличено с 5 до 30 секунд), после чего останавливаются hosted-сервисы. Практический рецепт: короткий `preStop`-хук (sleep на несколько секунд), чтобы балансировщик успел исключить под; `terminationGracePeriodSeconds` больше, чем `ShutdownTimeout` плюс задержка `preStop`; перевод readiness в `Unhealthy` в момент `ApplicationStopping`; и проброс `CancellationToken` во все длительные операции.
+
+```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddSingleton<ShutdownState>();
+builder.Services.AddHealthChecks()
+    .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"])
+    .AddCheck<PostgresHealthCheck>("postgres", tags: ["ready"], timeout: TimeSpan.FromSeconds(2))
+    .AddCheck<ShutdownHealthCheck>("shutdown", tags: ["ready"])
+    .AddCheck("recommendations", () => HealthCheckResult.Degraded("Работаем без рекомендаций"),
+        tags: ["ready"]); // Degraded → по умолчанию 200, трафик продолжает идти
+
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(25));
+
+var app = builder.Build();
+
+var shutdown = app.Services.GetRequiredService<ShutdownState>();
+app.Lifetime.ApplicationStopping.Register(() => shutdown.IsStopping = true);
+
+app.MapHealthChecks("/health/live", new() { Predicate = r => r.Tags.Contains("live") })
+   .AllowAnonymous().DisableRateLimiting();
+app.MapHealthChecks("/health/ready", new() { Predicate = r => r.Tags.Contains("ready") })
+   .AllowAnonymous().DisableRateLimiting();
+
+app.Run();
+
+public sealed class ShutdownState { public volatile bool IsStopping; }
+
+public sealed class ShutdownHealthCheck(ShutdownState state) : IHealthCheck
+{
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default) =>
+        Task.FromResult(state.IsStopping
+            ? HealthCheckResult.Unhealthy("Shutting down")
+            : HealthCheckResult.Healthy());
+}
+
+public sealed class PostgresHealthCheck(Npgsql.NpgsqlDataSource dataSource) : IHealthCheck
+{
+    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default)
+    {
+        try
+        {
+            await using var cmd = dataSource.CreateCommand("SELECT 1"); // дешёвая проверка
+            await cmd.ExecuteScalarAsync(ct);
+            return HealthCheckResult.Healthy();
+        }
+        catch (Exception ex)
+        {
+            return HealthCheckResult.Unhealthy("PostgreSQL недоступен", ex); // детали — только в логи
+        }
+    }
+}
+```
+
+**Ключевые тезисы:**
+* Liveness проверяет только процесс (провал = рестарт), readiness — зависимости (провал = вывод из балансировки), startup защищает медленный старт; БД в liveness вызывает каскадные перезапуски.
+* Проверки разделяются тегами, имеют собственные таймауты, исключаются из rate limiting и не раскрывают детали инфраструктуры анонимным клиентам.
+* `Degraded` и fallback-стратегии (circuit breaker, stale cache, feature flags, bulkhead) позволяют деградировать частично вместо полного отказа.
+* Graceful shutdown требует согласования `preStop`, `terminationGracePeriodSeconds` и `HostOptions.ShutdownTimeout`, а также перевода readiness в `Unhealthy` при `ApplicationStopping`.
+
+---
+
+## 16. Версионирование API, idempotency keys, ProblemDetails и OWASP API Security Top 10
+
+**Версионирование API** нужно для управляемых breaking changes: удаление или переименование поля, смена семантики, ужесточение валидации. Стратегии: сегмент URL (`/api/v2/orders` — наглядно, легко маршрутизировать и кэшировать), query string (`?api-version=2.0`), заголовок или media type (`application/vnd.company.v2+json` — REST-чисто, но неудобно для клиентов и кэшей). Де-факто стандарт в .NET — `Asp.Versioning.Http` (Minimal APIs) и `Asp.Versioning.Mvc` (контроллеры) с наборами версий, заголовками `api-supported-versions`/`api-deprecated-versions` и OpenAPI-документом на версию. Senior-подход — минимизировать мажорные версии через **аддитивную эволюцию**: новые поля опциональны, клиенты игнорируют неизвестные поля (tolerant reader), а удаление проходит через deprecation с заголовками `Deprecation` и `Sunset` (RFC 8594) и метриками использования старой версии.
+
+**Idempotency keys.** Сеть ненадёжна: клиент отправил `POST /payments`, получил таймаут и повторил запрос — без защиты деньги спишутся дважды. `GET`, `PUT` и `DELETE` идемпотентны по семантике HTTP, а `POST` — нет, поэтому клиент генерирует уникальный ключ (UUID) и передаёт его в заголовке `Idempotency-Key` (IETF draft, практика Stripe и других платёжных API). Сервер обязан: атомарно «застолбить» ключ **до** выполнения операции (`INSERT ... ON CONFLICT DO NOTHING` в PostgreSQL или `SET NX` в Redis), так как проверка «есть ли ключ» и последующая запись без атомарности дают гонку двух параллельных повторов; сохранить вместе с ключом **хеш тела запроса** и вернуть `422`, если тот же ключ пришёл с другим payload; при параллельном повторе, пока первый запрос ещё обрабатывается, вернуть `409 Conflict`; после завершения сохранить статус и тело ответа и отдавать их на повторы; ограничить область действия ключа клиентом или tenant и задать TTL (обычно 24 часа). В идеале запись ключа и бизнес-изменение коммитятся в одной транзакции БД — иначе возможен сбой между ними.
+
+**ProblemDetails как контракт.** Формат `application/problem+json` (RFC 9457) работает как контракт только при дисциплине: поле `type` — стабильный URI типа ошибки (по нему клиенты ветвят логику, а не по тексту `title`), `detail` — человекочитаемое описание без стека и внутренностей, а `extensions` содержат машиночитаемые коды доменных ошибок и `traceId` для корреляции с логами. В Production стек-трейсы и тексты исключений наружу не выдаются никогда — это прямая утечка информации (OWASP API8: Security Misconfiguration).
+
+**OWASP API Security Top 10 (2023)** — обязательный словарь для Senior-собеседования:
+* **API1 BOLA** (чужой объект по подмене ID) и **API5 Broken Function Level Authorization** (обычный пользователь вызывает админский эндпоинт) — resource-based авторизация, `FallbackPolicy`, политики на группах.
+* **API2 Broken Authentication** — слабая проверка токенов, нет лимитов на login, долгоживущие токены без отзыва.
+* **API3 Broken Object Property Level Authorization** — mass assignment (`isAdmin: true` в теле) и избыточные поля в ответе; защита — отдельные DTO, никогда не биндить сущности EF напрямую.
+* **API4 Unrestricted Resource Consumption** и **API6 Unrestricted Access to Sensitive Business Flows** — нет лимитов тела, пагинации, частоты и бизнес-операций (скупка товара ботами).
+* **API7 SSRF** — сервер ходит по URL клиента; защита — allow-list хостов, запрет приватных IP и редиректов.
+* **API8 Security Misconfiguration**, **API9 Improper Inventory Management**, **API10 Unsafe Consumption of APIs** — открытый Swagger и стек-трейсы на проде, забытые старые версии и стенды, слепое доверие ответам сторонних API.
+
+```csharp
+using System.Security.Cryptography;
+using System.Text.Json;
+
+// Фильтр идемпотентности для POST-эндпоинтов: атомарный захват ключа + кэш ответа.
+// Тело к этому моменту уже прочитано биндингом, поэтому хешируем привязанный DTO.
+// Подключение: app.MapPost("/payments", ...).AddEndpointFilter<IdempotencyFilter<CreatePaymentRequest>>();
+public sealed class IdempotencyFilter<TRequest>(IIdempotencyStore store) : IEndpointFilter
+{
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
+    {
+        var http = ctx.HttpContext;
+        if (!http.Request.Headers.TryGetValue("Idempotency-Key", out var keyValues)
+            || !Guid.TryParse(keyValues.ToString(), out var key))
+        {
+            return TypedResults.Problem(statusCode: 400, title: "Idempotency-Key header (UUID) is required",
+                type: "https://errors.example.com/idempotency-key-missing");
+        }
+
+        var scope = http.User.FindFirst("sub")?.Value ?? "anonymous"; // ключ уникален в рамках клиента
+        var request = ctx.Arguments.OfType<TRequest>().Single();
+        var bodyHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request)));
+
+        // Атомарно: INSERT ... ON CONFLICT DO NOTHING (PostgreSQL) или SET NX (Redis)
+        var claim = await store.TryBeginAsync(scope, key, bodyHash, TimeSpan.FromHours(24), http.RequestAborted);
+
+        switch (claim.State)
+        {
+            case IdempotencyState.Completed when claim.RequestHash != bodyHash:
+                return TypedResults.Problem(statusCode: 422, title: "Idempotency-Key reused with different payload");
+            case IdempotencyState.Completed:
+                return Results.Json(claim.CachedBody, statusCode: claim.CachedStatusCode); // повтор: тот же ответ
+            case IdempotencyState.InProgress:
+                return TypedResults.Problem(statusCode: 409, title: "Request with this key is still in progress");
+        }
+
+        try
+        {
+            var result = await next(ctx);
+            await store.CompleteAsync(scope, key, result, http.RequestAborted); // сохраняем статус и тело ответа
+            return result;
+        }
+        catch
+        {
+            await store.ReleaseAsync(scope, key, CancellationToken.None); // даём клиенту повторить
+            throw;
+        }
+    }
+}
+
+public enum IdempotencyState { Acquired, InProgress, Completed }
+
+public sealed record IdempotencyClaim(
+    IdempotencyState State, string? RequestHash, int CachedStatusCode, object? CachedBody);
+
+public interface IIdempotencyStore
+{
+    Task<IdempotencyClaim> TryBeginAsync(string scope, Guid key, string requestHash, TimeSpan ttl, CancellationToken ct);
+    Task CompleteAsync(string scope, Guid key, object? result, CancellationToken ct);
+    Task ReleaseAsync(string scope, Guid key, CancellationToken ct);
+}
+```
+
+**Ключевые тезисы:**
+* Версионирование — инструмент для breaking changes; основной путь эволюции — аддитивные изменения, tolerant reader и deprecation с заголовками `Deprecation`/`Sunset`.
+* Idempotency key требует атомарного захвата до выполнения, хеша payload (`422` при несовпадении), `409` на параллельный повтор, сохранения ответа и TTL в рамках клиента.
+* ProblemDetails — контракт только при стабильном `type`, машиночитаемых кодах и отсутствии внутренних деталей в Production.
+* OWASP API Top 10 (2023) возглавляют BOLA и Broken Authentication; большинство пунктов закрываются resource-based авторизацией, отдельными DTO, лимитами ресурсов и инвентаризацией API.
+
+---
+
+## Каверзные вопросы от тимлида (Senior)
+
+1. **Вопрос:** *После переезда за ingress у нас все пользователи начали получать `429` одновременно, а в аудит-логах у всех один и тот же IP. Что произошло и как исправить безопасно?*
+   * **Слабый ответ:** «Нужно увеличить лимит в rate limiter или вообще отключить его для продакшена».
+   * **Сильный ответ сеньора:** «Kestrel видит TCP-подключение от ingress, поэтому `RemoteIpAddress` у всех запросов — это IP прокси, и все клиенты попали в одну партицию лимитера. Нужно включить `UseForwardedHeaders()` первым в конвейере и указать адрес ingress в `KnownProxies` (или его сеть в списке известных сетей) с корректным `ForwardLimit`. Очищать списки доверенных прокси нельзя: тогда любой клиент подделает IP через `X-Forwarded-For` и обойдёт лимит. Для аутентифицированных запросов ключ партиции лучше строить из `sub` или `client_id`, а не из IP».
+
+2. **Вопрос:** *Мы настроили `AddFixedWindowLimiter` на 100 запросов в минуту, но под нагрузкой видим и `503` вместо `429`, и фактически около 400 запросов в минуту от одного клиента. Почему?*
+   * **Слабый ответ:** «Rate limiter в .NET работает неточно, лучше написать свой middleware со счётчиком в статическом словаре».
+   * **Сильный ответ сеньора:** «Во-первых, `RejectionStatusCode` по умолчанию равен `503` — его нужно явно задать как `429` и добавить `Retry-After` в `OnRejected`. Во-вторых, лимитеры хранят состояние в памяти процесса: при четырёх репликах каждая считает свои 100 запросов. Кроме того, Fixed Window допускает до 2× лимита на стыке окон. Для глобального лимита нужен распределённый счётчик в Redis или лимитирование на gateway, а для сглаживания всплесков — Sliding Window или Token Bucket».
+
+3. **Вопрос:** *Почему нельзя просто включить Output Caching на `GET /api/profile` и почему он по умолчанию «не работает» для авторизованных запросов?*
+   * **Слабый ответ:** «Это баг Output Caching; нужно перейти на `[ResponseCache]`, и всё закэшируется».
+   * **Сильный ответ сеньора:** «По умолчанию Output Caching не кэширует запросы с заголовком `Authorization` и ответы, устанавливающие cookie — это защита от отдачи профиля одного пользователя другому. Если отключить это ограничение, ключ кэша обязан варьироваться по идентичности пользователя или tenant, иначе это утечка персональных данных. `[ResponseCache]` — это HTTP-кэширование с учётом клиентских заголовков `Cache-Control`; его можно обойти `no-cache`, и оно не решает задачу серверного кэша. Персональные данные чаще кэшируют на уровне данных (`HybridCache` с ключом по пользователю), а не готового HTTP-ответа».
+
+4. **Вопрос:** *Почему для валидации JWT в микросервисах предпочитают RS256, а не HS256, и что произойдёт, если не проверять `aud`?*
+   * **Слабый ответ:** «HS256 быстрее, значит лучше; а `aud` — необязательное поле, его можно не проверять».
+   * **Сильный ответ сеньора:** «При HS256 один и тот же симметричный секрет и подписывает, и проверяет токен: каждый сервис, которому выдали секрет для проверки, может выпустить валидный токен от имени IdP, и компрометация любого сервиса компрометирует всю систему. При RS256/ES256 API получает только публичный ключ из JWKS и подхватывает ротацию по `kid`. Без проверки `aud` токен, выданный для одного сервиса, будет принят любым другим с тем же issuer — это прямой путь к эскалации. Плюс явный `ValidAlgorithms` против `alg: none` и algorithm confusion, и уменьшенный `ClockSkew` вместо дефолтных 5 минут».
+
+5. **Вопрос:** *Как реализовать refresh tokens так, чтобы кража refresh token не давала атакующему вечный доступ?*
+   * **Слабый ответ:** «Сделать refresh token долгоживущим JWT и хранить его в `localStorage`, а при логауте удалять из браузера».
+   * **Сильный ответ сеньора:** «Refresh token должен быть непрозрачной случайной строкой, а в БД хранится его хеш. При каждом обновлении выдаётся новый refresh token, старый помечается использованным — это ротация. Если кто-то предъявляет уже использованный токен, это сигнал кражи: отзываем всю семью токенов сессии, и легитимный пользователь, и атакующий вынуждены перелогиниться. Для SPA токены вообще не должны попадать в JavaScript — паттерн BFF с `HttpOnly; Secure; SameSite` cookie. Дополнительно — абсолютное время жизни сессии и отзыв при смене пароля через security stamp».
+
+6. **Вопрос:** *Эндпоинт `GET /orders/{id}` защищён `[Authorize]`, токены проверяются корректно. Почему пентестер всё равно сообщает о критической уязвимости?*
+   * **Слабый ответ:** «Наверное, нужно добавить роли в `[Authorize(Roles = "User")]`, тогда уязвимости не будет».
+   * **Сильный ответ сеньора:** «Это BOLA, первая строка OWASP API Top 10: аутентифицированный пользователь перебирает `id` и читает чужие заказы. `[Authorize]` проверяет только факт аутентификации и не знает о конкретном объекте. Нужна resource-based авторизация: загрузить заказ, вызвать `IAuthorizationService.AuthorizeAsync(User, order, requirement)` с обработчиком, сверяющим владельца и tenant, и вернуть `404`, чтобы не раскрывать существование объекта. Как вторую линию обороны — глобальные query-фильтры EF Core по `TenantId`; GUID вместо последовательных `id` защитой не являются, они лишь затрудняют перебор».
+
+7. **Вопрос:** *Почему проверять подключение к PostgreSQL в liveness-пробе — плохая идея, и что тогда проверять в readiness при graceful shutdown?*
+   * **Слабый ответ:** «Лучше проверять всё в одной пробе `/health` — если база недоступна, под всё равно бесполезен, пусть перезапускается».
+   * **Сильный ответ сеньора:** «Провал liveness означает перезапуск пода. Если база кратковременно недоступна, все поды одновременно провалят liveness и уйдут в рестарт — получаем полный отказ и шторм холодных стартов, хотя процессы были здоровы. Зависимости проверяются в readiness: под временно выводится из балансировки и возвращается сам. Liveness проверяет только то, что процесс отвечает. При остановке readiness нужно перевести в `Unhealthy` по `ApplicationStopping`, добавить `preStop` с короткой задержкой и согласовать `terminationGracePeriodSeconds` с `HostOptions.ShutdownTimeout`, чтобы in-flight запросы завершились».
+
+8. **Вопрос:** *Клиент повторил `POST /payments` после таймаута, и деньги списались дважды. Мы добавили проверку «если ключ идемпотентности уже есть в Redis — вернуть сохранённый ответ». Почему дубли всё равно иногда появляются?*
+   * **Слабый ответ:** «Значит, Redis теряет данные, нужно хранить ключи в памяти приложения».
+   * **Сильный ответ сеньора:** «Проверка «есть ли ключ» и последующая запись — это check-then-act без атомарности: два параллельных повтора оба видят отсутствие ключа и оба выполняют платёж. Ключ нужно захватывать атомарно до выполнения операции — `SET NX` с TTL в Redis или `INSERT ... ON CONFLICT DO NOTHING` в PostgreSQL — со статусом «в процессе», параллельному повтору отвечать `409`, а после завершения сохранять ответ. Нужно также хешировать payload и возвращать `422` при повторном использовании ключа с другим телом. Надёжнее всего коммитить запись ключа и бизнес-изменение в одной транзакции БД, и ключ должен быть ограничен областью клиента».
+
+9. **Вопрос:** *В .NET 9 мы удалили Swashbuckle и перешли на `Microsoft.AspNetCore.OpenApi`. Как гарантировать, что разработчик случайно не сломает контракт API для мобильных клиентов?*
+   * **Слабый ответ:** «Достаточно открыть Swagger UI и посмотреть глазами перед релизом».
+   * **Сильный ответ сеньора:** «Контракт должен быть артефактом, а не картинкой: генерируем OpenAPI-документ на этапе сборки, храним его в репозитории и в CI сравниваем с предыдущей версией инструментом поиска breaking changes. В коде фиксируем ответы через `Results<Ok<T>, NotFound, ...>`, чтобы документ отражал реальные коды. Изменения делаем аддитивными, удаление полей проводим через deprecation с заголовками `Deprecation`/`Sunset` и метриками использования старой версии, а настоящие breaking changes — через новую версию API (`Asp.Versioning`). При переходе на .NET 10 учитываем смену OpenAPI 3.0 на 3.1 по умолчанию: часть клиентских генераторов может потребовать обновления».
+
+---
+
+## Практические лабораторные работы (Senior)
+
+### Лаба 5: Rate limiting за YARP и Forwarded Headers
+1. Создай два проекта: `Gateway` (пакет `Yarp.ReverseProxy`, `AddReverseProxy().LoadFromConfig(...)` + `MapReverseProxy()`) на порту 5000 и `Api` на порту 5100; в `appsettings.json` шлюза опиши маршрут `{**catch-all}` на кластер с адресатом `http://localhost:5100`.
+2. В `Api` добавь эндпоинт `/whoami`, возвращающий `RemoteIpAddress` и `Request.Scheme`, и политику rate limiting с `RateLimitPartition.GetFixedWindowLimiter` по `RemoteIpAddress` (5 запросов за 10 секунд), `RejectionStatusCode = 429` и `Retry-After` в `OnRejected`.
+3. Вызови `/whoami` через шлюз с разными заголовками `X-Forwarded-For` (через `curl -H`) без `UseForwardedHeaders` и убедись, что все «клиенты» делят одну партицию и одновременно получают `429`.
+4. Включи `UseForwardedHeaders()` первым в конвейере с `XForwardedFor | XForwardedProto` и адресом шлюза в `KnownProxies`; затем отправь запрос с поддельным `X-Forwarded-For` напрямую в `Api` в обход шлюза с IP, не входящего в доверенные.
+5. **Критерий проверки:** через шлюз разные клиенты получают независимые лимиты и корректный `RemoteIpAddress`; при прямом запросе в обход шлюза поддельный `X-Forwarded-For` игнорируется; отказ возвращает `429` с заголовком `Retry-After`.
+
+### Лаба 6: BOLA и resource-based авторизация в multi-tenant API
+1. Создай Minimal API с JWT Bearer и сгенерируй тестовые токены командой `dotnet user-jwts create` для пользователей `alice` и `bob` из tenant `a` и `carol` из tenant `b` (добавь клейм `tenant_id` через параметр `--claim`).
+2. Реализуй in-memory репозиторий заказов и эндпоинт `GET /orders/{id}` только с `.RequireAuthorization()`; убедись, что `bob` и `carol` читают заказ `alice`, просто подставив его `id` (воспроизведение BOLA).
+3. Добавь `SameTenantOwnerRequirement` и `AuthorizationHandler<SameTenantOwnerRequirement, Order>`, вызывай `IAuthorizationService.AuthorizeAsync` после загрузки заказа и возвращай `404` при отказе; настрой `FallbackPolicy` с `RequireAuthenticatedUser()` и `MapInboundClaims = false`.
+4. Напиши интеграционные тесты на `WebApplicationFactory` для матрицы «пользователь × заказ» и отдельный тест, что новый эндпоинт без атрибутов требует аутентификации.
+5. **Критерий проверки:** `alice` получает `200` для своего заказа, `bob` и `carol` — `404`, запрос без токена — `401`; все тесты матрицы зелёные, а добавленный эндпоинт без явной политики возвращает `401` благодаря `FallbackPolicy`.
+
+### Лаба 7: Idempotency key под конкурентной нагрузкой
+1. Создай эндпоинт `POST /payments`, который вставляет запись в таблицу `payments` в PostgreSQL (Docker) с искусственной задержкой 500 мс, и подключи к нему `IdempotencyFilter<CreatePaymentRequest>` из раздела 16.
+2. Реализуй `IIdempotencyStore` на PostgreSQL: таблица `idempotency_keys (scope, key, request_hash, status, response_status, response_body, expires_at)` с первичным ключом `(scope, key)`; захват ключа — через `INSERT ... ON CONFLICT DO NOTHING` с анализом числа вставленных строк.
+3. Напиши консольный нагрузочный клиент, отправляющий 20 параллельных запросов (`Task.WhenAll`) с одним и тем же `Idempotency-Key` и одинаковым телом, а затем повтор с тем же ключом и другим телом.
+4. Для сравнения временно замени атомарный захват на наивную проверку «SELECT, затем INSERT» без уникального ограничения и повтори эксперимент.
+5. **Критерий проверки:** с атомарным захватом в `payments` ровно одна запись, остальные параллельные ответы — `409` или повтор сохранённого ответа, запрос с другим телом — `422`; с наивной реализацией воспроизводятся дубли платежей.
+
+### Лаба 8: Health checks, fail-fast конфигурация и graceful shutdown
+1. Подними PostgreSQL в Docker и добавь в API проверки `self` (тег `live`), `postgres` (тег `ready`, таймаут 2 секунды) и `ShutdownHealthCheck` из раздела 15; замапь `/health/live` и `/health/ready` с предикатами по тегам.
+2. Останови контейнер PostgreSQL (`docker stop`) и проверь пробы; затем запусти его снова и убедись, что readiness восстановилась без перезапуска приложения.
+3. Добавь `AddOptions<PaymentOptions>().BindConfiguration("Payments").ValidateDataAnnotations().ValidateOnStart()` и запусти приложение с невалидным значением через переменную окружения (например, `Payments__TimeoutSeconds=0`).
+4. Добавь эндпоинт `/slow`, выполняющий `Task.Delay(10 секунд, ct)`, задай `HostOptions.ShutdownTimeout` равным 15 секундам, вызови `/slow` и сразу отправь процессу сигнал остановки (`Ctrl+C`), параллельно опрашивая `/health/ready`.
+5. **Критерий проверки:** при остановленной БД `/health/live` отвечает `200`, а `/health/ready` — `503`; невалидная конфигурация роняет хост при старте с `OptionsValidationException`; при остановке readiness сразу становится `503`, а запущенный `/slow` успешно завершается до выхода процесса.
+
+---

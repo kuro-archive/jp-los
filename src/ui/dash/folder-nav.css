@@ -50,4 +50,12 @@
  .folder-mobile__tab {position:absolute;bottom:calc(100% - 1px);left:calc(var(--tab) * 19%);width:40%;height:33px;display:flex;align-items:center;justify-content:center;background-color:var(--paper);background-image:var(--paper-tile,none);clip-path:polygon(7% 0,93% 0,100% 100%,0 100%);font:700 9px var(--mono);white-space:nowrap}
  .folder-mobile__body {display:flex;flex-direction:column;align-items:flex-start;padding:25px;width:72%;height:100%}.folder-mobile__number,.folder-mobile__metric,.folder-mobile__open {font:10px var(--mono);letter-spacing:.04em}.folder-mobile__body strong {font:normal clamp(26px,8vw,38px) var(--serif);margin:24px 0 8px;letter-spacing:-.035em}.folder-mobile__metric {line-height:1.5}.folder-mobile__open {margin-top:auto;opacity:.75}.folder-mobile__cover {position:absolute;right:14px;top:14px;width:19%;height:calc(100% - 28px);object-fit:cover;box-shadow:-5px 0 12px #0004}.folder-mobile.is-current .folder-mobile__number::after {content:'  ● ОТКРЫТА'}
 }
+/* Мобильный архив: кнопка закрытия не уезжает при скролле и не прячется под статус-баром; без двойного нижнего отступа. */
+@media (max-width:768px) {
+ .folder-overlay {contain:style;padding-bottom:0}
+ .folder-overlay__close {top:calc(12px + env(safe-area-inset-top));min-height:40px}
+ .folder-mobile {top:min(calc(12px + env(safe-area-inset-top) + var(--idx) * 38px),calc(100dvh - 160px))}
+ .folder-bottom {padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
+}
+@media (min-width:769px) {.folder-rack {padding-left:env(safe-area-inset-left)}}
 @media (prefers-reduced-motion:reduce) {.folder-overlay,.folder-overlay.is-closing,.folder-fan__item {animation:none}.folder-fan__item,.folder-mobile,.folder-spine,.folder-spine__tooltip {transition:none}}

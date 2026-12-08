@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { formatMoney } from '../../../domain/money';
 import { CardTitle } from '../CardTitle';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
@@ -377,7 +377,9 @@ function NotesTab({
     [activeNotes],
   );
 
-  const visible = activeNotes.filter((n) => filter === '' || n.collection === filter);
+  // Если выбранная коллекция исчезла (последняя заметка удалена/переименована) — фильтр не «залипает».
+  const activeFilter = filter !== '' && collections.includes(filter) ? filter : '';
+  const visible = activeNotes.filter((n) => activeFilter === '' || n.collection === activeFilter);
   const current = activeNotes.find((n) => n.id === selected) ?? visible[0] ?? null;
 
   const inboxLines = useMemo(
@@ -425,6 +427,7 @@ function NotesTab({
             type="button"
             class="d-btn d-btn--plus d-notes__new"
             onClick={() => {
+              setFilter('');
               setSelected(addNote(set));
               setPreview(false);
             }}
@@ -436,7 +439,7 @@ function NotesTab({
             <div class="d-cats" role="group" aria-label="Коллекции заметок">
               <button
                 type="button"
-                class={filter === '' ? 'd-cat d-cat--xs is-on' : 'd-cat d-cat--xs'}
+                class={activeFilter === '' ? 'd-cat d-cat--xs is-on' : 'd-cat d-cat--xs'}
                 onClick={() => setFilter('')}
               >
                 Все
@@ -445,7 +448,7 @@ function NotesTab({
                 <button
                   type="button"
                   key={c}
-                  class={filter === c ? 'd-cat d-cat--xs is-on' : 'd-cat d-cat--xs'}
+                  class={activeFilter === c ? 'd-cat d-cat--xs is-on' : 'd-cat d-cat--xs'}
                   onClick={() => setFilter(c)}
                 >
                   {c}
@@ -455,7 +458,7 @@ function NotesTab({
           ) : null}
 
           {visible.length === 0 ? (
-            <p class="d-empty">Заметок пока нет.</p>
+            <p class="d-empty">{activeNotes.length === 0 ? 'Заметок пока нет — создайте первую или переведите строку из блокнота.' : 'В этой коллекции нет заметок.'}</p>
           ) : (
             <ul class="d-list">
               {visible.map((note) => (
@@ -614,13 +617,11 @@ function NotesTab({
                     <option key={c} value={c} />
                   ))}
                 </datalist>
-                <textarea
-                  class="d-textarea d-textarea--tall"
-                  placeholder={'Поддерживается Markdown:\n# Заголовок\n- Список\n```csharp\n// Код\n```'}
+                <DraftTextarea
+                  key={current.id}
                   value={current.body}
-                  onInput={(e) =>
-                    updateNote(set, current.id, { body: e.currentTarget.value })
-                  }
+                  placeholder={'Поддерживается Markdown:\n# Заголовок\n- Список\n```csharp\n// Код\n```'}
+                  onCommit={(body) => updateNote(set, current.id, { body })}
                 />
               </>
             )}
@@ -949,5 +950,41 @@ function ArchiveAndDiffTab({
         </section>
       </div>
     </div>
+  );
+}
+
+/** Текст заметки: локальный черновик, запись в базу/синк — через 500 мс тишины и при уходе из поля (а не на каждую букву). */
+function DraftTextarea({ value, placeholder, onCommit }: { readonly value: string; readonly placeholder: string; readonly onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  const pending = useRef<string | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
+  const flush = (): void => {
+    window.clearTimeout(timer.current);
+    if (pending.current !== null) {
+      commitRef.current(pending.current);
+      pending.current = null;
+    }
+  };
+  // Внешнее изменение (синк с другого устройства) применяем, если нет несохранённого ввода.
+  useEffect(() => {
+    if (pending.current === null) setDraft(value);
+  }, [value]);
+  useEffect(() => () => flush(), []);
+  return (
+    <textarea
+      class="d-textarea d-textarea--tall"
+      placeholder={placeholder}
+      value={draft}
+      onInput={(e) => {
+        const v = e.currentTarget.value;
+        setDraft(v);
+        pending.current = v;
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(flush, 500);
+      }}
+      onBlur={flush}
+    />
   );
 }

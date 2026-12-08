@@ -1,6 +1,6 @@
 /* Автоизвлечено из _legacy/index.html (JP28). 186 карточек Middle .NET по 6 блокам и 16 кейсов Live Code Review. */
 
-export type FlashcardBlockId = 1 | 2 | 3 | 4 | 5 | 6;
+export type FlashcardBlockId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export interface DotnetFlashcardSeed {
   readonly id: string;
@@ -22,7 +22,10 @@ export const FLASHCARD_BLOCKS: Readonly<Record<FlashcardBlockId, string>> = {
   "3": "Б3: ASP.NET",
   "4": "Б4: Postgres/EF",
   "5": "Б5: Distrib/Polly",
-  "6": "Б6: .NET10/SD"
+  "6": "Б6: .NET10/SD",
+  "7": "Б7: Алгоритмы",
+  "8": "Б8: Cloud/K8s",
+  "9": "Б9: Senior/Arch"
 };
 
 export const defaultFlashcards: readonly DotnetFlashcardSeed[] = [

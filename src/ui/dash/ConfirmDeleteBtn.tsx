@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
 export interface ConfirmDeleteBtnProps {
   readonly label?: string;
@@ -22,6 +22,15 @@ export function ConfirmDeleteBtn({
   onConfirm,
 }: ConfirmDeleteBtnProps) {
   const [armed, setArmed] = useState(false);
+
+  // Плашка подтверждения сама сворачивается через 4 с и по Esc — не висит «взведённой».
+  useEffect(() => {
+    if (!armed) return undefined;
+    const timer = window.setTimeout(() => setArmed(false), 4000);
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') setArmed(false); };
+    window.addEventListener('keydown', onKey);
+    return () => { window.clearTimeout(timer); window.removeEventListener('keydown', onKey); };
+  }, [armed]);
 
   if (armed) {
     return (
