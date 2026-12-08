@@ -3,14 +3,14 @@ import type { DayKey } from '../domain/types';
 
 /** Файлы из public/bg/. Порядок любой, от 6 до 10 штук. */
 export const FRAMES: readonly string[] = [
-  '01.jpg',
-  '02.jpg',
-  '03.jpg',
-  '04.jpg',
-  '05.jpg',
-  '06.jpg',
-  '07.jpg',
-  '08.jpg',
+  'v2/01.jpg',
+  'v2/02.jpg',
+  'v2/03.jpg',
+  'v2/04.jpg',
+  'v2/05.jpg',
+  'v2/06.jpg',
+  'v2/07.jpg',
+  'v2/08.jpg',
 ];
 
 /** Один и тот же кадр на весь день, на следующий день следующий. */

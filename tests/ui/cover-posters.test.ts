@@ -17,7 +17,7 @@ describe('independent folder posters', () => {
     expect(POSTER_BASE.folder_settings).toBe('settings');
     expect(resolveCoverUrl('folder_home', { banner: 'home' })).toBe('home');
     expect(resolveCoverUrl('folder_settings', { settings: 'settings' })).toBe('settings');
-    expect(resolveCoverUrl('settings', {})).toBe(photoUrl('08.jpg'));
+    expect(resolveCoverUrl('settings', {})).toBe(photoUrl('v2/08.jpg'));
   });
 });
 
