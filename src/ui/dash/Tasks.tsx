@@ -44,7 +44,10 @@ export function Tasks({
   };
 
   return (
-    <section class={`d-card d-tasks ${className}`} aria-label={title}>
+    <section
+      class={className ? `d-card d-tasks d-tier-list ${className}` : 'd-card d-tasks d-tier-list'}
+      aria-label={title}
+    >
       <CardTitle mark={mark} text={title} />
 
       {visible.length === 0 ? <p class="d-empty">Список пуст.</p> : null}

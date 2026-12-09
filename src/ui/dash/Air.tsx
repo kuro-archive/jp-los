@@ -110,7 +110,7 @@ export function Air() {
       });
     } catch { if (context) void context.close(); setAudioError(true); }
   };
-  return <section class="d-card air" aria-label="Эфир Владивосток и Токио">
+  return <section class="d-card air d-tier-analytical" aria-label="Эфир Владивосток и Токио">
     <CardTitle mark="空" text="Эфир · ВЛД ↔ ТЙО" />
     {CITIES.map((city) => { const current = weather[city.id]; const stale = current && now - current.at >= TTL; return <div class="air__city" key={city.id}><span>{city.name}<small>{current ? `${Math.round(current.temp)}° · ${weatherText(current.code)}${stale ? ' · кэш' : ''}` : 'погода недоступна'}</small></span><time>{new Intl.DateTimeFormat('ru-RU', { timeZone: city.zone, hour: '2-digit', minute: '2-digit' }).format(now)}</time></div>; })}
     <div class="air__sound"><div class="air__sound-head"><span>АМБИЕНТ / OFFLINE</span><label>Громкость <input type="range" min="0" max="100" value={Math.round(volume * 100)} aria-label="Громкость эмбиента" onInput={(e) => { const value = Number(e.currentTarget.value) / 100; setVolume(value); if (audio.current) audio.current.gain.gain.setTargetAtTime(value * (sound === 'rain' ? .42 : .8), audio.current.context.currentTime, .03); }} /></label></div><div class="air__modes" role="group" aria-label="Звук фона">{([{ id: 'rain', label: 'Дождь' }, { id: 'wind', label: 'Ночной ветер' }, { id: 'off', label: 'Выкл' }] as const).map((item) => <button type="button" key={item.id} class={sound === item.id ? 'is-on' : ''} aria-pressed={sound === item.id} onClick={() => choose(item.id)}>{item.label}</button>)}</div>{audioError && <small role="status">Звук недоступен в этом браузере.</small>}</div>

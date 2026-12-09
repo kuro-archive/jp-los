@@ -21,31 +21,33 @@ export function OrbitalClock() {
   });
   const days = daysBetween(toYmd(date), '2028-10-01');
   return (
-    <section class="desk-orbit" aria-label={`Время ${time}, ${days} дней до 1 октября 2028`}>
-      <svg viewBox="0 0 220 220" aria-hidden="true">
-        {radii.map((r, i) => {
-          const deg = Math.round((fractions[i] ?? 0) * 3600) / 10;
-          return (
-            <g key={r}>
-              <circle
-                cx="110"
-                cy="110"
-                r={r}
-                fill="none"
-                stroke="rgba(235,238,232,.22)"
-                stroke-width=".8"
-                stroke-dasharray="2 4"
-              />
-              <g transform={`rotate(${deg} 110 110)`}>
-                <circle class="desk-orbit__dot" cx="110" cy={110 - r} r={i === 0 ? 3 : 2.4} />
+    <section class="d-card desk-orbit d-tier-analytical" aria-label={`Время ${time}, ${days} дней до 1 октября 2028`}>
+      <div class="desk-orbit__dial">
+        <svg viewBox="0 0 220 220" aria-hidden="true">
+          {radii.map((r, i) => {
+            const deg = Math.round((fractions[i] ?? 0) * 3600) / 10;
+            return (
+              <g key={r}>
+                <circle
+                  class="desk-orbit__ring"
+                  cx="110"
+                  cy="110"
+                  r={r}
+                  fill="none"
+                  stroke-width=".8"
+                  stroke-dasharray="2 4"
+                />
+                <g transform={`rotate(${deg} 110 110)`}>
+                  <circle class="desk-orbit__dot" cx="110" cy={110 - r} r={i === 0 ? 3 : 2.4} />
+                </g>
               </g>
-            </g>
-          );
-        })}
-      </svg>
-      <div class="desk-orbit__center">
-        <strong>{time}</strong>
-        <span>{days} дн. до 01.10.28</span>
+            );
+          })}
+        </svg>
+        <div class="desk-orbit__center">
+          <strong>{time}</strong>
+          <span>{days} дн. до 01.10.28</span>
+        </div>
       </div>
     </section>
   );

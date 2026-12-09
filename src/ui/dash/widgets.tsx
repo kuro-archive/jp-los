@@ -65,7 +65,7 @@ export function ProgressRing({
           cy={cy}
           r={r}
           fill="none"
-          stroke="rgba(226, 232, 224, 0.1)"
+          stroke="var(--border)"
           stroke-width={strokeWidth}
         />
         <circle
@@ -106,13 +106,13 @@ export interface ActivityHeatmapProps {
   readonly onSelectDay?: (day: Ymd) => void;
 }
 
-// 5 уровней палитры: от хвойно-графитового #18201C до тёплого янтаря #C89B6A
+// 5 уровней палитры через CSS-токены активной темы
 const HEAT_COLORS: readonly [string, string, string, string, string] = [
-  '#18201C',
-  '#2F3A2F',
-  '#6E6448',
-  '#9F7E56',
-  '#C89B6A',
+  'var(--heat-0)',
+  'var(--heat-1)',
+  'var(--heat-2)',
+  'var(--heat-3)',
+  'var(--heat-4)',
 ];
 
 function dayOfWeekMon(ymd: Ymd): number {

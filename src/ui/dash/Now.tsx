@@ -162,7 +162,10 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
   };
 
   return (
-    <section class="d-card d-now" aria-label="Сейчас">
+    <section
+      class={timer !== null ? 'd-card d-now d-tier-focus is-timer-active' : 'd-card d-now d-tier-focus'}
+      aria-label="Сейчас"
+    >
       <div class="d-row-between d-mb-12">
         <CardTitle mark="今" text="Сейчас" extra="d-mb-0" />
         <button

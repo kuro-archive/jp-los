@@ -13,7 +13,7 @@ export function Balance({ balance, onCapture }: BalanceProps) {
   const warn = balance.limitRatio >= LIMIT_WARN_RATIO;
 
   return (
-    <section class="d-card d-balance" id="d-balance" aria-label="Баланс">
+    <section class="d-card d-balance d-tier-analytical" id="d-balance" aria-label="Баланс">
       <CardTitle mark="金" text="Баланс" />
 
       <div class="d-balance__label">Общий счёт</div>

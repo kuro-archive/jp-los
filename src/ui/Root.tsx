@@ -7,7 +7,11 @@ import {
 import { startAutoSync } from '../sync/auto';
 import { DEPARTURE } from './config';
 import './dash/fonts';
-import './dash/dashboard.css';
+import './dash/tokens.css';
+import './dash/shell.css';
+import './dash/dashboard-home.css';
+import './dash/widgets.css';
+import './dash/screens.css';
 import { useCovers } from './dash/covers';
 import { buildCounters, UI_MIGRATIONS, useUiData } from './dash/data';
 import { toYmd } from './dash/dates';

@@ -33,7 +33,7 @@ export function QuickLine({ onSubmit }: QuickLineProps) {
   };
 
   return (
-    <section class="d-card d-qline" aria-label="Быстрая строка">
+    <section class="d-card d-qline d-tier-focus" aria-label="Быстрая строка">
       <form class="d-qline__form" onSubmit={submit}>
         <input
           class="d-input"

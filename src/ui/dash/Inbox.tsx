@@ -35,7 +35,7 @@ export function Inbox({ value, onChange, onToTask, onOpenNotes }: InboxProps) {
   };
 
   return (
-    <section class="d-card d-inbox" aria-label="Быстрый блокнот">
+    <section class="d-card d-inbox d-tier-list" aria-label="Быстрый блокнот">
       <CardTitle mark="録" text="Быстрый блокнот" aside="сохраняется сам" />
       <textarea
         ref={ref}

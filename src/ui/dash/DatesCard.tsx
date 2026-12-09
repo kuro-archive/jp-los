@@ -40,7 +40,7 @@ export function Dates({ today, nowMs, tasks, deadlines, wishes, onRemoveWish }: 
   const queue = [...wishes].sort((a, b) => a.startedAt - b.startedAt);
 
   return (
-    <section class="d-card d-dates" aria-label="Дедлайны и карантин">
+    <section class="d-card d-dates d-tier-list" aria-label="Дедлайны и карантин">
       <CardTitle mark="期" text="Дедлайны и карантин" />
 
       {rows.length === 0 ? (

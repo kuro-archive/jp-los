@@ -217,7 +217,7 @@ export function Pulse({
   const readiness = computeJapanReadiness(data, money);
 
   return (
-    <section class="d-card pulse" aria-label="Готовность к Японии">
+    <section class="d-card pulse d-tier-analytical" aria-label="Готовность к Японии">
       <CardTitle mark="脈" text="Готовность к Японии" aside={readiness.overallLabel} />
       {readiness.rows.map((row) => (
         <button

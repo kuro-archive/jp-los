@@ -81,7 +81,7 @@ export function Flash({
   }, [card, flipped]);
 
   return (
-    <section class="d-card d-flash" aria-label="30 секунд">
+    <section class="d-card d-flash d-tier-list" aria-label="30 секунд">
       <CardTitle
         mark="学"
         text="30 секунд"

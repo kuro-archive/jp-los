@@ -64,7 +64,7 @@ export function Week({ today, events, onPickDay }: WeekProps) {
   const anchorMonth = fromYmd(anchor).getMonth();
 
   return (
-    <section class="d-card d-week" aria-label="Неделя">
+    <section class="d-card d-week d-tier-analytical" aria-label="Неделя">
       <div class="d-week__bar">
         <div class="d-week__titles">
           <CardTitle

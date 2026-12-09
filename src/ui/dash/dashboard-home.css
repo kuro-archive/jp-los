@@ -1,0 +1,832 @@
+/* ---------- Баннер главной (единое каноническое full-bleed определение) ---------- */
+.d-banner {
+  position: relative;
+  width: 100%;
+  max-width: none;
+  height: clamp(300px, 36vh, 420px);
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+.d-banner__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 50%;
+  image-rendering: auto;
+  filter: saturate(0.94) contrast(1.03);
+  transform: none;
+}
+.d-banner.is-editing .d-banner__img {
+  cursor: ns-resize;
+  touch-action: none;
+}
+.d-banner::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 120% at 50% 32%, transparent 48%, rgba(2, 7, 18, 0.58) 100%),
+    linear-gradient(180deg, rgba(3, 10, 26, 0.16) 0%, transparent 28%, transparent 66%, rgba(2, 7, 18, 0.38) 100%);
+}
+.d-banner::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 14%;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--bg));
+}
+.d-banner__focus {
+  position: absolute;
+  z-index: 3;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text);
+  box-shadow: 0 3px 15px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.d-banner:hover .d-banner__focus,
+.d-banner:focus-within .d-banner__focus,
+.d-banner.is-editing .d-banner__focus {
+  opacity: 1;
+}
+.d-banner__focus button {
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: 5px 8px;
+  font: 11px var(--mono);
+  cursor: pointer;
+}
+.d-banner__focus label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 10px var(--mono);
+}
+.d-banner__focus input {
+  width: 120px;
+  accent-color: var(--accent);
+}
+.d-banner__focus span {
+  min-width: 32px;
+}
+.d-banner__focus button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .d-banner__focus { opacity: 0.88; }
+}
+
+/* ---------- Шапка Главной ---------- */
+.d-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 20px;
+  border: 0;
+  padding: 20px 0 12px;
+  margin-bottom: 20px;
+}
+.d-head__left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.d-title {
+  font: 400 28px/1.28 var(--serif);
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--text);
+}
+.d-title .d-sep {
+  margin: 0 0.42em;
+  color: var(--text-muted);
+}
+.d-quote {
+  color: var(--text-muted);
+  font: 400 14px/1.48 var(--serif);
+  font-style: italic;
+  max-width: 64ch;
+}
+.d-head__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+
+/* ---------- 3-колоночная адаптивная сетка Главной ---------- */
+.d-screen--home {
+  padding-top: 0;
+}
+.d-main {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr) minmax(250px, 310px);
+  gap: 34px;
+  align-items: start;
+}
+.d-col {
+  display: flex;
+  flex-direction: column;
+  gap: 25px;
+  min-width: 0;
+}
+.d-col > :last-child {
+  flex: initial;
+}
+
+/* ---------- Редакционный ночной стол: единый матовый лист без коробок ---------- */
+.d-card.d-tier-focus,
+.d-card.d-tier-analytical,
+.d-card.d-tier-list {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.d-card.d-now.d-tier-focus.is-timer-active {
+  border-left: 2px solid color-mix(in srgb, var(--accent) 62%, transparent);
+  padding-left: 12px;
+}
+.d-tier-analytical .pulse__pct,
+.d-tier-analytical .d-day:not(.d-day--today) .d-day__num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* ---------- Быстрая строка и Блокнот ---------- */
+.d-qline { padding: 0; }
+.d-qline__form { display: flex; gap: 8px; }
+.d-qline__form .d-input { min-width: 0; }
+.d-qline__form .d-btn { flex: none; min-height: 44px; }
+.d-qline__msg { margin-top: 8px; color: var(--positive); font-size: 13.5px; }
+.d-qline__msg.is-error { color: var(--warning); }
+
+.d-inbox { display: flex; flex-direction: column; }
+.d-inbox > .d-card__title { margin-bottom: 14px; }
+.d-inbox .d-textarea { flex: 1; min-height: 170px; padding: 13px 14px; resize: none; }
+.d-inbox__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin-top: 12px;
+}
+.d-inbox__btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.d-inbox__hint { color: var(--text-muted); font-size: 12.5px; line-height: 1.4; }
+
+/* ---------- Сейчас (今) и Таймер ---------- */
+.d-now__task { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+.d-now__text { flex: 1; min-width: 0; font: 400 17px/1.38 var(--serif); overflow-wrap: break-word; }
+.d-now__next {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 17px;
+  cursor: pointer;
+  transition: color var(--t), background var(--t);
+}
+.d-now__next:hover { color: var(--accent); background: color-mix(in srgb, var(--surface-2) 82%, var(--text) 6%); }
+.d-now__suggests {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.d-now__suggest {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
+  transition: border-color var(--t);
+}
+.d-now__suggest:hover {
+  background: transparent;
+  border-color: var(--border);
+}
+.d-now__suggest-txt {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.46;
+  color: var(--text);
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.d-now__suggest > .d-btn {
+  width: auto;
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 5px 9px;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.d-now__suggest-src {
+  display: block;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.d-now__note { margin: 10px 0 12px; color: var(--text-muted); font-size: 12.5px; }
+.d-now__done { width: 100%; margin-bottom: 12px; }
+
+.d-timer-wrap {
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.d-timer { display: flex; align-items: center; gap: 8px; }
+.d-timer__time {
+  flex: 1;
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.d-timer__time.is-active { color: var(--accent); }
+
+/* ---------- Дедлайны и Карантин (списочный контейнер Главной) ---------- */
+.d-dates__list { margin-bottom: 4px; display: flex; flex-direction: column; gap: 2px; }
+.d-dates__sub {
+  margin: 12px 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+/* ---------- Баланс на Главной ---------- */
+.d-balance__label { color: var(--text-muted); font-size: 12.5px; }
+.d-balance__main {
+  margin: 4px 0 16px;
+  font-size: 32px;
+  font-weight: 500;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+/* ---------- Ритм дня и Привычки ---------- */
+.d-rhythm {
+  transition: border-color var(--t), background var(--t), box-shadow var(--t);
+}
+.d-rhythm.is-complete,
+.d-card.d-rhythm.d-tier-analytical.is-complete {
+  border-color: color-mix(in srgb, var(--positive) 34%, transparent);
+  background:
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--positive) 6.5%, transparent),
+      color-mix(in srgb, var(--accent) 4.5%, transparent)
+    ),
+    var(--surface);
+}
+.d-rhythm__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.d-rhythm__head .d-card__title {
+  margin-bottom: 0;
+  flex: 1;
+}
+.d-rhythm__modes {
+  display: flex;
+  gap: 3px;
+  margin: -5px 0 10px auto;
+  width: max-content;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.d-rhythm__modes button {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 5px 8px;
+  font: 10px var(--mono);
+  cursor: pointer;
+  border-radius: 2px;
+}
+.d-rhythm__modes button.is-active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
+}
+
+.d-habit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px;
+  margin: 0 -6px;
+  border-radius: 8px;
+  transition: background var(--t);
+}
+.d-habit-row:hover { background: rgba(255, 255, 255, 0.025); }
+.d-habit-row.is-optional .d-habit__label,
+.d-habit-row.is-optional .d-habit__hint {
+  opacity: 0.52;
+}
+.d-habit {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 40px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  transition: color var(--t);
+}
+.d-habit__words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.d-habit__label { overflow-wrap: anywhere; }
+.d-habit__hint { font: 10px/1.4 var(--mono); color: var(--text-muted); overflow-wrap: anywhere; }
+.d-habit__go {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  padding: 7px;
+  font: 16px var(--sans);
+  cursor: pointer;
+}
+.d-habit__go:hover { color: var(--accent); }
+.d-habit.is-done { color: var(--positive); }
+.d-habit__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.d-habit__dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.d-habit__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.09);
+}
+.d-habit__dot.is-on { background: var(--positive); }
+.d-habit__streak { font-size: 11.5px; color: var(--accent); white-space: nowrap; }
+.d-habits-edit { display: flex; flex-direction: column; gap: 8px; }
+.d-habit-edit-row { display: flex; align-items: center; gap: 6px; }
+.d-habit-edit-btns { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.d-habit-add { display: flex; gap: 6px; margin-top: 4px; }
+
+.d-rhythm__history {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+}
+.d-rhythm__history > strong { font-size: 12px; color: var(--accent); }
+.d-rhythm__history-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* ---------- 30 секунд (Flash на Главной) ---------- */
+.d-flash { display: flex; flex-direction: column; }
+.d-flash__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.d-flash__link {
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  padding: 4px;
+  transition: color var(--t);
+}
+.d-flash__link:hover { color: var(--accent); }
+.d-flash__scene { flex: 1; display: flex; }
+.d-flash__face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  width: 100%;
+  min-height: 100px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 400 14px/1.5 var(--sans);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--t), background var(--t), transform var(--t);
+}
+.d-flash__face:hover { border-color: var(--border-strong); }
+.d-flash__face--glyph { font: 400 34px/1.2 var(--serif); }
+.d-flash__tip { margin-top: 10px; color: var(--text-muted); font-size: 12.5px; text-align: center; }
+
+/* ---------- Календарь недели и месяца ---------- */
+.d-week { padding: 0; }
+.d-week__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.d-week__titles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
+.d-week__title { margin-bottom: 0; }
+.d-week__range { color: var(--text-muted); font-size: 13.5px; line-height: 1.35; }
+.d-week__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.d-nav-arrows { display: flex; gap: 6px; }
+.d-week__head {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-bottom: 6px;
+  padding: 0 2px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.d-week__head span { padding: 0 8px; text-align: right; }
+.d-week__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--border);
+}
+.d-day {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 95px;
+  padding: 5px;
+  border: 0;
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t);
+}
+.d-day:hover { background: var(--surface-2); }
+.d-week__grid--month .d-day { min-height: 75px; }
+.d-day--today { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.d-day--dim { opacity: 0.42; }
+.d-day__top { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.d-day__wd { display: none; color: var(--text-muted); font-size: 12.5px; }
+.d-day__num {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 13px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.d-day--today .d-day__num {
+  background: var(--accent);
+  color: #14110d;
+  font-weight: 600;
+}
+.d-day__events { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.d-pill {
+  display: block;
+  padding: 4px 8px;
+  overflow: hidden;
+  border-left: 2px solid;
+  border-radius: 6px;
+  font: 500 10px/1.3 var(--sans);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.d-pill--shift { border-color: var(--positive); background: rgba(125, 168, 139, 0.14); color: #bed9c7; }
+.d-pill--expense { border-color: var(--negative); background: rgba(201, 122, 109, 0.11); color: #e2b8b0; }
+.d-pill--deadline { border-color: var(--warning); background: rgba(212, 168, 94, 0.14); color: #e6c992; }
+.d-pill--task { border-color: var(--accent); background: rgba(255, 255, 255, 0.055); color: var(--text); }
+.d-pill--more { border-color: transparent; background: transparent; color: var(--text-muted); padding-left: 0; }
+
+/* ---------- Готовность к Японии (Pulse, токенизировано) ---------- */
+.pulse__row {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 0 12px;
+  text-align: left;
+  color: var(--text);
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: none;
+  cursor: pointer;
+}
+.pulse__row:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+.pulse__row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pulse__top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+.pulse__top strong { font: 500 13px/1.35 var(--sans); }
+.pulse__top > span { color: var(--text-muted); }
+.pulse__row:hover .pulse__top { color: var(--accent); }
+.pulse__pct {
+  font: 500 10.5px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pulse__detail {
+  display: block;
+  margin: 5px 0 9px;
+  color: var(--text-muted);
+  font: 10px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+.pulse__track {
+  display: block;
+  height: 3px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  overflow: hidden;
+  border-radius: 4px;
+}
+.pulse__track > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: color-mix(in srgb, var(--accent) 60%, var(--positive));
+  transform-origin: left center;
+  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---------- Эфир ВЛД ↔ ТЙО (Air, токенизировано) ---------- */
+.air__city {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--hairline);
+  font: 12px var(--sans);
+}
+.air__city small {
+  display: block;
+  color: var(--text-muted);
+  margin-top: 3px;
+  font: 10px/1.4 var(--mono);
+}
+.air__city time {
+  font: 500 15px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.air__sound { padding-top: 12px; }
+.air__sound-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font: 9px var(--mono);
+}
+.air__sound-head label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0;
+}
+.air__sound-head input {
+  width: 65px;
+  height: 3px;
+  accent-color: var(--accent);
+}
+.air__modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 9px;
+}
+.air__modes button {
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-muted);
+  font: 10px var(--sans);
+  cursor: pointer;
+}
+.air__modes button.is-on {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
+}
+.air__modes button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.air__sound > small {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-muted);
+}
+
+/* ---------- Орбитальные часы (OrbitalClock, токенизировано) ---------- */
+.desk-orbit {
+  position: relative;
+  width: 100%;
+}
+.desk-orbit__dial {
+  position: relative;
+  width: min(100%, 200px);
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
+.desk-orbit svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.desk-orbit__ring {
+  stroke: color-mix(in srgb, var(--text) 18%, transparent);
+}
+.desk-orbit__dot {
+  fill: color-mix(in srgb, var(--accent) 70%, var(--folder-accent, var(--accent)));
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 65%, transparent));
+}
+.desk-orbit__center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.desk-orbit__center strong {
+  font: 500 13px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.desk-orbit__center span {
+  font: 9px var(--mono);
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+/* ---------- Адаптивные брейкпоинты Главной ---------- */
+@media (max-width: 1100px) and (min-width: 769px) {
+  .d-main {
+    grid-template-columns: 210px minmax(0, 1fr);
+    gap: 25px;
+  }
+  .desk-left {
+    display: flex;
+    grid-row: 1 / span 2;
+  }
+  .desk-center,
+  .desk-right {
+    display: flex;
+  }
+  .desk-right {
+    grid-column: 2;
+  }
+}
+
+@media (max-width: 768px) {
+  .d-banner {
+    height: 210px;
+    width: 100%;
+    margin: 0;
+    border-radius: 0;
+    border: 0;
+  }
+  .d-banner__focus { right: 8px; bottom: 8px; }
+  .d-banner__focus input { width: 85px; }
+
+  .d-screen--home { padding-top: 0; }
+  .d-head { padding: 14px 0 14px; margin-bottom: 16px; gap: 10px 14px; }
+  .d-title { font-size: 23px; line-height: 1.28; }
+  .d-quote { font-size: 12.5px; line-height: 1.48; }
+
+  .d-main {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  .d-col,
+  .desk-left {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    gap: 24px;
+  }
+  .desk-center,
+  .desk-right {
+    display: flex;
+  }
+  .desk-left .air { width: 100%; }
+  .desk-orbit__dial { max-width: 190px; }
+
+  .d-inbox__bar { flex-direction: column; align-items: stretch; gap: 10px; }
+  .d-inbox__btns { width: 100%; justify-content: flex-end; }
+  .d-balance__main { font-size: 29px; }
+  .d-qline__form { flex-direction: row; }
+
+  .d-habit { min-height: 44px; }
+
+  .d-week__head { display: none; }
+  .d-week__view { display: none; }
+  .d-week__grid { grid-template-columns: 1fr; }
+  .d-day {
+    display: grid;
+    grid-template-columns: 76px 1fr;
+    align-items: center;
+    gap: 8px;
+    min-height: 52px;
+  }
+  .d-day__top { justify-content: flex-start; }
+  .d-day__wd { display: inline; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desk-orbit__dot,
+  .pulse__track > span {
+    transition: none;
+  }
+}

@@ -80,7 +80,7 @@ export function Rhythm({
 
   return (
     <section
-      class={allDone ? 'd-card d-rhythm is-complete' : 'd-card d-rhythm'}
+      class={allDone ? 'd-card d-rhythm d-tier-analytical is-complete' : 'd-card d-rhythm d-tier-analytical'}
       aria-label="Ритм дня"
     >
       <div class="d-rhythm__head">
