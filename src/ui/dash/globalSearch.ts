@@ -9,7 +9,8 @@ export type SearchResultKind =
   | 'note'
   | 'task'
   | 'study_task'
-  | 'list';
+  | 'list'
+  | 'milestone';
 
 export interface SearchDeepTarget {
   readonly kind: SearchResultKind;

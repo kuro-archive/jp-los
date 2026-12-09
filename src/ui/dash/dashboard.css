@@ -861,36 +861,128 @@ html[data-theme='pine'] .ds {
   justify-content: center;
   min-height: 36px;
   padding: 0 8px;
+  border: 0;
+  background: transparent;
   color: var(--text-muted);
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
 }
+.d-date-trigger:hover { color: var(--text); }
 .d-date-trigger.has-val { color: var(--text); }
-.d-date-trigger input[type='date'],
-.d-date-pick input[type='date'] {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
+
+/* Всплывающий мини-календарь DateField в эстетике ночного стола */
+.d-cal-pop {
+  position: fixed;
+  z-index: 220;
+  width: 256px;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 16px 36px rgba(0, 0, 0, 0.52);
+  color: var(--text);
+  animation: d-fade 140ms var(--ease);
 }
-.d-date-pick {
-  position: relative;
-  display: inline-flex;
+.d-cal-pop__head {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  min-height: 38px;
-  flex: 1;
-  padding: 0 8px;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.d-cal-pop__title {
+  font: 500 13px/1.2 var(--sans);
+  color: var(--text);
+}
+.d-cal-pop__nav {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
   color: var(--text-muted);
-  font: 500 13px/1 var(--sans);
+  font-size: 16px;
+  line-height: 1;
   cursor: pointer;
 }
-.d-date-pick.is-on {
-  background: rgba(200, 155, 106, 0.16);
+.d-cal-pop__nav:hover:not(:disabled) {
   color: var(--accent);
+  border-color: var(--border-strong);
+}
+.d-cal-pop__weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  margin-bottom: 4px;
+  text-align: center;
+  color: var(--text-faint);
+  font: 500 10px/1.4 var(--mono);
+}
+.d-cal-pop__grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.d-cal-pop__day {
+  display: inline-grid;
+  place-items: center;
+  height: 31px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: 400 12px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background var(--t), color var(--t);
+}
+.d-cal-pop__day:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--accent);
+}
+.d-cal-pop__day.is-out {
+  color: var(--text-faint);
+  opacity: 0.55;
+}
+.d-cal-pop__day.is-today {
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
+}
+.d-cal-pop__day.is-selected {
+  background: rgba(200, 155, 106, 0.2);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(200, 155, 106, 0.45) inset;
+  font-weight: 500;
+}
+.d-cal-pop__day:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
+.d-cal-pop__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline);
+}
+.d-cal-pop__act {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font: 500 11.5px/1 var(--sans);
+  cursor: pointer;
+}
+.d-cal-pop__act:hover {
+  background: var(--surface-2);
 }
 
 /* Чекбоксы 16×16 с тактильным spring-откликом */
@@ -4036,7 +4128,9 @@ html[data-theme='pine'] .ds { --bg:#151715; --surface:#1b201b; --surface-2:#222a
 .d-banner__focus input {width:120px;accent-color:#c89b6a}.d-banner__focus span {min-width:32px}
 .d-banner__focus button:focus-visible,.pulse__row:focus-visible,.air__modes button:focus-visible {outline:2px solid #e3ddc1;outline-offset:2px}
 .pulse__row {display:block;width:100%;min-width:0;padding:10px 0 12px;text-align:left;color:var(--text);border:0;border-bottom:1px solid rgba(255,255,255,.05);background:none;cursor:pointer}
+.pulse__row:last-child {border-bottom:0;padding-bottom:2px}
 .pulse__top {display:flex;justify-content:space-between;gap:8px;align-items:baseline}.pulse__top strong {font:500 13px/1.35 var(--sans)}.pulse__top > span {color:var(--text-muted)}
+.pulse__pct {font:500 10.5px/1 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 .pulse__detail {display:block;margin:5px 0 9px;color:var(--text-muted);font:10px/1.5 var(--mono);overflow-wrap:anywhere}
 .pulse__track {display:block;height:3px;background:#ffffff12;overflow:hidden;border-radius:4px}.pulse__track > span {display:block;width:100%;height:100%;background:#afad82;transform-origin:left center;transition:transform 600ms cubic-bezier(.22,1,.36,1)}
 .pulse__row:hover .pulse__top {color:#dedcc9}

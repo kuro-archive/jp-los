@@ -1,9 +1,13 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { emergencyProtocols, shortWindows } from '../../../data/plan';
 import { CardTitle } from '../CardTitle';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { projectStepsCount, type Project, type UiApi } from '../data';
 import { daysBetween, formatShort } from '../dates';
+import {
+  consumePendingSearchTarget,
+  subscribeSearchTarget,
+} from '../globalSearch';
 import { IconEdit, IconLock } from '../icons';
 import { computePlanStageLocks } from '../locks';
 import type { Ymd } from '../model';
@@ -33,6 +37,22 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
   const { data, set } = ui;
   const [tab, setTab] = useState<PlanTab>('projects');
   const [showArchived, setShowArchived] = useState(false);
+
+  useEffect(() => {
+    const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
+      if (!t || t.section !== 'projects') return;
+      if (t.subtab === 'milestones' || t.kind === 'milestone') {
+        setTab('milestones');
+      }
+    };
+    applyTarget(consumePendingSearchTarget('projects'));
+    return subscribeSearchTarget((t) => {
+      if (t.section === 'projects') {
+        consumePendingSearchTarget('projects');
+        applyTarget(t);
+      }
+    });
+  }, []);
 
   const visibleProjects = useMemo(
     () =>
