@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { lowEnergyActions, type LowEnergyAction } from '../../data/plan';
+import { Button, IconButton, Modal } from '../system';
 import type { JpSessionType, UiApi } from './data';
 import { DateField } from './DateField';
 import { addDays } from './dates';
@@ -23,13 +24,14 @@ import {
   startNowTimer,
 } from './ops';
 import { parseQuickLine } from './quickline';
+import './command-center.css';
 
 export type HubTab =
-  | 'shift'
   | 'expense'
+  | 'shift'
   | 'income_transfer'
-  | 'todo'
   | 'jp'
+  | 'todo'
   | 'note_list'
   | 'wish'
   | 'focus';
@@ -40,14 +42,14 @@ interface HubDef {
 }
 
 const HUB_TABS: readonly HubDef[] = [
-  { id: 'shift', label: '+ Смена' },
   { id: 'expense', label: '− Расход' },
-  { id: 'income_transfer', label: '+ Доход / ¥' },
+  { id: 'shift', label: '+ Смена' },
+  { id: 'income_transfer', label: '→ Копилка ¥ / Доход' },
+  { id: 'jp', label: '語 Японский' },
   { id: 'todo', label: 'Задача' },
-  { id: 'jp', label: 'Японский' },
   { id: 'note_list', label: 'Заметка / Список' },
-  { id: 'wish', label: 'Хотелка 72ч' },
-  { id: 'focus', label: 'Фокус / Мало сил' },
+  { id: 'wish', label: 'Карантин 72ч' },
+  { id: 'focus', label: 'Таймер' },
 ];
 
 const CATEGORIES: ReadonlyArray<{ readonly id: CaptureCategory; readonly label: string }> = [
@@ -66,6 +68,7 @@ const JP_TYPES: ReadonlyArray<{ readonly id: JpSessionType; readonly label: stri
 ];
 
 const AMOUNT_RE = /^\d+(?:[.,]\d{1,2})?$/;
+const JPY_INT_RE = /^\d+$/;
 const HOURS_RE = /^\d+(?:[.,]\d)?$/;
 const squash = (v: string): string => v.replace(/[\s\u00a0]/g, '');
 const parseNum = (v: string): number => Number(squash(v).replace(',', '.'));
@@ -118,10 +121,11 @@ export function QuickCapture({
   const [amount, setAmount] = useState(
     initialKind === 'shift' ? lastShift.amountText : '',
   );
+  const [customJpy, setCustomJpy] = useState('');
   const [hours, setHours] = useState(lastShift.hoursText);
   const [category, setCategory] = useState<CaptureCategory>('groceries');
   const [incomeSub, setIncomeSub] = useState<'income' | 'transfer'>(
-    initialKind === 'transfer' ? 'transfer' : 'income',
+    initialKind === 'income' ? 'income' : 'transfer',
   );
   const [note, setNote] = useState('');
   const [day, setDay] = useState<Ymd>(initialDay > today ? today : initialDay);
@@ -133,6 +137,7 @@ export function QuickCapture({
 
   // Японский
   const [jpMins, setJpMins] = useState<number>(45);
+  const [jpCustomMins, setJpCustomMins] = useState<string>('45');
   const [jpType, setJpType] = useState<JpSessionType>(data.jpTypeLog[today] ?? 'anki');
   const [jpAddWords, setJpAddWords] = useState(false);
   const [jpAddKanji, setJpAddKanji] = useState(false);
@@ -175,7 +180,9 @@ export function QuickCapture({
 
   const toggleMode = (nextMode: 'create' | 'search'): void => {
     setError(null);
-    if (nextMode === mode) return;
+    if (nextMode === mode && !(nextMode === 'create' && smartLine.trimStart().startsWith('?'))) {
+      return;
+    }
     if (nextMode === 'search') {
       if (smartLine.trim() !== '') {
         setSearchQuery(smartLine.replace(/^\s*\?+\s*/, ''));
@@ -190,49 +197,15 @@ export function QuickCapture({
     window.setTimeout(() => smartRef.current?.focus(), 0);
   };
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        onClose();
-        return;
-      }
-      if (
-        event.key === 'Tab' &&
-        !event.shiftKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !event.metaKey &&
-        document.activeElement === smartRef.current
-      ) {
-        event.preventDefault();
-        setMode((prev) => {
-          const next = prev === 'create' ? 'search' : 'create';
-          if (next === 'search' && smartRef.current) {
-            const raw = smartRef.current.value.trim();
-            if (raw !== '') setSearchQuery(raw.replace(/^\?+\s*/, ''));
-          }
-          return next;
-        });
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = previous;
-    };
-  }, [onClose]);
-
-  useEffect(() => {
-    smartRef.current?.focus();
-  }, []);
-
   const switchTab = (next: HubTab): void => {
     setTab(next);
     setError(null);
-    if (next === 'shift') setAmount(lastShift.amountText);
-    else if (next === 'expense' || next === 'income_transfer' || next === 'wish') setAmount('');
+    if (next === 'shift') {
+      setAmount(lastShift.amountText);
+    } else if (next === 'expense' || next === 'income_transfer' || next === 'wish') {
+      setAmount('');
+      setCustomJpy('');
+    }
   };
 
   // Умная строка сверху (по Enter)
@@ -316,7 +289,7 @@ export function QuickCapture({
     }
   };
 
-  // Live-подсказки
+  // Live-подсказки и расчёт валюты
   const parsedAmount = parseNum(amount);
   const parsedHours = parseNum(hours);
   const shiftHourlyLive =
@@ -331,6 +304,19 @@ export function QuickCapture({
     Number.isFinite(parsedAmount) && parsedAmount > 0 && rateRubPerJpy > 0
       ? Math.round(parsedAmount / rateRubPerJpy)
       : null;
+
+  const customJpyClean = squash(customJpy);
+  const effectiveJpy =
+    customJpyClean !== '' && JPY_INT_RE.test(customJpyClean)
+      ? Number(customJpyClean)
+      : liveJpy;
+  const effectiveTransferRate =
+    Number.isFinite(parsedAmount) &&
+    parsedAmount > 0 &&
+    effectiveJpy !== null &&
+    effectiveJpy > 0
+      ? (parsedAmount / effectiveJpy).toFixed(4).replace('.', ',')
+      : rateRubPerJpy.toFixed(2).replace('.', ',');
 
   const wishShiftsLive =
     Number.isFinite(parsedAmount) && parsedAmount > 0
@@ -348,7 +334,7 @@ export function QuickCapture({
     if (tab === 'shift' || tab === 'expense' || tab === 'income_transfer') {
       const amountText = squash(amount);
       if (!AMOUNT_RE.test(amountText)) {
-        setError('Введите сумму, например 5000 или 350.');
+        setError('Введите сумму в рублях, например 5000 или 350.');
         return;
       }
       setBusy(true);
@@ -384,12 +370,22 @@ export function QuickCapture({
             note: note.trim() || 'Доход',
           });
         } else {
-          const jpyEst = liveJpy !== null && liveJpy > 0 ? String(liveJpy) : undefined;
+          if (customJpyClean !== '' && (!JPY_INT_RE.test(customJpyClean) || Number(customJpyClean) <= 0)) {
+            setError('Сумма зачисления в ¥ должна быть целым положительным числом.');
+            setBusy(false);
+            return;
+          }
+          const jpyTarget =
+            customJpyClean !== ''
+              ? customJpyClean
+              : liveJpy !== null && liveJpy > 0
+                ? String(liveJpy)
+                : undefined;
           res = await money.capture({
             kind: 'transfer',
             day,
             amountText,
-            toJpyText: jpyEst,
+            toJpyText: jpyTarget,
             note: note.trim() || 'В копилку Японии',
           });
         }
@@ -424,17 +420,22 @@ export function QuickCapture({
     }
 
     if (tab === 'jp') {
+      const minsVal = Math.round(Number(jpCustomMins.replace(',', '.')) || jpMins);
+      if (!Number.isFinite(minsVal) || minsVal <= 0 || minsVal > 720) {
+        setError('Укажите длительность сессии от 1 до 720 минут.');
+        return;
+      }
       const wordsDelta = jpAddWords ? 10 : 0;
       const kanjiDelta = jpAddKanji ? 5 : 0;
-      addJpMinutes(set, today, jpMins, jpType, data.habitItems);
+      addJpMinutes(set, today, minsVal, jpType, data.habitItems);
       if (wordsDelta > 0) bumpJpVocab(set, 'words', wordsDelta);
       if (kanjiDelta > 0) bumpJpVocab(set, 'kanji', kanjiDelta);
-      const parts = [`+${jpMins}м`];
+      const parts = [`+${minsVal}м`];
       if (wordsDelta > 0) parts.push(`+${wordsDelta} слов`);
       if (kanjiDelta > 0) parts.push(`+${kanjiDelta} кандзи`);
       onClose();
       onDone(`Японский: ${parts.join(' · ')}`, () => {
-        addJpMinutes(set, today, -jpMins, undefined, data.habitItems);
+        addJpMinutes(set, today, -minsVal, undefined, data.habitItems);
         if (wordsDelta > 0) bumpJpVocab(set, 'words', -wordsDelta);
         if (kanjiDelta > 0) bumpJpVocab(set, 'kanji', -kanjiDelta);
       });
@@ -493,642 +494,698 @@ export function QuickCapture({
   const tomorrow = addDays(today, 1);
 
   return (
-    <div class="d-qc" onClick={onClose}>
-      <div
-        class="d-qc__sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Быстрый хаб действий"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div class="d-qc__grip" aria-hidden="true" />
-
-        <div class="d-qc__head">
-          <div class="d-qc__mode-switch" role="tablist" aria-label="Режим окна">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!effectiveSearchMode}
-              class={!effectiveSearchMode ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
-              onClick={() => toggleMode('create')}
-            >
-              Создать
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={effectiveSearchMode}
-              class={effectiveSearchMode ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
-              onClick={() => toggleMode('search')}
-            >
-              Найти
-            </button>
-            <span class="d-muted-sm d-only-desktop">Tab / ?</span>
-          </div>
-          <button type="button" class="d-sheet__x" aria-label="Закрыть" onClick={onClose}>
-            ×
+    <Modal
+      open={true}
+      onClose={onClose}
+      ariaLabel="Быстрый ввод и глобальный поиск"
+      initialFocusRef={smartRef}
+      size="md"
+    >
+      <div class="qc-modal-head">
+        <div class="d-qc__mode-switch" role="tablist" aria-label="Режим окна">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!effectiveSearchMode}
+            class={!effectiveSearchMode ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+            onClick={() => toggleMode('create')}
+          >
+            Быстрая запись
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveSearchMode}
+            class={effectiveSearchMode ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+            onClick={() => toggleMode('search')}
+          >
+            Поиск
+          </button>
+          <span class="d-muted-sm d-only-desktop">Tab / ?</span>
         </div>
+        <IconButton label="Закрыть окно" size="sm" onClick={onClose}>
+          ×
+        </IconButton>
+      </div>
 
-        {/* Умная строка / Поле глобального поиска */}
-        <form
-          class="d-qc__smart"
-          onSubmit={(event) => {
-            if (effectiveSearchMode) {
-              event.preventDefault();
-              const hit = searchHits[selectedHitIdx] ?? searchHits[0];
-              if (hit !== undefined) jumpToResult(hit);
+      {/* Умная командная строка / Глобальный поиск */}
+      <form
+        class="qc-smart-form"
+        onSubmit={(event) => {
+          if (effectiveSearchMode) {
+            event.preventDefault();
+            const hit = searchHits[selectedHitIdx] ?? searchHits[0];
+            if (hit !== undefined) jumpToResult(hit);
+            return;
+          }
+          void submitSmartLine(event);
+        }}
+      >
+        <input
+          ref={smartRef}
+          class="d-input"
+          type="text"
+          autoComplete="off"
+          placeholder={
+            effectiveSearchMode
+              ? 'Поиск по .NET, Code Review, Японскому, заметкам, задачам и спискам…'
+              : 'Команда (+5000 смена · 350 кофе · jp 45 · задача) или ?поиск'
+          }
+          value={mode === 'search' ? searchQuery : smartLine}
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Tab' &&
+              !e.shiftKey &&
+              !e.ctrlKey &&
+              !e.altKey &&
+              !e.metaKey
+            ) {
+              e.preventDefault();
+              toggleMode(effectiveSearchMode ? 'create' : 'search');
               return;
             }
-            void submitSmartLine(event);
+            if (!effectiveSearchMode || searchHits.length === 0) return;
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setSelectedHitIdx((i) => (i + 1) % searchHits.length);
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSelectedHitIdx((i) => (i - 1 + searchHits.length) % searchHits.length);
+            }
           }}
+          onInput={(e) => {
+            const val = e.currentTarget.value;
+            if (mode === 'search') setSearchQuery(val);
+            else setSmartLine(val);
+          }}
+        />
+        <Button
+          type="submit"
+          size="sm"
+          variant="primary"
+          disabled={
+            effectiveSearchMode
+              ? searchHits.length === 0
+              : busy || smartLine.trim() === ''
+          }
         >
-          <input
-            ref={smartRef}
-            class="d-input d-qc__smart-inp"
-            type="text"
-            autoComplete="off"
-            placeholder={
-              effectiveSearchMode
-                ? 'Поиск по .NET, Code Review, Японскому, заметкам, задачам и спискам…'
-                : 'Быстрый ввод (+5000 смена · 350 кофе · jp 45) или ?запрос для поиска'
-            }
-            value={mode === 'search' ? searchQuery : smartLine}
-            onKeyDown={(e) => {
-              if (!effectiveSearchMode || searchHits.length === 0) return;
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setSelectedHitIdx((i) => (i + 1) % searchHits.length);
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setSelectedHitIdx((i) => (i - 1 + searchHits.length) % searchHits.length);
-              }
-            }}
-            onInput={(e) => {
-              const val = e.currentTarget.value;
-              if (mode === 'search') setSearchQuery(val);
-              else setSmartLine(val);
-            }}
-          />
-          <button
-            type="submit"
-            class="d-btn d-btn--sm d-btn--primary"
-            disabled={
-              effectiveSearchMode
-                ? searchHits.length === 0
-                : busy || smartLine.trim() === ''
-            }
-          >
-            ↵
-          </button>
-        </form>
+          ↵
+        </Button>
+      </form>
 
-        {effectiveSearchMode ? (
-          <div class="d-qc__body d-qc__search-body">
-            {activeQuery.trim() === '' ? (
-              <p class="d-empty">
-                Начните печатать — мгновенный поиск ищет сразу по 186+ карточкам `.NET`, 16 кейсам
-                `Code Review`, колоде `日本語`, `Markdown`-заметкам, задачам и коллекциям.
-              </p>
-            ) : searchHits.length === 0 ? (
-              <p class="d-empty">Ничего не найдено по запросу «{activeQuery.trim()}».</p>
-            ) : (
-              <ul class="d-list d-qc__results" role="listbox" aria-label="Результаты поиска">
-                {searchHits.map((hit, idx) => (
-                  <li key={hit.uid}>
+      {effectiveSearchMode ? (
+        <div class="d-qc__search-body">
+          {activeQuery.trim() === '' ? (
+            <p class="d-empty">
+              Начните печатать — поиск мгновенно проверяет карточки .NET, кейсы Code Review,
+              колоду 日本語, конспекты, задачи и списки.
+            </p>
+          ) : searchHits.length === 0 ? (
+            <p class="d-empty">Ничего не найдено по запросу «{activeQuery.trim()}».</p>
+          ) : (
+            <ul class="d-list d-qc__results" role="listbox" aria-label="Результаты поиска">
+              {searchHits.map((hit, idx) => (
+                <li key={hit.uid}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={idx === selectedHitIdx}
+                    class={idx === selectedHitIdx ? 'd-qc__hit is-active' : 'd-qc__hit'}
+                    onMouseEnter={() => setSelectedHitIdx(idx)}
+                    onClick={() => jumpToResult(hit)}
+                  >
+                    <div class="d-row-between">
+                      <span class="d-tag">{hit.badge}</span>
+                      <span class="d-muted-sm">Перейти →</span>
+                    </div>
+                    <div class="d-qc__hit-title">{hit.title}</div>
+                    {hit.snippet !== '' ? <div class="d-qc__hit-sub">{hit.snippet}</div> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <>
+          <div class="qc-tabs" role="tablist" aria-label="Сценарии записи">
+            {HUB_TABS.map((t) => (
+              <button
+                type="button"
+                role="tab"
+                key={t.id}
+                class={tab === t.id ? 'd-chip is-on' : 'd-chip'}
+                aria-selected={tab === t.id}
+                onClick={() => switchTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <form class="d-qc__body" onSubmit={submitForm}>
+            {/* 1. − Расход */}
+            {tab === 'expense' ? (
+              <>
+                <label class="d-field">
+                  <span class="d-field__label">Сумма расхода, ₽ (RUB)</span>
+                  <input
+                    class="d-input d-input--amount d-num"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="350"
+                    value={amount}
+                    onInput={(e) => setAmount(e.currentTarget.value)}
+                  />
+                </label>
+                <div class="d-field">
+                  <span class="d-field__label">Категория в 1 тап</span>
+                  <div class="d-cats" role="group" aria-label="Категория расхода">
+                    {CATEGORIES.map((c) => (
+                      <button
+                        type="button"
+                        key={c.id}
+                        class={category === c.id ? 'd-cat is-on' : 'd-cat'}
+                        aria-pressed={category === c.id}
+                        onClick={() => setCategory(c.id)}
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div class="d-grid-2">
+                  <label class="d-field">
+                    <span class="d-field__label">Заметка</span>
+                    <input
+                      class="d-input"
+                      type="text"
+                      maxLength={80}
+                      placeholder="Кофе, продукты, транспорт"
+                      value={note}
+                      onInput={(e) => setNote(e.currentTarget.value)}
+                    />
+                  </label>
+                  <div class="d-field">
+                    <span class="d-field__label">День</span>
+                    <DateField
+                      value={day}
+                      today={today}
+                      max={today}
+                      quickYesterday
+                      onChange={(v) => {
+                        if (v !== '') setDay(v);
+                      }}
+                    />
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            {/* 2. + Смена */}
+            {tab === 'shift' ? (
+              <>
+                <div class="d-grid-2">
+                  <label class="d-field">
+                    <span class="d-field__label">
+                      Сумма смены, ₽
+                      {shiftHourlyLive !== null ? (
+                        <strong class="d-field__live is-pos d-num">≈ {shiftHourlyLive} ₽/ч</strong>
+                      ) : null}
+                    </span>
+                    <input
+                      class="d-input d-input--amount d-num"
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="5000"
+                      value={amount}
+                      onInput={(e) => setAmount(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label class="d-field">
+                    <span class="d-field__label">Часы</span>
+                    <input
+                      class="d-input d-input--amount d-num"
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="12"
+                      value={hours}
+                      onInput={(e) => setHours(e.currentTarget.value)}
+                    />
+                  </label>
+                </div>
+                <div class="d-grid-2">
+                  <label class="d-field">
+                    <span class="d-field__label">Подпись</span>
+                    <input
+                      class="d-input"
+                      type="text"
+                      maxLength={60}
+                      placeholder="Смена Ozon"
+                      value={note}
+                      onInput={(e) => setNote(e.currentTarget.value)}
+                    />
+                  </label>
+                  <div class="d-field">
+                    <span class="d-field__label">День</span>
+                    <DateField
+                      value={day}
+                      today={today}
+                      max={today}
+                      quickYesterday
+                      onChange={(v) => {
+                        if (v !== '') setDay(v);
+                      }}
+                    />
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            {/* 3. → В копилку Японии (¥) / + Доход */}
+            {tab === 'income_transfer' ? (
+              <>
+                <div class="d-cats">
+                  <button
+                    type="button"
+                    class={incomeSub === 'transfer' ? 'd-cat is-on' : 'd-cat'}
+                    onClick={() => setIncomeSub('transfer')}
+                  >
+                    → В копилку Японии (RUB → JPY)
+                  </button>
+                  <button
+                    type="button"
+                    class={incomeSub === 'income' ? 'd-cat is-on' : 'd-cat'}
+                    onClick={() => setIncomeSub('income')}
+                  >
+                    + Доход на карту (RUB)
+                  </button>
+                </div>
+
+                {incomeSub === 'transfer' ? (
+                  <>
+                    <div class="d-grid-2">
+                      <label class="d-field">
+                        <span class="d-field__label">Списание с карты, ₽</span>
+                        <input
+                          class="d-input d-input--amount d-num"
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="15000"
+                          value={amount}
+                          onInput={(e) => setAmount(e.currentTarget.value)}
+                        />
+                      </label>
+                      <label class="d-field">
+                        <span class="d-field__label">Зачисление в копилку, ¥</span>
+                        <input
+                          class="d-input d-input--amount d-num"
+                          type="text"
+                          inputMode="numeric"
+                          placeholder={liveJpy !== null ? String(liveJpy) : '20000'}
+                          value={customJpy}
+                          onInput={(e) => setCustomJpy(e.currentTarget.value)}
+                        />
+                      </label>
+                    </div>
+                    <div class="qc-fx-preview">
+                      <span>
+                        Курс операции: <strong>{effectiveTransferRate} ₽/¥</strong>
+                      </span>
+                      <span>
+                        {effectiveJpy !== null && effectiveJpy > 0
+                          ? `К зачислению: +¥${effectiveJpy.toLocaleString('ru-RU')}`
+                          : `Базовый курс: ${rateRubPerJpy.toFixed(2).replace('.', ',')} ₽/¥`}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <label class="d-field">
+                    <span class="d-field__label">Сумма дохода, ₽</span>
+                    <input
+                      class="d-input d-input--amount d-num"
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="25000"
+                      value={amount}
+                      onInput={(e) => setAmount(e.currentTarget.value)}
+                    />
+                  </label>
+                )}
+
+                <div class="d-grid-2">
+                  <label class="d-field">
+                    <span class="d-field__label">Комментарий</span>
+                    <input
+                      class="d-input"
+                      type="text"
+                      maxLength={80}
+                      placeholder={incomeSub === 'transfer' ? 'Покупка иен в копилку' : 'ЗП / возврат / фриланс'}
+                      value={note}
+                      onInput={(e) => setNote(e.currentTarget.value)}
+                    />
+                  </label>
+                  <div class="d-field">
+                    <span class="d-field__label">День</span>
+                    <DateField
+                      value={day}
+                      today={today}
+                      max={today}
+                      quickYesterday
+                      onChange={(v) => {
+                        if (v !== '') setDay(v);
+                      }}
+                    />
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            {/* 4. Японский */}
+            {tab === 'jp' ? (
+              <>
+                <div class="d-field">
+                  <span class="d-field__label">Длительность сессии (мин)</span>
+                  <div class="d-cats">
+                    {([15, 30, 45, 60, 90] as const).map((m) => (
+                      <button
+                        type="button"
+                        key={m}
+                        class={Number(jpCustomMins) === m ? 'd-cat is-on d-num' : 'd-cat d-num'}
+                        onClick={() => {
+                          setJpMins(m);
+                          setJpCustomMins(String(m));
+                        }}
+                      >
+                        {m === 60 ? '+1 ч' : m === 90 ? '+1.5 ч' : `+${m} м`}
+                      </button>
+                    ))}
+                    <input
+                      class="d-input d-input--sm d-num"
+                      style={{ width: '92px' }}
+                      type="number"
+                      min={1}
+                      max={720}
+                      aria-label="Свои минуты японского"
+                      placeholder="Мин"
+                      value={jpCustomMins}
+                      onInput={(e) => {
+                        const v = e.currentTarget.value;
+                        setJpCustomMins(v);
+                        const n = Math.round(Number(v));
+                        if (Number.isFinite(n) && n > 0) setJpMins(n);
+                      }}
+                    />
+                  </div>
+                </div>
+                <div class="d-field">
+                  <span class="d-field__label">Категория практики</span>
+                  <div class="d-cats">
+                    {JP_TYPES.map((tp) => (
+                      <button
+                        type="button"
+                        key={tp.id}
+                        class={jpType === tp.id ? 'd-cat is-on' : 'd-cat'}
+                        onClick={() => setJpType(tp.id)}
+                      >
+                        {tp.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div class="d-field">
+                  <span class="d-field__label">Словарь (по желанию)</span>
+                  <div class="d-cats">
                     <button
                       type="button"
-                      role="option"
-                      aria-selected={idx === selectedHitIdx}
-                      class={
-                        idx === selectedHitIdx
-                          ? 'd-qc__hit is-active'
-                          : 'd-qc__hit'
-                      }
-                      onMouseEnter={() => setSelectedHitIdx(idx)}
-                      onClick={() => jumpToResult(hit)}
+                      class={jpAddWords ? 'd-cat is-on d-num' : 'd-cat d-num'}
+                      aria-pressed={jpAddWords}
+                      onClick={() => setJpAddWords((v) => !v)}
                     >
-                      <div class="d-row-between">
-                        <span class="d-tag">{hit.badge}</span>
-                        <span class="d-muted-sm">Перейти →</span>
-                      </div>
-                      <div class="d-qc__hit-title">{hit.title}</div>
-                      {hit.snippet !== '' ? (
-                        <div class="d-qc__hit-sub">{hit.snippet}</div>
-                      ) : null}
+                      +10 слов
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ) : (
-          <>
-        {/* Чипы 8 быстрых сценариев */}
-        <div class="d-strip d-qc__tabs" role="tablist" aria-label="Сценарии записи">
-          {HUB_TABS.map((t) => (
-            <button
-              type="button"
-              role="tab"
-              key={t.id}
-              class={tab === t.id ? 'd-chip is-on' : 'd-chip'}
-              aria-selected={tab === t.id}
-              onClick={() => switchTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+                    <button
+                      type="button"
+                      class={jpAddKanji ? 'd-cat is-on d-num' : 'd-cat d-num'}
+                      aria-pressed={jpAddKanji}
+                      onClick={() => setJpAddKanji((v) => !v)}
+                    >
+                      +5 кандзи
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : null}
 
-        <form class="d-qc__body" onSubmit={submitForm}>
-          {/* 1. + Смена */}
-          {tab === 'shift' ? (
-            <>
-              <div class="d-grid-2">
+            {/* 5. Задача */}
+            {tab === 'todo' ? (
+              <>
+                <div class="d-cats">
+                  <button
+                    type="button"
+                    class={taskTarget === 'tasks' ? 'd-cat is-on' : 'd-cat'}
+                    onClick={() => setTaskTarget('tasks')}
+                  >
+                    Личная задача
+                  </button>
+                  <button
+                    type="button"
+                    class={taskTarget === 'study' ? 'd-cat is-on' : 'd-cat'}
+                    onClick={() => setTaskTarget('study')}
+                  >
+                    Учёба (СПО / Школа 21)
+                  </button>
+                </div>
+                <label class="d-field">
+                  <span class="d-field__label">Что сделать</span>
+                  <input
+                    class="d-input"
+                    type="text"
+                    maxLength={140}
+                    placeholder="Например: сдать CRUD №2 или забрать справку"
+                    value={text}
+                    onInput={(e) => setText(e.currentTarget.value)}
+                  />
+                </label>
+                <div class="d-field">
+                  <span class="d-field__label">Срок</span>
+                  <div class="d-cats d-mb-6">
+                    <button
+                      type="button"
+                      class={due === today ? 'd-cat is-on' : 'd-cat'}
+                      onClick={() => setDue(today)}
+                    >
+                      Сегодня
+                    </button>
+                    <button
+                      type="button"
+                      class={due === tomorrow ? 'd-cat is-on' : 'd-cat'}
+                      onClick={() => setDue(tomorrow)}
+                    >
+                      Завтра
+                    </button>
+                    <button
+                      type="button"
+                      class={due === '' ? 'd-cat is-on' : 'd-cat'}
+                      onClick={() => setDue('')}
+                    >
+                      Без срока
+                    </button>
+                  </div>
+                  <DateField
+                    value={due}
+                    today={today}
+                    allowEmpty
+                    placeholder="Выбрать дату"
+                    onChange={(v) => setDue(v)}
+                  />
+                </div>
+              </>
+            ) : null}
+
+            {/* 6. Заметка / Список */}
+            {tab === 'note_list' ? (
+              <>
+                <div class="d-field">
+                  <span class="d-field__label">Куда сохранить</span>
+                  <div class="d-strip">
+                    <button
+                      type="button"
+                      class={noteTarget === 'inbox' ? 'd-cat is-on' : 'd-cat'}
+                      onClick={() => setNoteTarget('inbox')}
+                    >
+                      Быстрый блокнот
+                    </button>
+                    {data.lists
+                      .filter((l) => !l.archived)
+                      .map((l) => (
+                        <button
+                          type="button"
+                          key={l.id}
+                          class={noteTarget === l.id ? 'd-cat is-on' : 'd-cat'}
+                          onClick={() => setNoteTarget(l.id)}
+                        >
+                          {l.title}
+                        </button>
+                      ))}
+                  </div>
+                </div>
                 <label class="d-field">
                   <span class="d-field__label">
-                    Сумма смены, ₽
-                    {shiftHourlyLive !== null ? (
-                      <strong class="d-field__live is-pos d-num">≈ {shiftHourlyLive} ₽/ч</strong>
+                    {noteTarget === 'inbox' ? 'Мысль, ссылка или черновик' : 'Название в коллекцию'}
+                  </span>
+                  <input
+                    class="d-input"
+                    type="text"
+                    maxLength={200}
+                    placeholder={
+                      noteTarget === 'inbox'
+                        ? 'Записать в блокнот…'
+                        : 'Например: Yotsuba&! том 1 / Steins;Gate'
+                    }
+                    value={text}
+                    onInput={(e) => setText(e.currentTarget.value)}
+                  />
+                </label>
+                {noteTarget !== 'inbox' ? (
+                  <label class="d-field">
+                    <span class="d-field__label">Тег, автор или пометка (необязательно)</span>
+                    <input
+                      class="d-input"
+                      type="text"
+                      maxLength={100}
+                      placeholder="Тег, автор или цена"
+                      value={listNoteMeta}
+                      onInput={(e) => setListNoteMeta(e.currentTarget.value)}
+                    />
+                  </label>
+                ) : null}
+              </>
+            ) : null}
+
+            {/* 7. Карантин хотелок 72ч */}
+            {tab === 'wish' ? (
+              <>
+                <label class="d-field">
+                  <span class="d-field__label">Что хочется купить</span>
+                  <input
+                    class="d-input"
+                    type="text"
+                    maxLength={120}
+                    placeholder="Например: наушники, картридж 3DS"
+                    value={text}
+                    onInput={(e) => setText(e.currentTarget.value)}
+                  />
+                </label>
+                <label class="d-field">
+                  <span class="d-field__label">
+                    Цена, ₽
+                    {wishShiftsLive !== null ? (
+                      <strong class="d-field__live is-acc d-num">
+                        ≈ {wishShiftsLive} смен (по {avgShiftRub.toLocaleString('ru-RU')} ₽)
+                      </strong>
                     ) : null}
                   </span>
                   <input
                     class="d-input d-input--amount d-num"
                     type="text"
                     inputMode="decimal"
-                    placeholder="5000"
+                    placeholder="4500"
                     value={amount}
                     onInput={(e) => setAmount(e.currentTarget.value)}
                   />
                 </label>
-                <label class="d-field">
-                  <span class="d-field__label">Часы</span>
-                  <input
-                    class="d-input d-input--amount d-num"
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="12"
-                    value={hours}
-                    onInput={(e) => setHours(e.currentTarget.value)}
-                  />
-                </label>
-              </div>
-              <div class="d-grid-2">
-                <label class="d-field">
-                  <span class="d-field__label">Подпись</span>
-                  <input
-                    class="d-input"
-                    type="text"
-                    maxLength={60}
-                    placeholder="Смена Ozon"
-                    value={note}
-                    onInput={(e) => setNote(e.currentTarget.value)}
-                  />
-                </label>
+              </>
+            ) : null}
+
+            {/* 8. Таймер фокуса / Мало сил */}
+            {tab === 'focus' ? (
+              <>
                 <div class="d-field">
-                  <span class="d-field__label">День</span>
-                  <DateField
-                    value={day}
-                    today={today}
-                    max={today}
-                    quickYesterday
-                    onChange={(v) => {
-                      if (v !== '') setDay(v);
-                    }}
-                  />
-                </div>
-              </div>
-            </>
-          ) : null}
-
-          {/* 2. − Расход */}
-          {tab === 'expense' ? (
-            <>
-              <label class="d-field">
-                <span class="d-field__label">Сумма расхода, ₽</span>
-                <input
-                  class="d-input d-input--amount d-num"
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="350"
-                  value={amount}
-                  onInput={(e) => setAmount(e.currentTarget.value)}
-                />
-              </label>
-              <div class="d-field">
-                <span class="d-field__label">Категория в 1 тап</span>
-                <div class="d-cats" role="group" aria-label="Категория">
-                  {CATEGORIES.map((c) => (
-                    <button
-                      type="button"
-                      key={c.id}
-                      class={category === c.id ? 'd-cat is-on' : 'd-cat'}
-                      aria-pressed={category === c.id}
-                      onClick={() => setCategory(c.id)}
-                    >
-                      {c.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div class="d-grid-2">
-                <label class="d-field">
-                  <span class="d-field__label">Заметка</span>
-                  <input
-                    class="d-input"
-                    type="text"
-                    maxLength={80}
-                    placeholder="Кофе, продукты, автобус"
-                    value={note}
-                    onInput={(e) => setNote(e.currentTarget.value)}
-                  />
-                </label>
-                <div class="d-field">
-                  <span class="d-field__label">День</span>
-                  <DateField
-                    value={day}
-                    today={today}
-                    max={today}
-                    quickYesterday
-                    onChange={(v) => {
-                      if (v !== '') setDay(v);
-                    }}
-                  />
-                </div>
-              </div>
-            </>
-          ) : null}
-
-          {/* 3. + Доход / Перевод в копилку ¥ */}
-          {tab === 'income_transfer' ? (
-            <>
-              <div class="d-cats">
-                <button
-                  type="button"
-                  class={incomeSub === 'income' ? 'd-cat is-on' : 'd-cat'}
-                  onClick={() => setIncomeSub('income')}
-                >
-                  + Доход на карту
-                </button>
-                <button
-                  type="button"
-                  class={incomeSub === 'transfer' ? 'd-cat is-on' : 'd-cat'}
-                  onClick={() => setIncomeSub('transfer')}
-                >
-                  → В копилку Японии (¥)
-                </button>
-              </div>
-              <label class="d-field">
-                <span class="d-field__label">
-                  Сумма, ₽
-                  {incomeSub === 'transfer' && liveJpy !== null ? (
-                    <strong class="d-field__live is-acc d-num">
-                      ≈ ¥{liveJpy.toLocaleString('ru-RU')} по {rateRubPerJpy.toFixed(2).replace('.', ',')} ₽/¥
-                    </strong>
-                  ) : null}
-                </span>
-                <input
-                  class="d-input d-input--amount d-num"
-                  type="text"
-                  inputMode="decimal"
-                  placeholder={incomeSub === 'transfer' ? '15000' : '25000'}
-                  value={amount}
-                  onInput={(e) => setAmount(e.currentTarget.value)}
-                />
-              </label>
-              <div class="d-grid-2">
-                <label class="d-field">
-                  <span class="d-field__label">Комментарий</span>
-                  <input
-                    class="d-input"
-                    type="text"
-                    maxLength={80}
-                    placeholder={incomeSub === 'transfer' ? 'Покупка иен' : 'ЗП / возврат / фриланс'}
-                    value={note}
-                    onInput={(e) => setNote(e.currentTarget.value)}
-                  />
-                </label>
-                <div class="d-field">
-                  <span class="d-field__label">День</span>
-                  <DateField
-                    value={day}
-                    today={today}
-                    max={today}
-                    quickYesterday
-                    onChange={(v) => {
-                      if (v !== '') setDay(v);
-                    }}
-                  />
-                </div>
-              </div>
-            </>
-          ) : null}
-
-          {/* 4. Задача (Личная / Учёба + Сегодня / Завтра / Дата) */}
-          {tab === 'todo' ? (
-            <>
-              <div class="d-cats">
-                <button
-                  type="button"
-                  class={taskTarget === 'tasks' ? 'd-cat is-on' : 'd-cat'}
-                  onClick={() => setTaskTarget('tasks')}
-                >
-                  Личная задача
-                </button>
-                <button
-                  type="button"
-                  class={taskTarget === 'study' ? 'd-cat is-on' : 'd-cat'}
-                  onClick={() => setTaskTarget('study')}
-                >
-                  Учёба (Школа 21 / колледж)
-                </button>
-              </div>
-              <label class="d-field">
-                <span class="d-field__label">Что сделать</span>
-                <input
-                  class="d-input"
-                  type="text"
-                  maxLength={140}
-                  placeholder="Например: сдать CRUD №2 или забрать справку"
-                  value={text}
-                  onInput={(e) => setText(e.currentTarget.value)}
-                />
-              </label>
-              <div class="d-field">
-                <span class="d-field__label">Срок</span>
-                <div class="d-cats d-mb-6">
-                  <button
-                    type="button"
-                    class={due === today ? 'd-cat is-on' : 'd-cat'}
-                    onClick={() => setDue(today)}
-                  >
-                    Сегодня
-                  </button>
-                  <button
-                    type="button"
-                    class={due === tomorrow ? 'd-cat is-on' : 'd-cat'}
-                    onClick={() => setDue(tomorrow)}
-                  >
-                    Завтра
-                  </button>
-                  <button
-                    type="button"
-                    class={due === '' ? 'd-cat is-on' : 'd-cat'}
-                    onClick={() => setDue('')}
-                  >
-                    Без срока
-                  </button>
-                </div>
-                <DateField
-                  value={due}
-                  today={today}
-                  allowEmpty
-                  placeholder="Выбрать дату"
-                  onChange={(v) => setDue(v)}
-                />
-              </div>
-            </>
-          ) : null}
-
-          {/* 5. Японский (+15/+30/+45/+60м + тип + слова/кандзи) */}
-          {tab === 'jp' ? (
-            <>
-              <div class="d-field">
-                <span class="d-field__label">Длительность сессии</span>
-                <div class="d-cats">
-                  {([15, 30, 45, 60] as const).map((m) => (
-                    <button
-                      type="button"
-                      key={m}
-                      class={jpMins === m ? 'd-cat is-on d-num' : 'd-cat d-num'}
-                      onClick={() => setJpMins(m)}
-                    >
-                      {m === 60 ? '+1 ч' : `+${m} м`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div class="d-field">
-                <span class="d-field__label">Тип практики</span>
-                <div class="d-cats">
-                  {JP_TYPES.map((tp) => (
-                    <button
-                      type="button"
-                      key={tp.id}
-                      class={jpType === tp.id ? 'd-cat is-on' : 'd-cat'}
-                      onClick={() => setJpType(tp.id)}
-                    >
-                      {tp.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div class="d-field">
-                <span class="d-field__label">Прогресс словаря (по желанию)</span>
-                <div class="d-cats">
-                  <button
-                    type="button"
-                    class={jpAddWords ? 'd-cat is-on d-num' : 'd-cat d-num'}
-                    aria-pressed={jpAddWords}
-                    onClick={() => setJpAddWords((v) => !v)}
-                  >
-                    +10 слов
-                  </button>
-                  <button
-                    type="button"
-                    class={jpAddKanji ? 'd-cat is-on d-num' : 'd-cat d-num'}
-                    aria-pressed={jpAddKanji}
-                    onClick={() => setJpAddKanji((v) => !v)}
-                  >
-                    +5 кандзи
-                  </button>
-                </div>
-              </div>
-            </>
-          ) : null}
-
-          {/* 6. Заметка / Список */}
-          {tab === 'note_list' ? (
-            <>
-              <div class="d-field">
-                <span class="d-field__label">Куда сохранить</span>
-                <div class="d-strip">
-                  <button
-                    type="button"
-                    class={noteTarget === 'inbox' ? 'd-cat is-on' : 'd-cat'}
-                    onClick={() => setNoteTarget('inbox')}
-                  >
-                    Быстрый блокнот
-                  </button>
-                  {data.lists.map((l) => (
-                    <button
-                      type="button"
-                      key={l.id}
-                      class={noteTarget === l.id ? 'd-cat is-on' : 'd-cat'}
-                      onClick={() => setNoteTarget(l.id)}
-                    >
-                      {l.title}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <label class="d-field">
-                <span class="d-field__label">
-                  {noteTarget === 'inbox' ? 'Мысль, ссылка или черновик' : 'Название в коллекцию'}
-                </span>
-                <input
-                  class="d-input"
-                  type="text"
-                  maxLength={200}
-                  placeholder={
-                    noteTarget === 'inbox'
-                      ? 'Записать в блокнот…'
-                      : 'Например: Yotsuba&! том 1 / Steins;Gate'
-                  }
-                  value={text}
-                  onInput={(e) => setText(e.currentTarget.value)}
-                />
-              </label>
-              {noteTarget !== 'inbox' ? (
-                <label class="d-field">
-                  <span class="d-field__label">Тег, автор или пометка (необязательно)</span>
-                  <input
-                    class="d-input"
-                    type="text"
-                    maxLength={100}
-                    placeholder="Тег, автор или цена"
-                    value={listNoteMeta}
-                    onInput={(e) => setListNoteMeta(e.currentTarget.value)}
-                  />
-                </label>
-              ) : null}
-            </>
-          ) : null}
-
-          {/* 7. Хотелка 72ч */}
-          {tab === 'wish' ? (
-            <>
-              <label class="d-field">
-                <span class="d-field__label">Что хочется купить</span>
-                <input
-                  class="d-input"
-                  type="text"
-                  maxLength={120}
-                  placeholder="Например: наушники, картридж 3DS"
-                  value={text}
-                  onInput={(e) => setText(e.currentTarget.value)}
-                />
-              </label>
-              <label class="d-field">
-                <span class="d-field__label">
-                  Цена, ₽
-                  {wishShiftsLive !== null ? (
-                    <strong class="d-field__live is-acc d-num">
-                      ≈ {wishShiftsLive} смен (по {avgShiftRub.toLocaleString('ru-RU')} ₽)
-                    </strong>
-                  ) : null}
-                </span>
-                <input
-                  class="d-input d-input--amount d-num"
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="4500"
-                  value={amount}
-                  onInput={(e) => setAmount(e.currentTarget.value)}
-                />
-              </label>
-            </>
-          ) : null}
-
-          {/* 8. Фокус / Мало сил */}
-          {tab === 'focus' ? (
-            <>
-              <div class="d-field">
-                <span class="d-field__label">Таймер глубокого фокуса</span>
-                <div class="d-cats">
-                  {(['JP', '.NET', 'Фокус'] as const).map((tg) => (
-                    <button
-                      type="button"
-                      key={tg}
-                      class={focusTag === tg ? 'd-cat is-on' : 'd-cat'}
-                      onClick={() => setFocusTag(tg)}
-                    >
-                      {tg}
-                    </button>
-                  ))}
-                  {([25, 45] as const).map((m) => (
-                    <button
-                      type="button"
-                      key={m}
-                      class={focusDur === m ? 'd-cat is-on d-num' : 'd-cat d-num'}
-                      onClick={() => setFocusDur(m)}
-                    >
-                      {m} мин
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {currentMicro !== undefined ? (
-                <div class="d-micro-box">
-                  <div class="d-row-between">
-                    <span class="d-field__label">
-                      Мало сил после смены ({currentMicro.mins}м · {currentMicro.tag})
-                    </span>
-                    <button
-                      type="button"
-                      class="d-btn d-btn--sm"
-                      onClick={() => setMicroIdx((i) => i + 1)}
-                    >
-                      Другой шаг ↻
-                    </button>
-                  </div>
-                  <p class="d-micro-box__title">{currentMicro.title}</p>
-                  <p class="d-muted-sm">{currentMicro.hint}</p>
-                  <div class="d-row-end d-mt-8">
-                    <button
-                      type="button"
-                      class="d-btn d-btn--sm d-btn--primary"
-                      onClick={() => {
-                        const tId = addTaskReturningId(set, 'tasks', currentMicro.title, today);
-                        if (tId !== '') patchNow(set, { pinned: tId });
-                        const modeVal: 'jp' | 'net' | 'focus' =
-                          currentMicro.tag === 'JP'
-                            ? 'jp'
-                            : currentMicro.tag === '.NET'
-                              ? 'net'
-                              : 'focus';
-                        startNowTimer(set, currentMicro.mins, modeVal);
-                        onClose();
-                        onDone(`Микро-шаг в фокусе (${currentMicro.mins}м)`);
-                      }}
-                    >
-                      Взять на {currentMicro.mins}м
-                    </button>
+                  <span class="d-field__label">Таймер глубокого фокуса</span>
+                  <div class="d-cats">
+                    {(['JP', '.NET', 'Фокус'] as const).map((tg) => (
+                      <button
+                        type="button"
+                        key={tg}
+                        class={focusTag === tg ? 'd-cat is-on' : 'd-cat'}
+                        onClick={() => setFocusTag(tg)}
+                      >
+                        {tg}
+                      </button>
+                    ))}
+                    {([25, 45] as const).map((m) => (
+                      <button
+                        type="button"
+                        key={m}
+                        class={focusDur === m ? 'd-cat is-on d-num' : 'd-cat d-num'}
+                        onClick={() => setFocusDur(m)}
+                      >
+                        {m} мин
+                      </button>
+                    ))}
                   </div>
                 </div>
-              ) : null}
-            </>
-          ) : null}
 
-          {error !== null ? (
-            <p class="d-error" role="alert">
-              {error}
-            </p>
-          ) : null}
+                {currentMicro !== undefined ? (
+                  <div class="d-micro-box">
+                    <div class="d-row-between">
+                      <span class="d-field__label">
+                        Мало сил после смены ({currentMicro.mins}м · {currentMicro.tag})
+                      </span>
+                      <button
+                        type="button"
+                        class="d-btn d-btn--sm"
+                        onClick={() => setMicroIdx((i) => i + 1)}
+                      >
+                        Другой шаг ↻
+                      </button>
+                    </div>
+                    <p class="d-micro-box__title">{currentMicro.title}</p>
+                    <p class="d-muted-sm">{currentMicro.hint}</p>
+                    <div class="d-row-end d-mt-8">
+                      <button
+                        type="button"
+                        class="d-btn d-btn--sm d-btn--primary"
+                        onClick={() => {
+                          const tId = addTaskReturningId(set, 'tasks', currentMicro.title, today);
+                          if (tId !== '') patchNow(set, { pinned: tId });
+                          const modeVal: 'jp' | 'net' | 'focus' =
+                            currentMicro.tag === 'JP'
+                              ? 'jp'
+                              : currentMicro.tag === '.NET'
+                                ? 'net'
+                                : 'focus';
+                          startNowTimer(set, currentMicro.mins, modeVal);
+                          onClose();
+                          onDone(`Микро-шаг в фокусе (${currentMicro.mins}м)`);
+                        }}
+                      >
+                        Взять на {currentMicro.mins}м
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
 
-          <div class="d-qc__actions">
-            <button type="button" class="d-btn" onClick={onClose}>
-              Отмена
-            </button>
-            <button type="submit" class="d-btn d-btn--primary" disabled={busy}>
-              {tab === 'focus' ? `Старт ${focusDur}м` : 'Записать'}
-            </button>
-          </div>
-        </form>
-          </>
-        )}
-      </div>
-    </div>
+            {error !== null ? (
+              <p class="d-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+
+            <div class="d-qc__actions">
+              <Button variant="secondary" onClick={onClose}>
+                Отмена
+              </Button>
+              <Button type="submit" variant="primary" loading={busy}>
+                {tab === 'focus' ? `Старт ${focusDur}м` : 'Записать'}
+              </Button>
+            </div>
+          </form>
+        </>
+      )}
+    </Modal>
   );
 }

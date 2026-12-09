@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { AppState } from '../domain/types';
+import { deviceId } from '../store/live';
 import { refreshSyncConfig, runSync, syncAgo, useSyncStatus } from '../sync/auto';
 import { createGist, loadConfig, saveConfig, type SyncConfig } from '../sync/gist';
 import { useClock } from './dash/hooks';
@@ -14,6 +15,8 @@ export function SyncPanel({ state, onApplied, onNotify }: Props) {
   const [cfg, setCfg] = useState<SyncConfig | null>(() => loadConfig());
   const [token, setToken] = useState('');
   const [gistId, setGistId] = useState('');
+  // По умолчанию «запомнить»: в установленном PWA sessionStorage умирает при закрытии приложения.
+  const [ephemeral, setEphemeral] = useState(false);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const syncStatus = useSyncStatus();
@@ -32,8 +35,8 @@ export function SyncPanel({ state, onApplied, onNotify }: Props) {
     setBusy(true);
     try {
       const existing = gistId.trim();
-      const id = existing || (await createGist(t, state));
-      const next: SyncConfig = { token: t, gistId: id };
+      const id = existing || (await createGist(t, state, deviceId()));
+      const next: SyncConfig = { token: t, gistId: id, ephemeral };
       saveConfig(next);
       refreshSyncConfig();
       setCfg(next);
@@ -90,7 +93,9 @@ export function SyncPanel({ state, onApplied, onNotify }: Props) {
         <div class="d-form d-form--col">
           <div class="d-sync-meta">
             <div>
-              <span class="d-field__label">Gist ID (`jp-los-state.json`)</span>
+              <span class="d-field__label">
+                Gist ID (`jp-los-state.json`) · {cfg.ephemeral ? 'только сессия' : 'сохранён локально'}
+              </span>
               <code class="d-num d-sync-id">{cfg.gistId}</code>
             </div>
             <span class="d-sync-badge d-num">
@@ -120,12 +125,14 @@ export function SyncPanel({ state, onApplied, onNotify }: Props) {
       ) : (
         <div class="d-form d-form--col">
           <label class="d-field">
-            <span class="d-field__label">Токен GitHub (PAT classic, только scope `gist`)</span>
+            <span class="d-field__label">
+              Токен GitHub (fine-grained или classic PAT только с правом Gists и ограниченным сроком)
+            </span>
             <input
               class="d-input d-num"
               type="password"
               autoComplete="off"
-              placeholder="ghp_..."
+              placeholder="github_pat_... или ghp_..."
               value={token}
               onInput={(e) => setToken(e.currentTarget.value)}
             />
@@ -140,6 +147,17 @@ export function SyncPanel({ state, onApplied, onNotify }: Props) {
               onInput={(e) => setGistId(e.currentTarget.value)}
             />
           </label>
+          <label class="d-cover__plain-toggle">
+            <input
+              type="checkbox"
+              checked={ephemeral}
+              onChange={(e) => setEphemeral(e.currentTarget.checked)}
+            />{' '}
+            Не запоминать токен (только эта сессия — для чужих устройств; в PWA на телефоне сбросится при закрытии)
+          </label>
+          <p class="d-muted-sm">
+            В полностью статическом PWA токен доступен JS в этом origin. Используйте минимальный токен только с доступом к Gist, ограниченным сроком действия, и отключайте его после работы на чужих устройствах.
+          </p>
           <button
             type="button"
             class="d-btn d-btn--plus"

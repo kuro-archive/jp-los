@@ -1,19 +1,22 @@
 import preact from '@preact/preset-vite';
+import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const BASE = '/jp-los/';
 
-export default defineConfig({
-  base: BASE,
-  server: {
-    host: '0.0.0.0',
-    allowedHosts: true,
-  },
-  preview: {
-    host: '0.0.0.0',
-    allowedHosts: true,
-  },
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, '.', 'VITE_');
+  const devHost = env.VITE_DEV_HOST?.trim() || '127.0.0.1';
+
+  return {
+    base: BASE,
+    server: {
+      host: devHost,
+    },
+    preview: {
+      host: devHost,
+    },
   plugins: [
     preact(),
     VitePWA({
@@ -35,8 +38,8 @@ export default defineConfig({
         scope: BASE,
         display: 'standalone',
         orientation: 'any',
-        background_color: '#0E1311',
-        theme_color: '#0E1311',
+        background_color: '#0C0E12',
+        theme_color: '#0C0E12',
         share_target: {
           action: BASE,
           method: 'GET',
@@ -79,8 +82,9 @@ export default defineConfig({
       },
     }),
   ],
-  test: {
-    include: ['tests/**/*.test.ts'],
-    environment: 'node',
-  },
+    test: {
+      include: ['tests/**/*.test.ts'],
+      environment: 'node',
+    },
+  };
 });

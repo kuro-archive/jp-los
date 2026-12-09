@@ -7,6 +7,7 @@ import {
   parseBackup,
 } from '../store/actions';
 import { loadState, requestPersistence, saveFullState } from '../store/db';
+import { MAX_IMPORT_BYTES } from '../store/schema';
 import { seedState } from '../store/seed';
 import { formatMoney, parseMinor } from '../domain/money';
 import {
@@ -156,7 +157,7 @@ export function App() {
   }
 
   useEffect(() => {
-    void requestPersistence();
+    void requestPersistence().catch(() => undefined);
     reload().catch((e: unknown) =>
       setNotice({ ok: false, text: `Не открылась база: ${String(e)}` }),
     );
@@ -214,6 +215,9 @@ export function App() {
 
   async function restore(file: File) {
     try {
+      if (file.size > MAX_IMPORT_BYTES) {
+        throw new Error(`Файл слишком большой (лимит ${Math.floor(MAX_IMPORT_BYTES / (1024 * 1024))} МБ)`);
+      }
       const s = parseBackup(await file.text());
       await saveFullState(s);
       await reload();

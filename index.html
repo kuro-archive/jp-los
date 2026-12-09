@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#0A0D12" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0C0E12" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="静 · JP28" />
@@ -15,8 +15,12 @@
     <script>
       try {
         var t = localStorage.getItem('jp-los:theme');
-        if (t === 'tokyo' || t === 'showa' || t === 'pine') {
+        var colors = { tokyo: '#0C0E12', pine: '#0D110F', showa: '#100F0E', washi: '#F5F4F0' };
+        if (t && Object.prototype.hasOwnProperty.call(colors, t)) {
           document.documentElement.setAttribute('data-theme', t);
+          document.documentElement.style.colorScheme = t === 'washi' ? 'light' : 'dark';
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute('content', colors[t]);
         }
       } catch (e) {}
     </script>

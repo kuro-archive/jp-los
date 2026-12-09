@@ -920,7 +920,7 @@ export function useUiData(): UiApi | null {
     const curData = readUiData(curState);
     const nextVal = resolveNext<UiData[typeof key]>(next, curData[key]);
     const records = computeUiDiff(curState, key, nextVal, deviceId());
-    if (records.length > 0) void putDocs(records);
+    if (records.length > 0) void putDocs(records).catch(() => undefined);
   }, []);
 
   return useMemo(() => (data === null ? null : { data, set }), [data, set]);

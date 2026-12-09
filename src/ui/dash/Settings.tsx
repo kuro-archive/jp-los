@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { downloadBackup, parseBackup } from '../../store/actions';
 import { deviceId, replaceAll } from '../../store/live';
+import { MAX_IMPORT_BYTES } from '../../store/schema';
 import {
   applyPrivateProfileToState,
   downloadTextFile,
@@ -116,7 +117,7 @@ export function SettingsScreen({
     const key = toDayKey(today);
     if (state === null || key === null) return;
     try {
-      const hasPass = privatePassphrase.trim() !== '';
+      const hasPass = privatePassphrase !== '';
       const json = await serializePrivateProfile(state, privatePassphrase);
       const suffix = hasPass ? 'encrypted' : 'private';
       downloadTextFile(`jp-los-${suffix}-${key}.json`, json);
@@ -134,7 +135,7 @@ export function SettingsScreen({
   const importPrivateSeedText = async (name: string, rawText: string): Promise<void> => {
     if (state === null) return;
     try {
-      if (isEncryptedPrivateProfileText(rawText) && privatePassphrase.trim() === '') {
+      if (isEncryptedPrivateProfileText(rawText) && privatePassphrase === '') {
         setPendingEncryptedText({ name, text: rawText });
         setNotice({
           ok: false,
@@ -188,6 +189,9 @@ export function SettingsScreen({
 
   const applyRestore = async (file: File, mode: 'merge' | 'replace'): Promise<void> => {
     try {
+      if (file.size > MAX_IMPORT_BYTES) {
+        throw new Error(`Файл слишком большой (лимит ${Math.floor(MAX_IMPORT_BYTES / (1024 * 1024))} МБ)`);
+      }
       const parsed = parseBackup(await file.text());
       const next = mode === 'merge' && state !== null ? mergeStates(state, parsed) : parsed;
       await replaceAll(next);
@@ -259,8 +263,8 @@ export function SettingsScreen({
             <CardTitle mark="雪" text="Атмосфера и оформление" aside="локально" />
 
             <div class="d-atmo-section">
-              <div class="d-atmo-label">Цветовая атмосфера ночной Японии</div>
-              <div class="d-theme-grid" role="radiogroup" aria-label="Выбор ночной темы">
+              <div class="d-atmo-label">Цветовая тема (Dark-first + дневная Бумага Васи)</div>
+              <div class="d-theme-grid" role="radiogroup" aria-label="Выбор цветовой темы">
                 {THEMES.map((t) => {
                   const active = theme === t.id;
                   return (
@@ -539,6 +543,13 @@ export function SettingsScreen({
                       const file = input.files?.[0];
                       input.value = '';
                       if (file !== undefined) {
+                        if (file.size > MAX_IMPORT_BYTES) {
+                          setNotice({
+                            ok: false,
+                            text: `Файл слишком большой (лимит ${Math.floor(MAX_IMPORT_BYTES / (1024 * 1024))} МБ)`,
+                          });
+                          return;
+                        }
                         void file.text().then((txt) => importPrivateSeedText(file.name, txt));
                       }
                     }}
@@ -569,7 +580,7 @@ export function SettingsScreen({
                     <button
                       type="button"
                       class="d-btn d-btn--sm d-btn--primary"
-                      disabled={privatePassphrase.trim() === ''}
+                      disabled={privatePassphrase === ''}
                       onClick={() =>
                         void importPrivateSeedText(
                           pendingEncryptedText.name,

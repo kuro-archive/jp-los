@@ -1,6 +1,7 @@
 import { touch } from './db';
 import { nowIso } from '../domain/time';
-import { normalizeState } from './schema';
+import { MAX_IMPORT_BYTES, normalizeState, parseJsonWithLimit } from './schema';
+import { cmpStr } from '../sync/canonical';
 import type { Account, AppState, DocRecord, Movement } from '../domain/types';
 import type { LegendPassport } from '../data/career';
 
@@ -36,7 +37,8 @@ export interface EncryptedPrivateProfile {
 
 export type PrivateProfileFile = PlainPrivateProfile | EncryptedPrivateProfile;
 
-const PRIVATE_DOC_COLS = new Set<string>([
+/** Единый список приватных коллекций для экспорта профиля и публичной очистки. */
+export const PRIVATE_DOC_COLS: ReadonlySet<string> = new Set<string>([
   'legend',
   'debts',
   'crm',
@@ -50,7 +52,15 @@ const PRIVATE_DOC_COLS = new Set<string>([
   'codeReviewNotes',
 ]);
 
-const PBKDF2_ITERATIONS = 120_000;
+/** OWASP PBKDF2-HMAC-SHA256 рекомендация для новых зашифрованных профилей. */
+export const PBKDF2_ITERATIONS = 600_000;
+/** Допустимый диапазон итераций при импорте (сохраняет совместимость со старыми 120k-файлами, защищает от DoS). */
+export const MIN_IMPORT_PBKDF2_ITERATIONS = 100_000;
+export const MAX_IMPORT_PBKDF2_ITERATIONS = 2_000_000;
+
+const EXPECTED_SALT_BYTES = 16;
+const EXPECTED_IV_BYTES = 12;
+const STRICT_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -60,8 +70,24 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
+function strictBase64ToBytes(raw: unknown, label: string, maxDecodedBytes: number): Uint8Array {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length % 4 !== 0 || !STRICT_BASE64_RE.test(raw)) {
+    throw new Error(`Повреждённый Base64 в поле ${label}`);
+  }
+  const padding = raw.endsWith('==') ? 2 : raw.endsWith('=') ? 1 : 0;
+  const estimatedBytes = (raw.length * 3) / 4 - padding;
+  if (estimatedBytes > maxDecodedBytes) {
+    throw new Error(`Превышен допустимый размер поля ${label}`);
+  }
+  let binary: string;
+  try {
+    binary = atob(raw);
+  } catch {
+    throw new Error(`Повреждённый Base64 в поле ${label}`);
+  }
+  if (binary.length > maxDecodedBytes) {
+    throw new Error(`Превышен допустимый размер поля ${label}`);
+  }
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     out[i] = binary.charCodeAt(i);
@@ -111,19 +137,32 @@ export function extractPrivateProfile(state: AppState): PlainPrivateProfile {
   };
 }
 
-/** Сериализует приватный профиль (открытый или зашифрованный AES-256-GCM при наличии парольной фразы). */
+/**
+ * Сериализует приватный профиль (открытый или зашифрованный AES-256-GCM при наличии парольной фразы).
+ * Парольная фраза используется ровно как введена (без trim).
+ */
 export async function serializePrivateProfile(
   state: AppState,
   passphrase?: string,
+  iterations: number = PBKDF2_ITERATIONS,
 ): Promise<string> {
   const plain = extractPrivateProfile(state);
-  const cleanPass = passphrase?.trim() ?? '';
-  if (cleanPass === '') {
+  const pass = passphrase ?? '';
+  if (pass === '') {
     return JSON.stringify(plain, null, 2);
   }
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveAesKey(cleanPass, salt, PBKDF2_ITERATIONS);
+  if (
+    !Number.isSafeInteger(iterations) ||
+    iterations < MIN_IMPORT_PBKDF2_ITERATIONS ||
+    iterations > MAX_IMPORT_PBKDF2_ITERATIONS
+  ) {
+    throw new Error(
+      `Количество итераций KDF должно быть в диапазоне ${MIN_IMPORT_PBKDF2_ITERATIONS}..${MAX_IMPORT_PBKDF2_ITERATIONS}`,
+    );
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(EXPECTED_SALT_BYTES));
+  const iv = crypto.getRandomValues(new Uint8Array(EXPECTED_IV_BYTES));
+  const key = await deriveAesKey(pass, salt, iterations);
   const payload = new TextEncoder().encode(JSON.stringify(plain));
   const cipherBuf = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv: iv as BufferSource },
@@ -136,7 +175,7 @@ export async function serializePrivateProfile(
     exportedAt: plain.exportedAt,
     encrypted: true,
     kdf: 'PBKDF2-SHA256',
-    iterations: PBKDF2_ITERATIONS,
+    iterations,
     saltB64: bytesToBase64(salt),
     ivB64: bytesToBase64(iv),
     cipherB64: bytesToBase64(new Uint8Array(cipherBuf)),
@@ -146,10 +185,11 @@ export async function serializePrivateProfile(
 
 export function isEncryptedPrivateProfileText(rawText: string): boolean {
   try {
-    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    const parsed = parseJsonWithLimit(rawText, 'Приватный профиль') as Record<string, unknown>;
     return (
       parsed !== null &&
       typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
       parsed['kind'] === 'jp-los-private-profile' &&
       parsed['encrypted'] === true
     );
@@ -165,34 +205,91 @@ export async function applyPrivateProfileToState(
   passphrase?: string,
   by = 'private-import',
 ): Promise<AppState> {
-  const parsed = JSON.parse(rawText) as Record<string, unknown>;
-  if (!parsed || typeof parsed !== 'object' || parsed['kind'] !== 'jp-los-private-profile') {
+  const parsedRaw = parseJsonWithLimit(rawText, 'Приватный профиль');
+  if (
+    !parsedRaw ||
+    typeof parsedRaw !== 'object' ||
+    Array.isArray(parsedRaw) ||
+    (parsedRaw as Record<string, unknown>)['kind'] !== 'jp-los-private-profile'
+  ) {
     throw new Error('Это не файл приватного профиля Life OS');
+  }
+  const parsed = parsedRaw as Record<string, unknown>;
+  if (parsed['version'] !== 1) {
+    throw new Error(`Неподдерживаемая версия приватного профиля: ${String(parsed['version'])}`);
   }
 
   let plainObj: Record<string, unknown>;
   if (parsed['encrypted'] === true) {
-    const cleanPass = passphrase?.trim() ?? '';
-    if (cleanPass === '') {
+    const pass = passphrase ?? '';
+    if (pass === '') {
       throw new Error('Файл защищён паролем — введите парольную фразу для расшифровки');
     }
-    const salt = base64ToBytes(String(parsed['saltB64'] ?? ''));
-    const iv = base64ToBytes(String(parsed['ivB64'] ?? ''));
-    const cipher = base64ToBytes(String(parsed['cipherB64'] ?? ''));
-    const iterations = Number(parsed['iterations']) || PBKDF2_ITERATIONS;
+    if (parsed['kdf'] !== 'PBKDF2-SHA256') {
+      throw new Error(`Неподдерживаемый алгоритм KDF: ${String(parsed['kdf'])}`);
+    }
+    const iterations = parsed['iterations'];
+    if (
+      typeof iterations !== 'number' ||
+      !Number.isSafeInteger(iterations) ||
+      iterations < MIN_IMPORT_PBKDF2_ITERATIONS ||
+      iterations > MAX_IMPORT_PBKDF2_ITERATIONS
+    ) {
+      throw new Error(
+        `Недопустимое число итераций KDF (${String(iterations)}): разрешено ${MIN_IMPORT_PBKDF2_ITERATIONS}..${MAX_IMPORT_PBKDF2_ITERATIONS}`,
+      );
+    }
+    const salt = strictBase64ToBytes(parsed['saltB64'], 'saltB64', EXPECTED_SALT_BYTES);
+    if (salt.length !== EXPECTED_SALT_BYTES) {
+      throw new Error(`Неверная длина соли: ожидалось ${EXPECTED_SALT_BYTES} байт`);
+    }
+    const iv = strictBase64ToBytes(parsed['ivB64'], 'ivB64', EXPECTED_IV_BYTES);
+    if (iv.length !== EXPECTED_IV_BYTES) {
+      throw new Error(`Неверная длина IV: ожидалось ${EXPECTED_IV_BYTES} байт`);
+    }
+    const cipher = strictBase64ToBytes(parsed['cipherB64'], 'cipherB64', MAX_IMPORT_BYTES);
+    if (cipher.length < 16) {
+      throw new Error('Повреждённый шифротекст приватного профиля');
+    }
+
     try {
-      const key = await deriveAesKey(cleanPass, salt, iterations);
+      const key = await deriveAesKey(pass, salt, iterations);
       const plainBuf = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: iv as BufferSource },
         key,
         cipher as BufferSource,
       );
-      plainObj = JSON.parse(new TextDecoder().decode(plainBuf)) as Record<string, unknown>;
-    } catch {
+      const decodedText = new TextDecoder().decode(plainBuf);
+      const decoded = parseJsonWithLimit(decodedText, 'Расшифрованный профиль');
+      if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+        throw new Error('Некорректный формат расшифрованного профиля');
+      }
+      plainObj = decoded as Record<string, unknown>;
+    } catch (e: unknown) {
+      if (e instanceof Error && e.message.includes('размер файла')) throw e;
       throw new Error('Неверная парольная фраза или повреждённый зашифрованный профиль');
     }
-  } else {
+  } else if (parsed['encrypted'] === false) {
     plainObj = parsed;
+  } else {
+    throw new Error('Некорректный флаг encrypted в приватном профиле');
+  }
+
+  const rawImportedDocs = plainObj['docs'];
+  if (
+    rawImportedDocs !== undefined &&
+    (typeof rawImportedDocs !== 'object' || rawImportedDocs === null || Array.isArray(rawImportedDocs))
+  ) {
+    throw new Error('Некорректный раздел docs в приватном профиле');
+  }
+  const mergedRawDocs: Record<string, unknown> = { ...current.docs };
+  if (rawImportedDocs) {
+    for (const [k, v] of Object.entries(rawImportedDocs as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+        throw new Error(`Недопустимый ключ документа "${k}" в приватном профиле`);
+      }
+      mergedRawDocs[k] = v;
+    }
   }
 
   const candidate = normalizeState(
@@ -200,10 +297,7 @@ export async function applyPrivateProfileToState(
       ...current,
       accounts: plainObj['accounts'] ?? current.accounts,
       movements: plainObj['movements'] ?? current.movements,
-      docs: {
-        ...current.docs,
-        ...((plainObj['docs'] as Record<string, unknown> | undefined) ?? {}),
-      },
+      docs: mergedRawDocs,
     },
     'Приватный профиль',
   );
@@ -224,8 +318,8 @@ export async function applyPrivateProfileToState(
   }
 
   const nextDocs: Record<string, DocRecord> = { ...current.docs };
-  const importedDocs = (plainObj['docs'] as Record<string, DocRecord> | undefined) ?? {};
-  for (const id of Object.keys(importedDocs)) {
+  const importedDocIds = rawImportedDocs ? Object.keys(rawImportedDocs as Record<string, unknown>) : [];
+  for (const id of importedDocIds) {
     const validDoc = candidate.docs[id];
     if (!validDoc) continue;
     const prev = current.docs[id];
@@ -243,9 +337,11 @@ export async function applyPrivateProfileToState(
 
 /**
  * Очищает чувствительные персональные данные для публичного / демо-режима:
- * зануляет счета, помечает движения удалёнными (tombstone), очищает Паспорт легенды,
- * график долгов Т-Банка, CRM, заметки, быстрый блокнот и личные списки/карантин.
- * Учебные колоды (.NET 186 карт, 16 кейсов CR, Японский N5→N3, план этапов) сохраняются!
+ * - зануляет счета и помечает движения удалёнными (tombstone с v+1);
+ * - очищает все коллекции из PRIVATE_DOC_COLS (legend → заглушка, inbox → '', остальные → tombstone с v+1);
+ * - выставляет переносимый порог `meta.eventsClearedAt` и очищает журнал `events`, чтобы
+ *   облачные события до очистки не восстанавливались при следующем Gist-синке.
+ * Учебные колоды (.NET, кейсы CR, Японский N5→N3, мастер-план) сохраняются.
  */
 export function sanitizeStateForPublic(state: AppState, by = 'sanitize'): AppState {
   const now = nowIso();
@@ -266,16 +362,9 @@ export function sanitizeStateForPublic(state: AppState, by = 'sanitize'): AppSta
   }
 
   const docs: Record<string, DocRecord> = { ...state.docs };
-  const clearCols = new Set<string>([
-    'debts',
-    'crm',
-    'notes',
-    'wishes',
-    'tasks',
-    'codeReviewNotes',
-  ]);
 
   for (const [id, rec] of Object.entries(docs)) {
+    if (!PRIVATE_DOC_COLS.has(rec.col)) continue;
     if (rec.col === 'legend') {
       docs[id] = {
         ...rec,
@@ -294,7 +383,7 @@ export function sanitizeStateForPublic(state: AppState, by = 'sanitize'): AppSta
         u: now,
         by,
       };
-    } else if (clearCols.has(rec.col) && !rec.del) {
+    } else if (!rec.del) {
       docs[id] = {
         ...rec,
         del: true,
@@ -318,8 +407,25 @@ export function sanitizeStateForPublic(state: AppState, by = 'sanitize'): AppSta
     };
   }
 
+  // Переносимый порог очистки событий: не меньше now, предыдущего порога и времени всех текущих событий.
+  let eventsClearedAt = now;
+  if (state.meta.eventsClearedAt && cmpStr(state.meta.eventsClearedAt, eventsClearedAt) > 0) {
+    eventsClearedAt = state.meta.eventsClearedAt;
+  }
+  for (const ev of Object.values(state.events)) {
+    if (cmpStr(ev.t, eventsClearedAt) > 0) {
+      eventsClearedAt = ev.t;
+    }
+  }
+  const metaU = state.meta.u && cmpStr(state.meta.u, now) > 0 ? state.meta.u : now;
+
   return {
     ...state,
+    meta: {
+      ...state.meta,
+      u: metaU,
+      eventsClearedAt,
+    },
     accounts,
     movements,
     events: {},

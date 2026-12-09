@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'preact/hooks';
 import { bnplItems } from '../../../data/finance';
+import { computeCoeForecast, describeMovementFx } from '../../../domain/forecast';
 import { formatMoney, parseMinor } from '../../../domain/money';
 import {
   CATEGORY_TITLES,
@@ -7,6 +8,7 @@ import {
   type ExpenseCategoryId,
   type Movement,
 } from '../../../domain/types';
+import { Badge, Card, ProgressBar } from '../../system';
 import { CardTitle } from '../CardTitle';
 import { FinanceTrajectoryChart } from '../charts';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
@@ -77,6 +79,8 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
   // Редактирование операции в журнале
   const [editId, setEditId] = useState<string | null>(null);
   const [editAmt, setEditAmt] = useState('');
+  const [editToAmt, setEditToAmt] = useState('');
+  const [editToAmtTouched, setEditToAmtTouched] = useState(false);
   const [editDay, setEditDay] = useState<Ymd>(today);
   const [editNote, setEditNote] = useState('');
 
@@ -256,6 +260,14 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
     setEditId(mv.id);
     const scale = mv.cur === 'JPY' ? 1 : 100;
     setEditAmt(String(mv.amt / scale).replace('.', ','));
+    const toAcc = mv.toAccountId ? money.state?.accounts[mv.toAccountId] : undefined;
+    if (mv.kind === 'transfer' && toAcc && toAcc.cur !== mv.cur && mv.toAmt !== null) {
+      const toScale = toAcc.cur === 'JPY' ? 1 : 100;
+      setEditToAmt(String(mv.toAmt / toScale).replace('.', ','));
+    } else {
+      setEditToAmt('');
+    }
+    setEditToAmtTouched(false);
     setEditDay(mv.day);
     setEditNote(mv.note);
   };
@@ -265,6 +277,7 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
     if (!editId) return;
     const res = await money.editMovement(editId, {
       amountText: editAmt,
+      ...(editToAmtTouched ? { toAmountText: editToAmt } : {}),
       day: editDay,
       note: editNote,
     });
@@ -357,28 +370,53 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
 
   const jpyPreview = useMemo(() => {
     const rubMinor = parseMinor(amount, 'RUB');
-    if (rubMinor === null || rubMinor <= 0) return 0;
+    if (rubMinor === null || rubMinor <= 0 || balance.jpyRateMicro <= 0) return 0;
     return Math.round((rubMinor * 10_000) / balance.jpyRateMicro);
   }, [amount, balance.jpyRateMicro]);
 
-  const rateHuman = (balance.jpyRateMicro / 1_000_000)
-    .toFixed(4)
-    .replace(/0+$/, '')
-    .replace(/\.$/, '')
-    .replace('.', ',');
+  const rateHuman =
+    balance.jpyRateMicro > 0
+      ? (balance.jpyRateMicro / 1_000_000)
+          .toFixed(4)
+          .replace(/0+$/, '')
+          .replace(/\.$/, '')
+          .replace('.', ',')
+      : '—';
 
   const paidDebtsCount = data.debts.filter((d) => d.paid).length;
   const debtsPct =
     data.debts.length > 0 ? Math.round((paidDebtsCount / data.debts.length) * 100) : 0;
   const coeGoalPct = Math.min(100, Math.round((balance.savingsJpy / 2_000_000) * 100));
   const locksPct = Math.round((data.bnplLocks.length / Math.max(1, bnplItems.length)) * 100);
-  const percent = Math.max(0, Math.min(100, balance.limitRatio * 100));
   const monthsRangePct = Math.round(((data.sim.startMonths - 10) / 9) * 100);
   const fxRangePct = Math.round(
     ((Math.min(85, Math.max(50, Math.round(unifiedFx * 100))) - 50) / 35) * 100,
   );
   const avgShiftLabel = formatMoney(lastShift.avgShiftMinor ?? 500_000, 'RUB');
   const avgHourlyLabel = formatMoney(lastShift.avgHourlyMinor ?? 41_667, 'RUB');
+
+  const coeForecast = useMemo(
+    () =>
+      computeCoeForecast({
+        today,
+        savingsJpy: balance.savingsJpy,
+        targetJpy: 2_000_000,
+        debtMinor: balance.debtMinor,
+        debts: data.debts,
+        movements: money.state?.movements ?? {},
+        simMonthlySaveRub: data.sim.monthlySaveRub,
+        fxRate: unifiedFx,
+      }),
+    [
+      today,
+      balance.savingsJpy,
+      balance.debtMinor,
+      data.debts,
+      money.state?.movements,
+      data.sim.monthlySaveRub,
+      unifiedFx,
+    ],
+  );
 
   return (
     <div class="d-stack">
@@ -531,6 +569,62 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
           </button>
         </form>
       ) : null}
+
+      {/* Прогноз закрытия цели CoE ¥2 000 000 */}
+      <Card as="section" padding="md" aria-label="Прогноз цели CoE ¥2 000 000">
+        <div class="d-row-between d-mb-8" style={{ flexWrap: 'wrap', gap: '8px' }}>
+          <CardTitle mark="標" text="Цель CoE · ¥2 000 000" extra="d-mb-0" />
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <Badge
+              size="sm"
+              mono
+              tone={
+                coeForecast.basis === 'achieved'
+                  ? 'positive'
+                  : coeForecast.onTimeForDeparture
+                    ? 'accent'
+                    : 'warning'
+              }
+            >
+              {coeForecast.basis === 'achieved'
+                ? 'Выполнено ✓'
+                : coeForecast.basis === 'actual'
+                  ? 'По факту 90 дн.'
+                  : coeForecast.basis === 'planned'
+                    ? 'По плану симулятора'
+                    : 'Ожидает пополнений'}
+            </Badge>
+            <button
+              type="button"
+              class="d-link-btn d-link-btn--mint"
+              onClick={quickToSavings}
+            >
+              → Пополнить копилку
+            </button>
+          </div>
+        </div>
+
+        <p style={{ fontWeight: 600, fontSize: '15px', marginBottom: '10px', color: 'var(--text-primary)' }}>
+          {coeForecast.headline}
+        </p>
+
+        <ProgressBar
+          value={balance.savingsJpy}
+          max={2_000_000}
+          size="md"
+          tone={
+            coeForecast.progressPct >= 100
+              ? 'positive'
+              : coeForecast.onTimeForDeparture
+                ? 'accent'
+                : 'warning'
+          }
+          label="Накоплено на визу CoE"
+          valueLabel={`¥${balance.savingsJpy.toLocaleString('ru-RU')} / ¥2 000 000 (${coeForecast.progressPct}%)`}
+        />
+
+        <p class="d-muted-sm d-num d-mt-8">{coeForecast.subline}</p>
+      </Card>
 
       {/* Полноширинный график траектории CoE ¥2M и погашения долга */}
       <FinanceTrajectoryChart
@@ -709,12 +803,13 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
               text="Лимит месяца и категории"
               aside={`${balance.limitSpentLabel} / ${balance.limitTotalLabel}`}
             />
-            <div class="d-limit__bar">
-              <span
-                class={balance.limitRatio >= 0.8 ? 'd-limit__fill is-warn' : 'd-limit__fill'}
-                style={{ width: `${percent}%` }}
-              />
-            </div>
+            <ProgressBar
+              value={balance.spentMinor}
+              max={Math.max(1, balance.limitMinor)}
+              tone="auto"
+              autoMode="budget"
+              size="md"
+            />
 
             <div class="d-row-between d-mt-10">
               <span class="d-muted-sm">
@@ -781,81 +876,209 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
               <p class="d-empty">Операций пока нет.</p>
             ) : (
               <ul class="d-list d-scroll-list">
-                {allMovements.map((mv) => (
-                  <li key={mv.id} class="d-log-item">
-                    {editId === mv.id ? (
-                      <form class="d-log-edit" onSubmit={saveEditMov}>
-                        <div class="d-grid-2">
-                          <input
-                            class="d-input d-input--compact d-num"
-                            type="text"
-                            value={editAmt}
-                            onInput={(e) => setEditAmt(e.currentTarget.value)}
-                          />
-                          <DateField
-                            value={editDay}
-                            today={today}
-                            onChange={(v) => {
-                              if (v !== '') setEditDay(v);
-                            }}
-                          />
-                        </div>
-                        <input
-                          class="d-input d-input--compact"
-                          type="text"
-                          value={editNote}
-                          placeholder="Подпись"
-                          onInput={(e) => setEditNote(e.currentTarget.value)}
-                        />
-                        <div class="d-row-end">
-                          <button type="button" class="d-btn d-btn--sm" onClick={() => setEditId(null)}>
-                            Отмена
-                          </button>
-                          <button type="submit" class="d-btn d-btn--sm d-btn--plus">
-                            Сохранить
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <div class="d-log-row">
-                        <span class="d-list__sub d-num">{formatShort(mv.day)}</span>
-                        <span class="d-log-row__title">
-                          {titleOfMovement(mv)}
-                          {mv.toAccountId === 'acc_copilka' && mv.toAmt ? (
-                            <span class="d-muted-sm d-num"> (+¥{mv.toAmt.toLocaleString('ru-RU')})</span>
-                          ) : null}
-                        </span>
-                        <span
-                          class={
-                            mv.kind === 'in'
-                              ? 'd-num d-amt-in'
-                              : mv.kind === 'out'
-                                ? 'd-num d-amt-out'
-                                : 'd-num d-amt-tr'
-                          }
-                        >
-                          {signedMovement(mv)}
-                        </span>
-                        <span class="d-log-row__actions">
-                          <button
-                            type="button"
-                            class="d-icon-btn"
-                            aria-label="Редактировать"
-                            title="Редактировать"
-                            onClick={() => startEditMov(mv)}
+                {allMovements.map((mv) => {
+                  const accountsMap = money.state?.accounts ?? {};
+                  const fxInfo = describeMovementFx(mv, accountsMap);
+
+                  return (
+                    <li key={mv.id} class="d-log-item">
+                      {editId === mv.id ? (
+                        <form class="d-log-edit" onSubmit={saveEditMov}>
+                          <div class="d-grid-2">
+                            <label class="d-field d-mb-0">
+                              <span class="d-field__label">
+                                {fxInfo.isCrossCurrencyTransfer
+                                  ? `Списание (${fxInfo.fromAccountName}, ${fxInfo.fromCurrency})`
+                                  : `Сумма (${fxInfo.fromAccountName}, ${fxInfo.fromCurrency})`}
+                              </span>
+                              <input
+                                class="d-input d-input--compact d-num"
+                                type="text"
+                                inputMode="decimal"
+                                value={editAmt}
+                                onInput={(e) => setEditAmt(e.currentTarget.value)}
+                              />
+                            </label>
+                            <div class="d-field d-mb-0">
+                              <span class="d-field__label">Дата операции</span>
+                              <DateField
+                                value={editDay}
+                                today={today}
+                                onChange={(v) => {
+                                  if (v !== '') setEditDay(v);
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          {(() => {
+                            if (!fxInfo.isCrossCurrencyTransfer || fxInfo.toCurrency === null) {
+                              if (fxInfo.isForeignDirect) {
+                                return (
+                                  <div class="qc-fx-preview">
+                                    <span>
+                                      Курс валюты:{' '}
+                                      <strong>{fxInfo.rateBadgeText ?? 'по курсу дня'}</strong>
+                                    </span>
+                                    <span>RUB-эквивалент в базе обновится автоматически</span>
+                                  </div>
+                                );
+                              }
+                              return null;
+                            }
+
+                            const toCur = fxInfo.toCurrency;
+                            const newFromMinor = parseMinor(editAmt, mv.cur);
+                            const toScale = toCur === 'JPY' ? 1 : 100;
+                            const proportionalToMinor =
+                              newFromMinor !== null &&
+                              newFromMinor > 0 &&
+                              mv.amt > 0 &&
+                              mv.toAmt !== null
+                                ? Math.round((mv.toAmt * newFromMinor) / mv.amt)
+                                : null;
+                            const autoToDisplay =
+                              proportionalToMinor !== null && proportionalToMinor > 0
+                                ? String(proportionalToMinor / toScale).replace('.', ',')
+                                : '';
+                            const displayedToVal = editToAmtTouched ? editToAmt : autoToDisplay;
+                            const effectiveToMinor = parseMinor(displayedToVal, toCur);
+                            const fromMajor =
+                              newFromMinor !== null ? newFromMinor / (mv.cur === 'JPY' ? 1 : 100) : 0;
+                            const toMajor =
+                              effectiveToMinor !== null ? effectiveToMinor / toScale : 0;
+                            const liveRateStr =
+                              fromMajor > 0 && toMajor > 0
+                                ? (mv.cur === 'RUB' ? fromMajor / toMajor : toMajor / fromMajor)
+                                    .toFixed(4)
+                                    .replace(/0+$/, '')
+                                    .replace(/\.$/, '')
+                                    .replace('.', ',')
+                                : null;
+
+                            return (
+                              <>
+                                <label class="d-field d-mb-0">
+                                  <span class="d-field__label">
+                                    Зачисление ({fxInfo.toAccountName}, {toCur})
+                                    {editToAmtTouched ? (
+                                      <button
+                                        type="button"
+                                        class="d-link-btn"
+                                        style={{ marginLeft: '8px' }}
+                                        onClick={() => {
+                                          setEditToAmtTouched(false);
+                                          setEditToAmt(autoToDisplay);
+                                        }}
+                                      >
+                                        Авто по курсу
+                                      </button>
+                                    ) : null}
+                                  </span>
+                                  <input
+                                    class="d-input d-input--compact d-num"
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={displayedToVal}
+                                    placeholder={`Сумма в ${toCur}`}
+                                    onInput={(e) => {
+                                      setEditToAmt(e.currentTarget.value);
+                                      setEditToAmtTouched(true);
+                                    }}
+                                  />
+                                </label>
+                                <div class="qc-fx-preview">
+                                  <span>
+                                    Курс перевода:{' '}
+                                    <strong>
+                                      {liveRateStr !== null
+                                        ? `${liveRateStr} ₽/${toCur === 'JPY' ? '¥' : toCur}`
+                                        : (fxInfo.rateBadgeText ?? '—')}
+                                    </strong>
+                                  </span>
+                                  <span>Обе стороны перевода обновятся синхронно</span>
+                                </div>
+                              </>
+                            );
+                          })()}
+
+                          <label class="d-field d-mb-0">
+                            <span class="d-field__label">Комментарий</span>
+                            <input
+                              class="d-input d-input--compact"
+                              type="text"
+                              value={editNote}
+                              placeholder="Подпись"
+                              onInput={(e) => setEditNote(e.currentTarget.value)}
+                            />
+                          </label>
+                          <div class="d-row-end">
+                            <button
+                              type="button"
+                              class="d-btn d-btn--sm"
+                              onClick={() => setEditId(null)}
+                            >
+                              Отмена
+                            </button>
+                            <button type="submit" class="d-btn d-btn--sm d-btn--plus">
+                              Сохранить
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div class="d-log-row">
+                          <span class="d-list__sub d-num">{formatShort(mv.day)}</span>
+                          <span class="d-log-row__title">
+                            <span>{titleOfMovement(mv)}</span>
+                            {fxInfo.secondaryAmountText !== null ? (
+                              <span class="d-muted-sm d-num" style={{ marginLeft: '6px' }}>
+                                ({fxInfo.secondaryAmountText})
+                              </span>
+                            ) : null}
+                            {fxInfo.rateBadgeText !== null ? (
+                              <Badge
+                                size="sm"
+                                mono
+                                tone="neutral"
+                                className="d-ml-6"
+                                title="Фиксированный курс операции"
+                              >
+                                {fxInfo.rateBadgeText}
+                              </Badge>
+                            ) : null}
+                          </span>
+                          <span
+                            class={
+                              mv.kind === 'in'
+                                ? 'd-num d-amt-in'
+                                : mv.kind === 'out'
+                                  ? 'd-num d-amt-out'
+                                  : 'd-num d-amt-tr'
+                            }
                           >
-                            <IconEdit size={14} />
-                          </button>
-                          <ConfirmDeleteBtn
-                            iconOnly
-                            ariaLabel="Удалить запись из журнала"
-                            onConfirm={() => void money.deleteMovement(mv.id)}
-                          />
-                        </span>
-                      </div>
-                    )}
-                  </li>
-                ))}
+                            {signedMovement(mv)}
+                          </span>
+                          <span class="d-log-row__actions">
+                            <button
+                              type="button"
+                              class="d-icon-btn"
+                              aria-label="Редактировать"
+                              title="Редактировать операцию"
+                              onClick={() => startEditMov(mv)}
+                            >
+                              <IconEdit size={14} />
+                            </button>
+                            <ConfirmDeleteBtn
+                              iconOnly
+                              ariaLabel="Удалить запись из журнала"
+                              onConfirm={() => void money.deleteMovement(mv.id)}
+                            />
+                          </span>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>

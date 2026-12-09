@@ -48,29 +48,43 @@ const STORES = [
 let dbPromise: Promise<Db> | null = null;
 
 export function openLifeDb(): Promise<Db> {
-  dbPromise ??= openDB<LifeDb>(DB_NAME, DB_VERSION, {
-    upgrade(db, oldVersion) {
-      if (oldVersion < 1) {
-        db.createObjectStore('meta');
-        db.createObjectStore('items', { keyPath: 'id' });
-        db.createObjectStore('containers', { keyPath: 'id' });
-        db.createObjectStore('rules', { keyPath: 'id' });
-        db.createObjectStore('accounts', { keyPath: 'id' });
-        db.createObjectStore('movements', { keyPath: 'id' }).createIndex('by-day', 'day');
-        db.createObjectStore('events', { keyPath: 'id' }).createIndex('by-day', 'day');
-      }
-      if (oldVersion < 2) {
-        db.createObjectStore('docs', { keyPath: 'id' }).createIndex('by-col', 'col');
-      }
-    },
-  });
+  if (dbPromise === null) {
+    dbPromise = openDB<LifeDb>(DB_NAME, DB_VERSION, {
+      upgrade(db, oldVersion) {
+        if (oldVersion < 1) {
+          db.createObjectStore('meta');
+          db.createObjectStore('items', { keyPath: 'id' });
+          db.createObjectStore('containers', { keyPath: 'id' });
+          db.createObjectStore('rules', { keyPath: 'id' });
+          db.createObjectStore('accounts', { keyPath: 'id' });
+          db.createObjectStore('movements', { keyPath: 'id' }).createIndex('by-day', 'day');
+          db.createObjectStore('events', { keyPath: 'id' }).createIndex('by-day', 'day');
+        }
+        if (oldVersion < 2) {
+          db.createObjectStore('docs', { keyPath: 'id' }).createIndex('by-col', 'col');
+        }
+      },
+    }).catch((err: unknown) => {
+      dbPromise = null;
+      throw err;
+    });
+  }
   return dbPromise;
+}
+
+/** Сбрасывает кэш подключения (полезно в тестах и после восстановления базы). */
+export function resetLifeDbCache(): void {
+  dbPromise = null;
 }
 
 /** Просит браузер не удалять данные при нехватке места. Вызвать один раз при старте. */
 export async function requestPersistence(): Promise<boolean> {
-  if (!navigator.storage?.persist) return false;
-  return navigator.storage.persist();
+  if (typeof navigator === 'undefined' || !navigator.storage?.persist) return false;
+  try {
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
 }
 
 function byId<T extends { id: RecordId }>(rows: T[]): Record<RecordId, T> {
@@ -134,8 +148,20 @@ export async function commitChange(change: StateChange): Promise<void> {
   for (const r of change.rules ?? []) ops.push(tx.objectStore('rules').put(r));
   for (const r of change.accounts ?? []) ops.push(tx.objectStore('accounts').put(r));
   for (const r of change.movements ?? []) ops.push(tx.objectStore('movements').put(r));
-  for (const r of change.events ?? []) ops.push(tx.objectStore('events').put(r));
   for (const r of change.docs ?? []) ops.push(tx.objectStore('docs').put(r));
+
+  const clearedAt = change.meta?.eventsClearedAt;
+  const eventsStore = tx.objectStore('events');
+  if (clearedAt !== undefined) {
+    const existing = await eventsStore.getAll();
+    for (const ev of existing) {
+      if (ev.t <= clearedAt) ops.push(eventsStore.delete(ev.id));
+    }
+  }
+  for (const r of change.events ?? []) {
+    if (clearedAt !== undefined && r.t <= clearedAt) continue;
+    ops.push(eventsStore.put(r));
+  }
 
   ops.push(tx.done);
   await Promise.all(ops);

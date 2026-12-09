@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { boot } from '../store/live';
+import {
+  boot,
+  clearPersistenceError,
+  usePersistenceStatus,
+} from '../store/live';
 import { startAutoSync } from '../sync/auto';
 import { App } from './App';
 import { DEPARTURE } from './config';
 import './dash/fonts';
+import './system/tokens.css';
 import './dash/dashboard.css';
+import './system/primitives.css';
+import { Toast, ToastViewport } from './system';
+import { AppShell } from './shell/AppShell';
 import { useCovers } from './dash/covers';
-import { buildCounters, UI_MIGRATIONS, useUiData } from './dash/data';
-import { toYmd } from './dash/dates';
+import { buildCounters, projectStepsCount, totalJpHours, UI_MIGRATIONS, useUiData } from './dash/data';
+import { daysBetween, toYmd } from './dash/dates';
 import { Dashboard } from './dash/Dashboard';
 import { useClock } from './dash/hooks';
 import type { CaptureKind, SectionId, Ymd } from './dash/model';
@@ -67,13 +75,16 @@ export function Root() {
   const nowMs = useClock(30_000);
   const today = toYmd(new Date(nowMs));
   const ui = useUiData();
+  const persistence = usePersistenceStatus();
   const covers = useCovers();
   const money = useMoney(today);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [capture, setCapture] = useState<CaptureRequest | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [snowEnabled, setSnowEnabled] = useState<boolean>(() => readSnowEnabled());
   const [theme, setTheme] = useState<ThemeId>(() => readTheme());
+  const lastDarkThemeRef = useRef<ThemeId>(theme === 'washi' ? 'tokyo' : theme);
   const [swNeedRefresh, setSwNeedRefresh] = useState(false);
   const shareHandledRef = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -89,17 +100,29 @@ export function Root() {
   }, [theme]);
 
   const changeTheme = useCallback((next: ThemeId): void => {
+    if (next !== 'washi') lastDarkThemeRef.current = next;
     applyTheme(next);
     setTheme(next);
+  }, []);
+
+  const toggleLightDark = useCallback((): void => {
+    setTheme((prev) => {
+      const next: ThemeId = prev === 'washi' ? lastDarkThemeRef.current : 'washi';
+      if (next !== 'washi') lastDarkThemeRef.current = next;
+      applyTheme(next);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
     boot(UI_MIGRATIONS)
       .then(() => {
+        setBootError(null);
         startAutoSync();
       })
       .catch((error: unknown) => {
         console.error('jp-los: ошибка инициализации базы', error);
+        setBootError(error instanceof Error ? error.message : String(error));
       });
   }, []);
 
@@ -203,13 +226,62 @@ export function Root() {
   }, []);
 
   if (route.k === 'classic') return <App />;
-  if (ui === null) return <div class="ds" />;
+  if (ui === null) {
+    return (
+      <div class="ds">
+        {bootError !== null ? (
+          <ToastViewport>
+            <Toast
+              tone="danger"
+              role="alert"
+              message={`Не удалось открыть базу IndexedDB: ${bootError}`}
+            />
+          </ToastViewport>
+        ) : null}
+      </div>
+    );
+  }
 
   const activeNav: '' | SectionId | 'settings' =
     route.k === 'home' ? '' : route.k === 'settings' ? 'settings' : route.id;
   const viewKey = route.k === 'section' ? `sec_${route.id}` : route.k;
   const bgSlot = route.k === 'section' ? route.id : 'banner';
   const ambientBgUrl = covers.urlFor(bgSlot);
+
+  const openTasksCount = ui.data.tasks.filter((task) => !task.done).length;
+  const netCards = ui.data.cards.filter((c) => c.deck === 'net');
+  const netKnown = netCards.filter((c) => c.known).length;
+  const jpHrs = totalJpHours(ui.data);
+  const activeProjects = ui.data.projects.filter((p) => !p.archived);
+  const projectCounts = activeProjects.reduce(
+    (acc, p) => {
+      const c = projectStepsCount(p);
+      return { done: acc.done + c.done, total: acc.total + c.total };
+    },
+    { done: 0, total: 0 },
+  );
+  const studyOpen = ui.data.study.filter((t) => !t.done).length;
+  const archiveCount =
+    ui.data.lists.filter((l) => !l.archived).length +
+    ui.data.notes.filter((n) => !n.archived).length;
+  const savingsPct = Math.min(
+    100,
+    Math.max(0, Math.round((money.view.balance.savingsJpy / 2_000_000) * 100)),
+  );
+  const compactBadges: Record<SectionId | 'home', string> = {
+    home: openTasksCount > 0 ? `${openTasksCount}` : '✓',
+    finance: `${savingsPct}%`,
+    dotnet: `${netKnown}/${netCards.length}`,
+    japanese: `${jpHrs}ч`,
+    projects: `${projectCounts.done}/${projectCounts.total}`,
+    study: studyOpen > 0 ? `${studyOpen}` : '✓',
+    archive: `${archiveCount}`,
+  };
+  const counters = buildCounters(
+    ui.data,
+    `${money.view.balance.cardLabel} · чист. ${money.view.balance.netLabel}`,
+  );
+  const daysToDeparture = Math.max(0, daysBetween(today, DEPARTURE));
 
   return (
     <div class="ds" style={`--folder-accent:${folderFor(activeNav).color}`} onPointerMove={handleSpotlightMove}>
@@ -228,8 +300,8 @@ export function Root() {
       <FolderNav
         active={activeNav}
         open={archiveOpen}
-        counters={buildCounters(ui.data, `${money.view.balance.cardLabel} · чист. ${money.view.balance.netLabel}`)}
-        homeMetric={`${ui.data.tasks.filter((task) => !task.done).length} активных задач`}
+        counters={counters}
+        homeMetric={`${openTasksCount} активных задач`}
         covers={covers}
         nowMs={nowMs}
         snowEnabled={snowEnabled}
@@ -240,45 +312,61 @@ export function Root() {
         onClose={() => setArchiveOpen(false)}
       />
 
-      <div key={viewKey} class="d-view-enter">
-        {route.k === 'settings' ? (
-          <SettingsScreen
-            covers={covers}
-            money={money}
-            today={today}
-            theme={theme}
-            onChangeTheme={changeTheme}
-            snowEnabled={snowEnabled}
-            onToggleSnow={toggleSnow}
-            onBack={() => navigate('')}
-            onNotify={(m) => notify(m)}
-          />
-        ) : route.k === 'section' ? (
-          <SectionScreen
-            id={route.id}
-            today={today}
-            nowMs={nowMs}
-            ui={ui}
-            money={money}
-            covers={covers}
-            onCapture={(kind) => openCapture(kind)}
-            onNotify={(m) => notify(m)}
-            onNavigate={navigate}
-          />
-        ) : (
-          <Dashboard
-            today={today}
-            nowMs={nowMs}
-            departure={DEPARTURE}
-            money={money}
-            ui={ui}
-            covers={covers}
-            onNavigate={navigate}
-            onOpenCapture={openCapture}
-            onNotify={notify}
-          />
-        )}
-      </div>
+      <AppShell
+        active={activeNav}
+        counters={counters}
+        compactBadges={compactBadges}
+        daysToDeparture={daysToDeparture}
+        nowMs={nowMs}
+        theme={theme}
+        onToggleLightDark={toggleLightDark}
+        snowEnabled={snowEnabled}
+        onToggleSnow={toggleSnow}
+        persistence={persistence}
+        onNavigate={navigate}
+        onOpenCapture={() => openCapture('shift')}
+        onOpenArchiveFan={() => setArchiveOpen(true)}
+      >
+        <div key={viewKey} class="d-view-enter">
+          {route.k === 'settings' ? (
+            <SettingsScreen
+              covers={covers}
+              money={money}
+              today={today}
+              theme={theme}
+              onChangeTheme={changeTheme}
+              snowEnabled={snowEnabled}
+              onToggleSnow={toggleSnow}
+              onBack={() => navigate('')}
+              onNotify={(m) => notify(m)}
+            />
+          ) : route.k === 'section' ? (
+            <SectionScreen
+              id={route.id}
+              today={today}
+              nowMs={nowMs}
+              ui={ui}
+              money={money}
+              covers={covers}
+              onCapture={(kind) => openCapture(kind)}
+              onNotify={(m) => notify(m)}
+              onNavigate={navigate}
+            />
+          ) : (
+            <Dashboard
+              today={today}
+              nowMs={nowMs}
+              departure={DEPARTURE}
+              money={money}
+              ui={ui}
+              covers={covers}
+              onNavigate={navigate}
+              onOpenCapture={openCapture}
+              onNotify={notify}
+            />
+          )}
+        </div>
+      </AppShell>
 
 
       {capture !== null ? (
@@ -294,46 +382,45 @@ export function Root() {
         />
       ) : null}
 
-      {swNeedRefresh ? (
-        <div class="d-sw-bar" role="status" aria-live="polite">
-          <span>Доступна новая версия</span>
-          <span class="d-sw-bar__sep" aria-hidden="true">·</span>
-          <button
-            type="button"
-            class="d-toast__undo"
-            onClick={() => void applySwUpdate()}
-          >
-            Обновить
-          </button>
-          <button
-            type="button"
-            class="d-sw-bar__close"
-            aria-label="Скрыть уведомление об обновлении"
-            onClick={() => dismissSwUpdate()}
-          >
-            ×
-          </button>
-        </div>
-      ) : null}
-
-      {toast !== null ? (
-        <div class="d-toast" role="status">
-          <span>{toast.message}</span>
-          {toast.undo !== undefined ? (
-            <button
-              type="button"
-              class="d-toast__undo"
-              onClick={() => {
-                const fn = toast.undo;
-                setToast(null);
-                window.clearTimeout(toastTimer.current);
-                fn?.();
-              }}
-            >
-              Отменить
-            </button>
+      {(!persistence.ok && persistence.error !== null) || swNeedRefresh || toast !== null ? (
+        <ToastViewport>
+          {!persistence.ok && persistence.error !== null ? (
+            <Toast
+              tone="danger"
+              role="alert"
+              message={persistence.error}
+              dismissLabel="Скрыть ошибку сохранения"
+              onDismiss={() => clearPersistenceError()}
+            />
           ) : null}
-        </div>
+          {swNeedRefresh ? (
+            <Toast
+              tone="positive"
+              message="Доступна новая версия приложения"
+              actionLabel="Обновить"
+              onAction={() => void applySwUpdate()}
+              dismissLabel="Скрыть уведомление об обновлении"
+              onDismiss={() => dismissSwUpdate()}
+            />
+          ) : null}
+          {toast !== null ? (
+            <Toast
+              tone="neutral"
+              message={toast.message}
+              actionLabel={toast.undo !== undefined ? 'Отменить' : undefined}
+              onAction={
+                toast.undo !== undefined
+                  ? () => {
+                      const fn = toast.undo;
+                      setToast(null);
+                      window.clearTimeout(toastTimer.current);
+                      fn?.();
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
+        </ToastViewport>
       ) : null}
     </div>
   );

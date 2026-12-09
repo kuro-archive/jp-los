@@ -1,9 +1,9 @@
 import { commitChange, commitMovement, touch } from './db';
 import { deviceId } from './live';
 import { localTimeZone, nowIso } from '../domain/time';
-import { assertMinor, roundDivHalfAway } from '../domain/money';
+import { assertMinor, roundDivHalfAway, toBaseMinor } from '../domain/money';
 import { accountBalances, rateMicroFor } from '../domain/selectors';
-import { normalizeState } from './schema';
+import { normalizeState, parseJsonWithLimit } from './schema';
 import {
   CATEGORY_TITLES,
   type Account,
@@ -251,6 +251,8 @@ export async function payScheduledDebt(
 export interface TransferSavingsInput {
   amtRubMinor: number;
   toJpy?: number | null;
+  /** Явный курс RUB за 1 JPY × 10⁶ (если не задан, берётся актуальный курс из state.meta). */
+  rateMicro?: number | null;
   day: DayKey;
   note?: string;
 }
@@ -264,12 +266,28 @@ export async function addSavingsTransfer(
   const by = deviceId();
   const now = nowIso();
   const id = newId('mov');
-  const rateMicro = rateMicroFor(state.meta, 'JPY') ?? 640_000;
-  // amtRubMinor копеек → иен: jpy = round(amtRubMinor * 10^4 / rateMicro)
-  const calcJpy = Number(
-    roundDivHalfAway(BigInt(input.amtRubMinor) * 10_000n, BigInt(rateMicro)),
-  );
-  const jpy = input.toJpy && input.toJpy > 0 ? Math.round(input.toJpy) : Math.max(1, calcJpy);
+
+  let jpy: number;
+  if (input.toJpy !== undefined && input.toJpy !== null) {
+    const rounded = Math.round(input.toJpy);
+    checkAmount(rounded);
+    jpy = rounded;
+  } else {
+    const rateMicro = input.rateMicro ?? rateMicroFor(state.meta, 'JPY');
+    if (rateMicro === null || !Number.isSafeInteger(rateMicro) || rateMicro <= 0) {
+      throw new Error(
+        'Не задан курс JPY → RUB. Укажите актуальный курс иены или введите сумму зачисления в ¥ вручную.',
+      );
+    }
+    // amtRubMinor копеек → иен: jpy = round(amtRubMinor * 10^4 / rateMicro)
+    const calcJpy = Number(
+      roundDivHalfAway(BigInt(input.amtRubMinor) * 10_000n, BigInt(rateMicro)),
+    );
+    if (!Number.isSafeInteger(calcJpy) || calcJpy <= 0) {
+      throw new Error('Сумма перевода слишком мала для зачисления в ¥ по текущему курсу');
+    }
+    jpy = calcJpy;
+  }
 
   const movement: Movement = {
     id,
@@ -360,7 +378,14 @@ export async function addExpense(state: AppState, input: ExpenseInput): Promise<
 /** Сверка баланса счёта с фактическим значением через корректирующее движение (correction). */
 export async function reconcileAccount(
   state: AppState,
-  input: { accountId: RecordId; targetMinor: number; day: DayKey; note?: string },
+  input: {
+    accountId: RecordId;
+    targetMinor: number;
+    day: DayKey;
+    note?: string;
+    /** Явный курс валюты счёта к RUB × 10⁶ (если не задан, берётся из state.meta). */
+    rateMicro?: number | null;
+  },
 ): Promise<number> {
   assertMinor(input.targetMinor, 'целевой баланс');
   const acc = account(state, input.accountId);
@@ -371,11 +396,22 @@ export async function reconcileAccount(
   const by = deviceId();
   const now = nowIso();
   const id = newId('mov');
-  const rate = rateMicroFor(state.meta, acc.cur) ?? RUB_RATE;
-  const baseAmt =
-    acc.cur === 'RUB'
-      ? delta
-      : Number(roundDivHalfAway(BigInt(delta) * BigInt(rate) * 100n, 1_000_000n));
+
+  let rate: number;
+  let baseAmt: number;
+  if (acc.cur === 'RUB') {
+    rate = RUB_RATE;
+    baseAmt = delta;
+  } else {
+    const resolvedRate = input.rateMicro ?? rateMicroFor(state.meta, acc.cur);
+    if (resolvedRate === null || !Number.isSafeInteger(resolvedRate) || resolvedRate <= 0) {
+      throw new Error(
+        `Не задан курс ${acc.cur} → RUB для сверки счёта «${acc.name}». Сначала укажите актуальный курс.`,
+      );
+    }
+    rate = resolvedRate;
+    baseAmt = toBaseMinor(delta, acc.cur, rate);
+  }
 
   const movement: Movement = {
     id,
@@ -421,6 +457,75 @@ export interface UpdateMovementInput {
   toAmt?: number | null;
 }
 
+/**
+ * Чистый расчёт обновлённой операции:
+ * - пересчитывает `baseAmt` для валютных операций по сохранённому историческому `rateMicro`;
+ * - для переводов поддерживает консистентность обеих сторон двойной записи (RUB→RUB и RUB→JPY).
+ */
+export function computeUpdatedMovement(
+  state: AppState,
+  prev: Movement,
+  input: UpdateMovementInput,
+  by: string,
+): Movement {
+  const amt = input.amtMinor ?? prev.amt;
+  if (prev.kind === 'correction') assertMinor(amt, 'сумма');
+  else checkAmount(amt);
+
+  let rateMicro = prev.rateMicro;
+  let baseAmt: number;
+  if (prev.cur === 'RUB') {
+    baseAmt = amt;
+    rateMicro = prev.rateMicro ?? RUB_RATE;
+  } else {
+    const effectiveRate = prev.rateMicro ?? rateMicroFor(state.meta, prev.cur);
+    if (effectiveRate === null || !Number.isSafeInteger(effectiveRate) || effectiveRate <= 0) {
+      throw new Error(`Нет курса ${prev.cur} → RUB для пересчёта операции`);
+    }
+    rateMicro = effectiveRate;
+    baseAmt = toBaseMinor(amt, prev.cur, effectiveRate);
+  }
+
+  let toAmt: number | null;
+  if (prev.kind !== 'transfer') {
+    toAmt = null;
+  } else {
+    const toAcc = prev.toAccountId ? state.accounts[prev.toAccountId] : undefined;
+    const isCrossCurrency = toAcc !== undefined && toAcc.cur !== prev.cur;
+    if (input.toAmt !== undefined) {
+      if (input.toAmt !== null) checkAmount(input.toAmt);
+      if (isCrossCurrency && input.toAmt === null) {
+        throw new Error('Для валютного перевода нужно указать сумму зачисления');
+      }
+      toAmt = input.toAmt ?? amt;
+    } else if (!isCrossCurrency) {
+      toAmt = amt;
+    } else if (amt === prev.amt) {
+      toAmt = prev.toAmt;
+    } else if (prev.amt > 0 && prev.toAmt !== null && prev.toAmt > 0) {
+      // Сохраняем исходный кросс-курс перевода: toAmt' = round(amt' * prev.toAmt / prev.amt)
+      const scaled = Number(roundDivHalfAway(BigInt(amt) * BigInt(prev.toAmt), BigInt(prev.amt)));
+      if (!Number.isSafeInteger(scaled) || scaled <= 0) {
+        throw new Error('Не удалось пересчитать сумму зачисления: укажите её явно');
+      }
+      toAmt = scaled;
+    } else {
+      throw new Error('Для изменения валютного перевода укажите сумму зачисления явно');
+    }
+  }
+
+  return {
+    ...touch(prev, by),
+    amt,
+    baseAmt,
+    rateMicro,
+    day: input.day ?? prev.day,
+    note: input.note !== undefined ? input.note.trim() : prev.note,
+    category: input.category ?? prev.category,
+    toAmt,
+  };
+}
+
 /** Редактирование существующей операции в журнале. */
 export async function updateMovement(
   state: AppState,
@@ -429,23 +534,7 @@ export async function updateMovement(
   const prev = state.movements[input.id];
   if (!prev || prev.del) throw new Error('Операция не найдена');
   const by = deviceId();
-  const amt = input.amtMinor ?? prev.amt;
-  if (prev.kind !== 'correction') checkAmount(amt);
-
-  const next: Movement = {
-    ...touch(prev, by),
-    amt,
-    baseAmt: prev.cur === 'RUB' ? amt : prev.baseAmt,
-    day: input.day ?? prev.day,
-    note: input.note !== undefined ? input.note.trim() : prev.note,
-    category: input.category ?? prev.category,
-    toAmt:
-      input.toAmt !== undefined
-        ? input.toAmt
-        : prev.toAccountId === DEBT
-          ? amt
-          : prev.toAmt,
-  };
+  const next = computeUpdatedMovement(state, prev, input, by);
 
   const touched: Account[] = [touch(account(state, prev.accountId), by)];
   if (prev.toAccountId && state.accounts[prev.toAccountId]) {
@@ -482,5 +571,5 @@ export function downloadBackup(state: AppState, today: DayKey): void {
  * Разбирает файл копии (поддерживает схему 1 и схему 2 с полным набором docs).
  */
 export function parseBackup(text: string): AppState {
-  return normalizeState(JSON.parse(text) as unknown, 'Файл копии');
+  return normalizeState(parseJsonWithLimit(text, 'Файл копии'), 'Файл копии');
 }

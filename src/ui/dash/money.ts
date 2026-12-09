@@ -6,10 +6,12 @@ import {
   CATEGORY_TITLES,
   type AppState,
   type CategoryId,
+  type Currency,
   type DayKey,
   type Movement,
   type RecordId,
 } from '../../domain/types';
+import { commitChange } from '../../store/db';
 import {
   addExpense,
   addIncome,
@@ -31,7 +33,6 @@ import {
   deviceId,
   getState,
   patchMeta,
-  putDocs,
   reload as reloadLive,
   useLiveState,
   write,
@@ -63,7 +64,13 @@ export interface MoneyLive extends MoneyPort {
   readonly setMonthlyLimit: (limitText: string) => Promise<CaptureResult>;
   readonly editMovement: (
     id: RecordId,
-    patch: { amountText: string; day: Ymd; note: string; category?: CategoryId },
+    patch: {
+      amountText: string;
+      toAmountText?: string;
+      day: Ymd;
+      note: string;
+      category?: CategoryId;
+    },
   ) => Promise<CaptureResult>;
   readonly deleteMovement: (id: RecordId) => Promise<void>;
 }
@@ -188,7 +195,7 @@ export function buildMoneyView(state: AppState, today: Ymd): MoneyView {
   const stat = shiftStat(state);
   const limit = limitStatus(state, today.slice(0, 7));
   const balances = accountBalances(state);
-  const jpyRateMicro = rateMicroFor(state.meta, 'JPY') ?? 640_000;
+  const jpyRateMicro = rateMicroFor(state.meta, 'JPY') ?? 0;
 
   const savingsAccount = Object.values(state.accounts).find((a) => !a.del && a.kind === 'savings');
   const savingsJpy =
@@ -283,12 +290,12 @@ export function buildMoneyView(state: AppState, today: Ymd): MoneyView {
 
 const fail = (message: string): CaptureResult => ({ ok: false, message });
 
-function parseSignedRubMinor(input: string): number | null {
+function parseSignedMinor(input: string, cur: Currency): number | null {
   const clean = input.trim();
   if (clean === '') return null;
   const neg = clean.startsWith('-') || clean.startsWith(MINUS);
   const unsigned = clean.replace(/^[-−+]\s*/, '');
-  const minor = parseMinor(unsigned, 'RUB');
+  const minor = parseMinor(unsigned, cur);
   if (minor === null) return null;
   return neg ? -minor : minor;
 }
@@ -347,7 +354,7 @@ export function useMoney(today: Ymd): MoneyLive {
                 return { ...d, amtMinor: rem };
               });
               const diff = computeUiDiff(cur, 'debts', updatedDebts, deviceId());
-              if (diff.length > 0) await putDocs(diff);
+              if (diff.length > 0) await commitChange({ docs: diff });
             }
             message = `Платёж по долгу ${formatMoney(amtMinor, 'RUB')} записан`;
             break;
@@ -390,14 +397,12 @@ export function useMoney(today: Ymd): MoneyLive {
         await write(async (cur) => {
           const acc = cur.accounts[accountId];
           if (!acc) throw new Error('Счёт не найден');
-          let targetMinor: number | null;
-          if (acc.cur === 'JPY') {
-            targetMinor = parseMinor(targetText.replace(/^[-−+]\s*/, ''), 'JPY');
-          } else {
-            targetMinor = parseSignedRubMinor(targetText);
-          }
-          if (targetMinor === null) throw new Error('Введите корректную сумму');
-          if (acc.kind === 'liability') targetMinor = -Math.abs(targetMinor);
+          const targetMinorRaw =
+            acc.cur === 'JPY'
+              ? parseMinor(targetText.replace(/^[-−+]\s*/, ''), 'JPY')
+              : parseSignedMinor(targetText, acc.cur);
+          if (targetMinorRaw === null) throw new Error('Введите корректную сумму');
+          const targetMinor = acc.kind === 'liability' ? -Math.abs(targetMinorRaw) : targetMinorRaw;
           const delta = await reconcileAccount(cur, { accountId, targetMinor, day });
           // При ручной сверке долга синхронизируем также график платежей, если сумма отличается
           if (acc.kind === 'liability') {
@@ -437,7 +442,7 @@ export function useMoney(today: Ymd): MoneyLive {
                 });
               }
               const diffDocs = computeUiDiff(cur, 'debts', nextDebts, deviceId());
-              if (diffDocs.length > 0) await putDocs(diffDocs);
+              if (diffDocs.length > 0) await commitChange({ docs: diffDocs });
               msg = `Остаток долга сверен: ${formatMoney(desiredDebtMinor, 'RUB')}`;
             } else if (delta !== 0) {
               msg = `Сверка выполнена (${formatMoney(delta, acc.cur, { sign: true })})`;
@@ -487,21 +492,35 @@ export function useMoney(today: Ymd): MoneyLive {
     if (rateMicro === null || rateMicro <= 0) {
       return fail('Введите курс ₽ за 1 ¥ (например 0,64 или 0,75).');
     }
-    await patchMeta({ rates: [{ cur: 'JPY', asOf: day, rateMicro }] });
-    return { ok: true, message: `Курс обновлён: ${(rateMicro / 1_000_000).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} ₽/¥` };
+    try {
+      await patchMeta({ rates: [{ cur: 'JPY', asOf: day, rateMicro }] });
+      return { ok: true, message: `Курс обновлён: ${(rateMicro / 1_000_000).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} ₽/¥` };
+    } catch (e: unknown) {
+      return fail(`Не удалось сохранить курс: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }, []);
 
   const setMonthlyLimit = useCallback(async (limitText: string): Promise<CaptureResult> => {
     const minor = parseMinor(limitText, 'RUB');
     if (minor === null || minor <= 0) return fail('Введите лимит месяца больше 0 ₽.');
-    await patchMeta({ monthlyExpenseLimit: minor });
-    return { ok: true, message: `Лимит месяца: ${formatMoney(minor, 'RUB')}` };
+    try {
+      await patchMeta({ monthlyExpenseLimit: minor });
+      return { ok: true, message: `Лимит месяца: ${formatMoney(minor, 'RUB')}` };
+    } catch (e: unknown) {
+      return fail(`Не удалось сохранить лимит: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }, []);
 
   const editMovement = useCallback(
     async (
       id: RecordId,
-      patch: { amountText: string; day: Ymd; note: string; category?: CategoryId },
+      patch: {
+        amountText: string;
+        toAmountText?: string;
+        day: Ymd;
+        note: string;
+        category?: CategoryId;
+      },
     ): Promise<CaptureResult> => {
       const day = toDayKey(patch.day);
       if (day === null) return fail('Неверная дата.');
@@ -511,14 +530,29 @@ export function useMoney(today: Ymd): MoneyLive {
           if (!mv) throw new Error('Запись не найдена');
           const amtMinor =
             mv.kind === 'correction'
-              ? parseSignedRubMinor(patch.amountText)
+              ? parseSignedMinor(patch.amountText, mv.cur)
               : parseMinor(patch.amountText, mv.cur);
           if (amtMinor === null || (mv.kind !== 'correction' && amtMinor <= 0)) {
             throw new Error('Сумма некорректна');
           }
+          let toAmt: number | undefined;
+          if (patch.toAmountText !== undefined && mv.kind === 'transfer' && mv.toAccountId) {
+            const toAcc = cur.accounts[mv.toAccountId];
+            if (toAcc && toAcc.cur !== mv.cur) {
+              const trimmed = patch.toAmountText.trim();
+              if (trimmed !== '') {
+                const parsedTo = parseMinor(trimmed, toAcc.cur);
+                if (parsedTo === null || parsedTo <= 0) {
+                  throw new Error(`Сумма зачисления (${toAcc.cur}) некорректна`);
+                }
+                toAmt = parsedTo;
+              }
+            }
+          }
           await updateMovement(cur, {
             id,
             amtMinor,
+            ...(toAmt !== undefined ? { toAmt } : {}),
             day,
             note: patch.note,
             category: patch.category,

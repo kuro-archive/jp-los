@@ -443,9 +443,9 @@ export function importJpCards(set: Setter, rawText: string): number {
   return added;
 }
 
-export type SrsGrade = 'again' | 'good' | 'easy';
+export type SrsGrade = 'again' | 'hard' | 'good' | 'easy';
 
-/** Оценка SRS с точным расписанием `nextReviewAt`: Повтор → сегодня (+0д), Хорошо → +3д, Легко → +7д. */
+/** Оценка SRS с точным расписанием `nextReviewAt`: Снова (+0д), Трудно (+1д), Хорошо (+3д), Легко (+7д). */
 export function gradeCardSrs(
   set: Setter,
   id: string,
@@ -454,7 +454,7 @@ export function gradeCardSrs(
   habitItems?: readonly HabitItem[],
 ): void {
   let answeredDeck: DeckId | null = null;
-  const days = grade === 'again' ? 0 : grade === 'good' ? 3 : 7;
+  const days = grade === 'again' ? 0 : grade === 'hard' ? 1 : grade === 'good' ? 3 : 7;
   const known = grade !== 'again';
   set('cards', (prev) =>
     prev.map((c) => {
@@ -462,7 +462,13 @@ export function gradeCardSrs(
       answeredDeck = c.deck;
       const prevBox = c.box ?? 0;
       const nextBox =
-        grade === 'again' ? 0 : grade === 'easy' ? Math.min(5, prevBox + 2) : Math.min(5, prevBox + 1);
+        grade === 'again'
+          ? 0
+          : grade === 'hard'
+            ? Math.min(5, Math.max(1, prevBox))
+            : grade === 'easy'
+              ? Math.min(5, prevBox + 2)
+              : Math.min(5, prevBox + 1);
       const nextDate = addDays(today, days);
       return {
         ...c,

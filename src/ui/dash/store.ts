@@ -14,9 +14,16 @@ function db(): Promise<IDBPDatabase<UiDb>> {
         database.createObjectStore('kv');
         database.createObjectStore('covers');
       },
+    }).catch((err: unknown) => {
+      dbPromise = null;
+      throw err;
     });
   }
   return dbPromise;
+}
+
+export function resetUiDbCache(): void {
+  dbPromise = null;
 }
 
 export async function kvGet(key: string): Promise<unknown> {
