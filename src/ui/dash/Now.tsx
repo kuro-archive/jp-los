@@ -3,6 +3,7 @@ import { lowEnergyActions } from '../../data/plan';
 import { CardTitle } from './CardTitle';
 import { openTasksSorted, type Budget, type UiApi } from './data';
 import { formatShort } from './dates';
+import { formatTimerMmSs } from './focusTimer';
 import type { DeadlineRow, Ymd } from './model';
 import { addFocus, addTaskReturningId, patchNow, startNowTimer, toggleTask } from './ops';
 
@@ -21,13 +22,6 @@ const BUDGETS: readonly BudgetDef[] = [
 const SHORT_MIN = 25;
 const LONG_MIN = 45;
 const MINUTE = 60_000;
-
-const pad2 = (n: number): string => String(n).padStart(2, '0');
-
-function mmss(ms: number): string {
-  const total = Math.ceil(Math.max(0, ms) / 1000);
-  return `${pad2(Math.floor(total / 60))}:${pad2(total % 60)}`;
-}
 
 interface FocusSuggestion {
   readonly key: string;
@@ -52,6 +46,11 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
   const [mode, setMode] = useState<'focus' | 'jp' | 'net'>(() => timer?.mode ?? 'jp');
   const [lowEnergy, setLowEnergy] = useState(false);
   const [microOffset, setMicroOffset] = useState(0);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported',
+  );
 
   useEffect(() => {
     if (timer === null) return undefined;
@@ -61,12 +60,15 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
     return () => window.clearInterval(id);
   }, [timer]);
 
-  useEffect(() => {
-    if (timer !== null && tick >= timer.endsAt) {
-      addFocus(set, today, Math.round(timer.totalMs / MINUTE), timer.mode ?? 'focus', data.habitItems);
-      patchNow(set, { timer: null });
-    }
-  }, [tick, timer, set, today]);
+  const requestBgNotification = (): void => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    void Notification.requestPermission()
+      .then((perm) => {
+        setNotifPerm(perm);
+        if (perm === 'granted') onNotify?.('Фоновые уведомления таймера включены');
+      })
+      .catch(() => undefined);
+  };
 
   const open = openTasksSorted(data.tasks);
   const main = open.find((t) => t.id === now.pinned) ?? open[0] ?? null;
@@ -302,12 +304,26 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
             class={timer !== null ? 'd-timer__time d-num is-active' : 'd-timer__time d-num'}
             role="timer"
           >
-            {mmss(timer !== null ? timer.endsAt - tick : (mode === 'jp' ? LONG_MIN : SHORT_MIN) * MINUTE)}
+            {formatTimerMmSs(
+              timer !== null ? timer.endsAt - tick : (mode === 'jp' ? LONG_MIN : SHORT_MIN) * MINUTE,
+            )}
           </span>
           {timer !== null ? (
-            <button type="button" class="d-btn d-btn--sm" onClick={stop}>
-              Стоп
-            </button>
+            <>
+              {notifPerm === 'default' ? (
+                <button
+                  type="button"
+                  class="d-link-btn"
+                  title="Прислать системное уведомление по окончании, когда вкладка в фоне"
+                  onClick={requestBgNotification}
+                >
+                  Уведомить в фоне
+                </button>
+              ) : null}
+              <button type="button" class="d-btn d-btn--sm" onClick={stop}>
+                Стоп
+              </button>
+            </>
           ) : (
             <>
               <button type="button" class="d-btn d-btn--sm" onClick={() => start(SHORT_MIN)}>

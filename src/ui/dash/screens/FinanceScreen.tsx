@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'preact/hooks';
 import { bnplItems } from '../../../data/finance';
 import { formatMoney, parseMinor } from '../../../domain/money';
+import { accountBalances } from '../../../domain/selectors';
 import {
   CATEGORY_TITLES,
   EXPENSE_CATEGORIES,
   type ExpenseCategoryId,
   type Movement,
 } from '../../../domain/types';
+import { getState } from '../../../store/live';
 import { CardTitle } from '../CardTitle';
 import { FinanceTrajectoryChart } from '../charts';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
@@ -16,6 +18,11 @@ import { formatShort } from '../dates';
 import { IconEdit } from '../icons';
 import type { CaptureCategory, Ymd } from '../model';
 import { signedMovement, titleOfMovement, type MoneyLive } from '../money';
+import {
+  computeCoeKpiPaceHint,
+  filterMovementsLog,
+  type MovementFilterKind,
+} from '../paceHint';
 import { CategorySplitBar, ProgressRing, type SplitSegment } from '../widgets';
 import {
   addDebtScheduleItem,
@@ -25,6 +32,7 @@ import {
   removeWish,
   sortDebtsByDue,
   toggleBnplLock,
+  toggleMilestone,
   updateDebtScheduleItem,
 } from '../ops';
 
@@ -46,7 +54,7 @@ export interface FinanceScreenProps {
   readonly nowMs: number;
   readonly money: MoneyLive;
   readonly ui: UiApi;
-  readonly onNotify: (msg: string) => void;
+  readonly onNotify: (msg: string, action?: () => void, actionLabel?: string) => void;
 }
 
 export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScreenProps) {
@@ -92,9 +100,27 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
   const [editDebtDue, setEditDebtDue] = useState<Ymd>(today);
   const [editDebtAmt, setEditDebtAmt] = useState('');
 
-  // Карантин 72ч
+  // Карантин 72ч и поиск по журналу операций
   const [wishText, setWishText] = useState('');
   const [wishPrice, setWishPrice] = useState('');
+  const [logQuery, setLogQuery] = useState('');
+  const [logFilter, setLogFilter] = useState<MovementFilterKind>('all');
+
+  const m1Open = useMemo(
+    () => data.milestones.some((m) => m.id === 'm1' && !m.done),
+    [data.milestones],
+  );
+  const m2Open = useMemo(
+    () => data.milestones.some((m) => m.id === 'm2' && !m.done),
+    [data.milestones],
+  );
+
+  const isLiveDebtCleared = (): boolean => {
+    const st = getState();
+    if (!st) return false;
+    const debtSigned = accountBalances(st).get('acc_debt') ?? 0;
+    return debtSigned >= 0;
+  };
 
   const pickTab = (next: OpTab): void => {
     setTab(next);
@@ -156,7 +182,15 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
         });
       }
       if (res.ok) {
-        onNotify(res.message);
+        if (tab === 'transfer' && transferDest === 'debt' && m2Open && isLiveDebtCleared()) {
+          onNotify(
+            `${res.message} · Долг 0 ₽!`,
+            () => toggleMilestone(set, 'm2', today),
+            'Закрыть веху m2 ✓',
+          );
+        } else {
+          onNotify(res.message);
+        }
         if (tab !== 'shift') setAmount('');
         setToJpy('');
         setNote('');
@@ -178,7 +212,15 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
           ? 'acc_copilka'
           : 'acc_debt';
     const res = await money.reconcile(accId, reconcileVal, today);
-    onNotify(res.message);
+    if (res.ok && reconcileOpen === 'debt' && m2Open && isLiveDebtCleared()) {
+      onNotify(
+        `${res.message} · Долг 0 ₽!`,
+        () => toggleMilestone(set, 'm2', today),
+        'Закрыть веху m2 ✓',
+      );
+    } else {
+      onNotify(res.message);
+    }
     if (res.ok) {
       setReconcileOpen(null);
       setReconcileVal('');
@@ -285,6 +327,15 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
 
   const handlePayDebt = async (d: DebtItem): Promise<void> => {
     const res = await money.payDebt(d, today);
+    const remainingUnpaid = data.debts.filter((item) => !item.paid && item.id !== d.id).length;
+    if (res.ok && m2Open && (remainingUnpaid === 0 || isLiveDebtCleared())) {
+      onNotify(
+        `${res.message} · Долг Т-Банка закрыт!`,
+        () => toggleMilestone(set, 'm2', today),
+        'Закрыть веху m2 ✓',
+      );
+      return;
+    }
     onNotify(res.message);
   };
 
@@ -394,6 +445,33 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
   const avgShiftLabel = formatMoney(lastShift.avgShiftMinor ?? 500_000, 'RUB');
   const avgHourlyLabel = formatMoney(lastShift.avgHourlyMinor ?? 41_667, 'RUB');
 
+  const coePaceHint = useMemo(
+    () =>
+      computeCoeKpiPaceHint({
+        today,
+        savingsJpy: balance.savingsJpy,
+        debtMinor: balance.debtMinor,
+        debts: data.debts,
+        movements: money.state?.movements ?? {},
+        simMonthlySaveRub: data.sim.monthlySaveRub,
+        fxRate: unifiedFx,
+      }),
+    [
+      today,
+      balance.savingsJpy,
+      balance.debtMinor,
+      data.debts,
+      money.state?.movements,
+      data.sim.monthlySaveRub,
+      unifiedFx,
+    ],
+  );
+
+  const filteredLog = useMemo(
+    () => filterMovementsLog(allMovements, logFilter, logQuery),
+    [allMovements, logFilter, logQuery],
+  );
+
   return (
     <div class="d-stack">
       {/* Верхняя сводка: 4 KPI-карточки */}
@@ -437,7 +515,7 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
             <div class="d-kpi__ring-info">
               <div class="d-kpi__val d-num is-acc">{balance.savingsLabel}</div>
               <div class="d-kpi__sub d-num">
-                ≈ {balance.savingsRubLabel} · цель CoE ¥2M
+                ≈ {balance.savingsRubLabel} · {coePaceHint}
               </div>
             </div>
             <ProgressRing
@@ -794,8 +872,59 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
             {allMovements.length === 0 ? (
               <p class="d-empty">Операций пока нет.</p>
             ) : (
+              <>
+                <input
+                  class="d-input d-input--compact"
+                  type="search"
+                  placeholder="Поиск по журналу (сумма, заметка, категория, дата)…"
+                  value={logQuery}
+                  onInput={(e) => setLogQuery(e.currentTarget.value)}
+                />
+                <div class="d-cats d-mt-6 d-mb-8" role="group" aria-label="Фильтр операций">
+                  {(
+                    [
+                      { id: 'all', label: 'Все' },
+                      { id: 'in', label: 'Доходы / Смены' },
+                      { id: 'out', label: 'Расходы' },
+                      { id: 'transfer', label: 'Копилка / Долг' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      type="button"
+                      key={f.id}
+                      class={logFilter === f.id ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+                      aria-pressed={logFilter === f.id}
+                      onClick={() => setLogFilter(f.id)}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                {filteredLog.isFiltered ? (
+                  <div class="d-filter-note">
+                    <span class="d-num">
+                      Найдено: {filteredLog.items.length} из {allMovements.length}
+                      {filteredLog.summaryLabel !== '' ? ` · ${filteredLog.summaryLabel}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      class="d-link-btn"
+                      onClick={() => {
+                        setLogQuery('');
+                        setLogFilter('all');
+                      }}
+                    >
+                      Сбросить
+                    </button>
+                  </div>
+                ) : null}
+
+                {filteredLog.items.length === 0 ? (
+                  <p class="d-empty">По выбранному фильтру операций не найдено.</p>
+                ) : (
               <ul class="d-list d-scroll-list">
-                {allMovements.map((mv) => (
+                {filteredLog.items.map((mv) => (
                   <li key={mv.id} class="d-log-item">
                     {editId === mv.id ? (
                       <form class="d-log-edit" onSubmit={saveEditMov}>
@@ -888,6 +1017,8 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
                   </li>
                 ))}
               </ul>
+                )}
+              </>
             )}
           </section>
 
@@ -913,7 +1044,19 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
                         type="checkbox"
                         class="d-checkbox"
                         checked={checked}
-                        onChange={() => toggleBnplLock(set, lock.id)}
+                        onChange={() => {
+                          const nextCount = checked
+                            ? data.bnplLocks.length - 1
+                            : data.bnplLocks.length + 1;
+                          toggleBnplLock(set, lock.id);
+                          if (!checked && nextCount >= bnplItems.length && m1Open) {
+                            onNotify(
+                              'Все 5 замков безопасности включены',
+                              () => toggleMilestone(set, 'm1', today),
+                              'Закрыть веху m1 ✓',
+                            );
+                          }
+                        }}
                       />
                       <span class="d-task__text">
                         <span class="d-task__label">{lock.title}</span>
@@ -924,6 +1067,20 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
                 );
               })}
             </ul>
+            {data.bnplLocks.length >= bnplItems.length && m1Open ? (
+              <div class="d-mt-10">
+                <button
+                  type="button"
+                  class="d-link-btn d-link-btn--mint"
+                  onClick={() => {
+                    toggleMilestone(set, 'm1', today);
+                    onNotify('Веха 01 «Самозапрет + замки Т-Банка» отмечена закрытой ✓');
+                  }}
+                >
+                  ✓ Все замки включены — отметить веху 01 в плане
+                </button>
+              </div>
+            ) : null}
           </section>
         </div>
 
@@ -938,6 +1095,20 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
             <div class="d-thin-bar d-mb-10" aria-hidden="true">
               <span class="d-thin-bar__fill is-done" style={{ width: `${debtsPct}%` }} />
             </div>
+            {money.connected && balance.debtMinor <= 0 && m2Open ? (
+              <div class="d-mb-8">
+                <button
+                  type="button"
+                  class="d-link-btn d-link-btn--mint"
+                  onClick={() => {
+                    toggleMilestone(set, 'm2', today);
+                    onNotify('Веха 02 «Долг Т-Банк = 0 ₽» отмечена закрытой ✓');
+                  }}
+                >
+                  ✓ Долг закрыт в 0 ₽ — отметить веху 02 в плане
+                </button>
+              </div>
+            ) : null}
             <p class="d-empty">
               Остаток долга автоматически равен сумме неоплаченных платежей графика. Кнопка «Оплачено» списывает сумму с Общего счёта и отмечает платёж в календаре.
             </p>

@@ -1,17 +1,31 @@
 import { useMemo } from 'preact/hooks';
 import type { CoversApi } from './covers';
 import { projectStepsCount, totalJpHours, type UiApi } from './data';
+import { createLazy } from './lazy';
 import type { CaptureKind, SectionId, Ymd } from './model';
 import type { MoneyLive } from './money';
 import { hideBrokenImage } from './photos';
 import { SECTION_META } from './sections';
 import { ProgressRing } from './widgets';
-import { ArchiveScreen } from './screens/ArchiveScreen';
-import { DotnetScreen } from './screens/DotnetScreen';
-import { FinanceScreen } from './screens/FinanceScreen';
-import { JapaneseScreen } from './screens/JapaneseScreen';
-import { ProjectsScreen } from './screens/ProjectsScreen';
-import { StudyScreen } from './screens/StudyScreen';
+
+const ArchiveScreen = createLazy(() =>
+  import('./screens/ArchiveScreen').then((m) => m.ArchiveScreen),
+);
+const DotnetScreen = createLazy(() =>
+  import('./screens/DotnetScreen').then((m) => m.DotnetScreen),
+);
+const FinanceScreen = createLazy(() =>
+  import('./screens/FinanceScreen').then((m) => m.FinanceScreen),
+);
+const JapaneseScreen = createLazy(() =>
+  import('./screens/JapaneseScreen').then((m) => m.JapaneseScreen),
+);
+const ProjectsScreen = createLazy(() =>
+  import('./screens/ProjectsScreen').then((m) => m.ProjectsScreen),
+);
+const StudyScreen = createLazy(() =>
+  import('./screens/StudyScreen').then((m) => m.StudyScreen),
+);
 
 export interface SectionScreenProps {
   readonly id: SectionId;
@@ -21,7 +35,7 @@ export interface SectionScreenProps {
   readonly money: MoneyLive;
   readonly covers: CoversApi;
   readonly onCapture: (kind: CaptureKind) => void;
-  readonly onNotify: (message: string) => void;
+  readonly onNotify: (message: string, action?: () => void, actionLabel?: string) => void;
   readonly onNavigate: (path: string) => void;
 }
 

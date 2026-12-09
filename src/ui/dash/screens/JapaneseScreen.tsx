@@ -12,6 +12,7 @@ import {
 import { IconEdit, IconLock, IconSpeaker } from '../icons';
 import { computeJpStageLocks } from '../locks';
 import type { Ymd } from '../model';
+import { computeJpKpiPaceHint } from '../paceHint';
 import { ActivityHeatmap, CategorySplitBar, type HeatmapEntry, type SplitSegment } from '../widgets';
 import {
   addCard,
@@ -278,7 +279,13 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
             <span class="d-kpi__tag d-num">{pace14.activeDays}/14 дн.</span>
           </div>
           <div class="d-kpi__val d-num is-pos">{pace14.hours14} ч</div>
-          <div class="d-kpi__sub d-num">~{pace14.avgMinsPerDay} мин/день в среднем</div>
+          <div class="d-kpi__sub d-num">
+            {computeJpKpiPaceHint({
+              today,
+              totalHours: totalHrs,
+              avgMinsPerDay14: pace14.avgMinsPerDay,
+            })}
+          </div>
         </section>
 
         <section class="d-card d-kpi">

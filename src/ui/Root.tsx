@@ -5,7 +5,6 @@ import {
   usePersistenceStatus,
 } from '../store/live';
 import { startAutoSync } from '../sync/auto';
-import { App } from './App';
 import { DEPARTURE } from './config';
 import './dash/fonts';
 import './dash/dashboard.css';
@@ -13,14 +12,15 @@ import { useCovers } from './dash/covers';
 import { buildCounters, UI_MIGRATIONS, useUiData } from './dash/data';
 import { toYmd } from './dash/dates';
 import { Dashboard } from './dash/Dashboard';
+import { useFocusTimerLifecycle } from './dash/focusTimer';
 import { useClock } from './dash/hooks';
+import { createLazy } from './dash/lazy';
 import type { CaptureKind, SectionId, Ymd } from './dash/model';
 import { useMoney } from './dash/money';
 import { FolderNav, folderFor } from './dash/FolderNav';
 import { QuickCapture } from './dash/QuickCapture';
 import { SECTIONS } from './dash/sections';
 import { SectionScreen } from './dash/SectionScreen';
-import { SettingsScreen } from './dash/Settings';
 import { parseShareTargetSearch } from './dash/shareTarget';
 import { appendInbox } from './dash/ops';
 import { readSnowEnabled, Snowfall, writeSnowEnabled } from './dash/Snowfall';
@@ -31,6 +31,11 @@ import {
   initPwaUpdater,
   subscribeSwUpdate,
 } from './pwaUpdate';
+
+const ClassicApp = createLazy(() => import('./App').then((m) => m.App));
+const SettingsScreen = createLazy(() =>
+  import('./dash/Settings').then((m) => m.SettingsScreen),
+);
 
 type Route =
   | { readonly k: 'home' }
@@ -58,6 +63,7 @@ interface CaptureRequest {
 interface ToastState {
   readonly message: string;
   readonly undo?: () => void;
+  readonly actionLabel?: string;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -113,11 +119,27 @@ export function Root() {
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
-  const notify = useCallback((message: string, undo?: () => void): void => {
-    setToast(undo !== undefined ? { message, undo } : { message });
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), undo !== undefined ? 4500 : 2600);
-  }, []);
+  const notify = useCallback(
+    (message: string, undo?: () => void, actionLabel?: string): void => {
+      setToast(
+        undo !== undefined
+          ? { message, undo, ...(actionLabel !== undefined ? { actionLabel } : {}) }
+          : { message },
+      );
+      window.clearTimeout(toastTimer.current);
+      toastTimer.current = window.setTimeout(
+        () => setToast(null),
+        undo !== undefined ? 5200 : 2600,
+      );
+    },
+    [],
+  );
+
+  useFocusTimerLifecycle(
+    ui,
+    today,
+    useCallback((msg: string) => notify(msg), [notify]),
+  );
 
   // Обработка системного «Поделиться → Life OS» на Android (Web Share Target)
   useEffect(() => {
@@ -210,7 +232,7 @@ export function Root() {
     card.style.setProperty('--my', `${Math.round(event.clientY - rect.top)}px`);
   }, []);
 
-  if (route.k === 'classic') return <App />;
+  if (route.k === 'classic') return <ClassicApp />;
   if (ui === null) {
     return (
       <div class="ds">
@@ -280,7 +302,7 @@ export function Root() {
             money={money}
             covers={covers}
             onCapture={(kind) => openCapture(kind)}
-            onNotify={(m) => notify(m)}
+            onNotify={notify}
             onNavigate={navigate}
           />
         ) : (
@@ -362,7 +384,7 @@ export function Root() {
                 fn?.();
               }}
             >
-              Отменить
+              {toast.actionLabel ?? 'Отменить'}
             </button>
           ) : null}
         </div>
