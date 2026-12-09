@@ -10,7 +10,7 @@ import {
   weekDays,
   WEEKDAYS_SHORT,
 } from './dates';
-import { useMediaQuery } from './hooks';
+import { useMediaQuery, useSyncToday } from './hooks';
 import { CardTitle } from './CardTitle';
 import type { CalendarEvent, Ymd } from './model';
 
@@ -39,7 +39,7 @@ function rangeLabel(days: readonly Ymd[], view: View, anchor: Ymd): string {
 
 export function Week({ today, events, onPickDay }: WeekProps) {
   const [view, setView] = useState<View>('week');
-  const [anchor, setAnchor] = useState<Ymd>(today);
+  const [anchor, setAnchor] = useSyncToday(today);
   const narrow = useMediaQuery('(max-width: 719px)');
   const effective: View = narrow ? 'week' : view;
 

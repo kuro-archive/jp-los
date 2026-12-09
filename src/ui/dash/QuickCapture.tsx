@@ -196,14 +196,7 @@ export function QuickCapture({
         onClose();
         return;
       }
-      if (
-        event.key === 'Tab' &&
-        !event.shiftKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !event.metaKey &&
-        document.activeElement === smartRef.current
-      ) {
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 's') {
         event.preventDefault();
         setMode((prev) => {
           const next = prev === 'create' ? 'search' : 'create';
@@ -523,7 +516,7 @@ export function QuickCapture({
             >
               Найти
             </button>
-            <span class="d-muted-sm d-only-desktop">Tab / ?</span>
+            <span class="d-muted-sm d-only-desktop">? · Alt+S</span>
           </div>
           <button type="button" class="d-sheet__x" aria-label="Закрыть" onClick={onClose}>
             ×

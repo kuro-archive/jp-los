@@ -10,6 +10,7 @@ import {
   computeJpKpiPaceHint,
   filterMovementsLog,
 } from '../../src/ui/dash/paceHint';
+import { resolveMidnightRollover } from '../../src/ui/dash/hooks';
 
 function makeMov(overrides: Partial<Movement> & { id: string }): Movement {
   return {
@@ -157,5 +158,11 @@ describe('Таймер вкладки, прогнозы KPI и фильтр жу
     const byJpyDigits = filterMovementsLog(list, 'transfer', '20000');
     expect(byJpyDigits.items).toHaveLength(1);
     expect(byJpyDigits.items[0]?.id).toBe('m_tr');
+  });
+
+  it('автоматически переводит дату через полночь, но сохраняет ручной выбор другой даты', () => {
+    expect(resolveMidnightRollover('2026-12-09', '2026-12-09', '2026-12-10')).toBe('2026-12-10');
+    expect(resolveMidnightRollover('2026-12-05', '2026-12-09', '2026-12-10')).toBe('2026-12-05');
+    expect(resolveMidnightRollover('2026-12-09', '2026-12-09', '2026-12-09')).toBe('2026-12-09');
   });
 });

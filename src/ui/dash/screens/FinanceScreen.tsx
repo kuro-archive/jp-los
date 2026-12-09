@@ -15,6 +15,7 @@ import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { DateField } from '../DateField';
 import type { DebtItem, UiApi } from '../data';
 import { formatShort } from '../dates';
+import { useSyncToday } from '../hooks';
 import { IconEdit } from '../icons';
 import type { CaptureCategory, Ymd } from '../model';
 import { signedMovement, titleOfMovement, type MoneyLive } from '../money';
@@ -79,7 +80,7 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
   const [toJpy, setToJpy] = useState('');
   const [category, setCategory] = useState<CaptureCategory>('groceries');
   const [note, setNote] = useState('');
-  const [opDay, setOpDay] = useState<Ymd>(today);
+  const [opDay, setOpDay] = useSyncToday(today);
   const [busy, setBusy] = useState(false);
 
   // Редактирование операции в журнале

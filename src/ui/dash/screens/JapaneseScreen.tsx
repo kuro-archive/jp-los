@@ -5,6 +5,7 @@ import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { DateField } from '../DateField';
 import { pickCard, totalJpHours, type JpSessionType, type UiApi } from '../data';
 import { addDays, formatShort } from '../dates';
+import { useSyncToday } from '../hooks';
 import {
   consumePendingSearchTarget,
   subscribeSearchTarget,
@@ -53,7 +54,7 @@ export interface JapaneseScreenProps {
 
 export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseScreenProps) {
   const { data, set } = ui;
-  const [logDay, setLogDay] = useState<Ymd>(today);
+  const [logDay, setLogDay] = useSyncToday(today);
   const [activeStageId, setActiveStageId] = useState<string>(
     data.jpStages[0]?.id ?? 'jpst_01',
   );

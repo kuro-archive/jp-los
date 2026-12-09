@@ -39,15 +39,52 @@ interface Flake {
   phase: number;
 }
 
+/**
+ * Пререндерит мягкий спрайт снежинки один раз в offscreen-canvas,
+ * чтобы не гонять дорогой `ctx.shadowBlur` 3000 раз в секунду на каждом кадре.
+ */
+function makeFlakeSprite(
+  coreRadius: number,
+  haloRadius: number,
+  rgb: string,
+  haloAlpha: number,
+): HTMLCanvasElement {
+  const size = Math.ceil(haloRadius * 2) + 2;
+  const half = size / 2;
+  const off = document.createElement('canvas');
+  off.width = size;
+  off.height = size;
+  const c = off.getContext('2d');
+  if (c === null) return off;
+
+  if (haloAlpha > 0 && haloRadius > coreRadius) {
+    const grad = c.createRadialGradient(half, half, coreRadius * 0.4, half, half, haloRadius);
+    grad.addColorStop(0, `rgba(${rgb}, 1)`);
+    grad.addColorStop(Math.min(0.95, coreRadius / haloRadius), `rgba(${rgb}, ${haloAlpha})`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
+    c.fillStyle = grad;
+    c.beginPath();
+    c.arc(half, half, haloRadius, 0, Math.PI * 2);
+    c.fill();
+  } else {
+    c.fillStyle = `rgb(${rgb})`;
+    c.beginPath();
+    c.arc(half, half, coreRadius, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  return off;
+}
+
 interface Props {
   readonly enabled: boolean;
 }
 
 /**
- * Видимый атмосферный 3-слойный снегопад (70–90 частиц, адаптивно под ширину):
- * - far:  r 1.2–1.75px, alpha 0.25–0.40, спокойное падение в глубине
- * - mid:  r 1.8–2.55px, alpha 0.40–0.58, мягкое синусоидальное покачивание + боковой ветер
- * - near: r 2.65–3.6px, alpha 0.52–0.72, мягкий shadowBlur на крупных ближних снежинках
+ * Атмосферный 3-слойный снегопад (70–90 частиц на пререндеренных спрайтах):
+ * - far:  r 1.2–1.75px, alpha 0.25–0.40
+ * - mid:  r 1.8–2.55px, alpha 0.40–0.58
+ * - near: r 2.65–3.6px, alpha 0.52–0.72 с мягким ореолом
  */
 export function Snowfall({ enabled }: Props): VNode | null {
   const ref = useRef<HTMLCanvasElement | null>(null);
@@ -65,6 +102,17 @@ export function Snowfall({ enabled }: Props): VNode | null {
     const ctx = canvas.getContext('2d');
     if (ctx === null) return;
 
+    const sprites: Readonly<Record<SnowLayer, HTMLCanvasElement>> = {
+      near: makeFlakeSprite(3.4, 12, '245, 244, 238', 0.45),
+      mid: makeFlakeSprite(2.4, 5.5, '240, 242, 237', 0.3),
+      far: makeFlakeSprite(1.7, 2.2, '236, 240, 234', 0),
+    };
+    const spriteScaleBase: Readonly<Record<SnowLayer, number>> = {
+      near: 3.4,
+      mid: 2.4,
+      far: 1.7,
+    };
+
     let w = window.innerWidth;
     let h = window.innerHeight;
     let flakes: Flake[] = [];
@@ -72,7 +120,6 @@ export function Snowfall({ enabled }: Props): VNode | null {
     let gustPhase = Math.random() * Math.PI * 2;
 
     const buildFlakes = (): void => {
-      // 70–90 частиц (на узких экранах ~70, на широких десктопах до 90)
       const ratio = Math.min(1, Math.max(0, (w - 360) / 1160));
       const total = Math.round(70 + ratio * 20);
       const nearCount = Math.max(10, Math.round(total * 0.17));
@@ -87,12 +134,12 @@ export function Snowfall({ enabled }: Props): VNode | null {
             layer,
             x: Math.random() * w,
             y: Math.random() * h,
-            r: 2.65 + Math.random() * 0.95, // 2.65 – 3.60 px
+            r: 2.65 + Math.random() * 0.95,
             vy: 0.72 + Math.random() * 0.56,
             vx: 0.16 + Math.random() * 0.28,
             swayAmp: 0.45 + Math.random() * 0.36,
             swaySpeed: 0.014 + Math.random() * 0.009,
-            alpha: 0.52 + Math.random() * 0.2, // 0.52 – 0.72
+            alpha: 0.52 + Math.random() * 0.2,
             phase: Math.random() * Math.PI * 2,
           };
         }
@@ -102,12 +149,12 @@ export function Snowfall({ enabled }: Props): VNode | null {
             layer,
             x: Math.random() * w,
             y: Math.random() * h,
-            r: 1.8 + Math.random() * 0.75, // 1.80 – 2.55 px
+            r: 1.8 + Math.random() * 0.75,
             vy: 0.45 + Math.random() * 0.38,
             vx: 0.1 + Math.random() * 0.2,
             swayAmp: 0.3 + Math.random() * 0.26,
             swaySpeed: 0.011 + Math.random() * 0.008,
-            alpha: 0.4 + Math.random() * 0.18, // 0.40 – 0.58
+            alpha: 0.4 + Math.random() * 0.18,
             phase: Math.random() * Math.PI * 2,
           };
         }
@@ -116,12 +163,12 @@ export function Snowfall({ enabled }: Props): VNode | null {
           layer: 'far',
           x: Math.random() * w,
           y: Math.random() * h,
-          r: 1.2 + Math.random() * 0.55, // 1.20 – 1.75 px
+          r: 1.2 + Math.random() * 0.55,
           vy: 0.24 + Math.random() * 0.26,
           vx: 0.05 + Math.random() * 0.14,
           swayAmp: 0.16 + Math.random() * 0.14,
           swaySpeed: 0.008 + Math.random() * 0.006,
-          alpha: 0.25 + Math.random() * 0.15, // 0.25 – 0.40
+          alpha: 0.25 + Math.random() * 0.15,
           phase: Math.random() * Math.PI * 2,
         };
       });
@@ -146,7 +193,6 @@ export function Snowfall({ enabled }: Props): VNode | null {
       if (document.hidden || mq?.matches) return;
       ctx.clearRect(0, 0, w, h);
 
-      // Плавный боковой зимний ветер
       gustPhase += 0.0032;
       const wind = 0.14 + Math.sin(gustPhase) * 0.16;
 
@@ -163,23 +209,13 @@ export function Snowfall({ enabled }: Props): VNode | null {
         if (f.x > w + 16) f.x = -16;
         if (f.x < -16) f.x = w + 16;
 
-        ctx.save();
-        ctx.beginPath();
-        if (f.layer === 'near') {
-          ctx.shadowBlur = 9;
-          ctx.shadowColor = `rgba(244, 240, 230, ${(f.alpha * 0.78).toFixed(3)})`;
-          ctx.fillStyle = `rgba(245, 244, 238, ${f.alpha.toFixed(3)})`;
-        } else if (f.layer === 'mid') {
-          ctx.shadowBlur = 3;
-          ctx.shadowColor = `rgba(238, 241, 236, ${(f.alpha * 0.42).toFixed(3)})`;
-          ctx.fillStyle = `rgba(240, 242, 237, ${f.alpha.toFixed(3)})`;
-        } else {
-          ctx.fillStyle = `rgba(236, 240, 234, ${f.alpha.toFixed(3)})`;
-        }
-        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        const sprite = sprites[f.layer];
+        const scale = f.r / spriteScaleBase[f.layer];
+        const drawSize = sprite.width * scale;
+        ctx.globalAlpha = f.alpha;
+        ctx.drawImage(sprite, f.x - drawSize / 2, f.y - drawSize / 2, drawSize, drawSize);
       }
+      ctx.globalAlpha = 1;
 
       rafId = window.requestAnimationFrame(tick);
     };

@@ -221,17 +221,6 @@ export function Root() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [route.k, today, capture, archiveOpen]);
 
-  const handleSpotlightMove = useCallback((event: PointerEvent): void => {
-    if (event.pointerType === 'touch') return;
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) return;
-    const card = target.closest<HTMLElement>('.d-card, .d-tile');
-    if (card === null) return;
-    const rect = card.getBoundingClientRect();
-    card.style.setProperty('--mx', `${Math.round(event.clientX - rect.left)}px`);
-    card.style.setProperty('--my', `${Math.round(event.clientY - rect.top)}px`);
-  }, []);
-
   if (route.k === 'classic') return <ClassicApp />;
   if (ui === null) {
     return (
@@ -252,7 +241,7 @@ export function Root() {
   const ambientBgUrl = covers.urlFor(bgSlot);
 
   return (
-    <div class="ds" style={`--folder-accent:${folderFor(activeNav).color}`} onPointerMove={handleSpotlightMove}>
+    <div class="ds" style={`--folder-accent:${folderFor(activeNav).color}`}>
       <div class="d-ambient-bg" aria-hidden="true">
         <img
           key={ambientBgUrl}
@@ -334,58 +323,62 @@ export function Root() {
         />
       ) : null}
 
-      {!persistence.ok && persistence.error !== null ? (
-        <div class="d-sw-bar" role="alert">
-          <span>{persistence.error}</span>
-          <button
-            type="button"
-            class="d-sw-bar__close"
-            aria-label="Скрыть ошибку сохранения"
-            onClick={() => clearPersistenceError()}
-          >
-            ×
-          </button>
-        </div>
-      ) : null}
+      {(!persistence.ok && persistence.error !== null) || swNeedRefresh || toast !== null ? (
+        <div class="d-toast-stack">
+          {!persistence.ok && persistence.error !== null ? (
+            <div class="d-sw-bar d-sw-bar--err" role="alert">
+              <span>{persistence.error}</span>
+              <button
+                type="button"
+                class="d-sw-bar__close"
+                aria-label="Скрыть ошибку сохранения"
+                onClick={() => clearPersistenceError()}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
 
-      {swNeedRefresh ? (
-        <div class="d-sw-bar" role="status" aria-live="polite">
-          <span>Доступна новая версия</span>
-          <span class="d-sw-bar__sep" aria-hidden="true">·</span>
-          <button
-            type="button"
-            class="d-toast__undo"
-            onClick={() => void applySwUpdate()}
-          >
-            Обновить
-          </button>
-          <button
-            type="button"
-            class="d-sw-bar__close"
-            aria-label="Скрыть уведомление об обновлении"
-            onClick={() => dismissSwUpdate()}
-          >
-            ×
-          </button>
-        </div>
-      ) : null}
+          {swNeedRefresh ? (
+            <div class="d-sw-bar" role="status" aria-live="polite">
+              <span>Доступна новая версия</span>
+              <span class="d-sw-bar__sep" aria-hidden="true">·</span>
+              <button
+                type="button"
+                class="d-toast__undo"
+                onClick={() => void applySwUpdate()}
+              >
+                Обновить
+              </button>
+              <button
+                type="button"
+                class="d-sw-bar__close"
+                aria-label="Скрыть уведомление об обновлении"
+                onClick={() => dismissSwUpdate()}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
 
-      {toast !== null ? (
-        <div class="d-toast" role="status">
-          <span>{toast.message}</span>
-          {toast.undo !== undefined ? (
-            <button
-              type="button"
-              class="d-toast__undo"
-              onClick={() => {
-                const fn = toast.undo;
-                setToast(null);
-                window.clearTimeout(toastTimer.current);
-                fn?.();
-              }}
-            >
-              {toast.actionLabel ?? 'Отменить'}
-            </button>
+          {toast !== null ? (
+            <div class="d-toast" role="status">
+              <span>{toast.message}</span>
+              {toast.undo !== undefined ? (
+                <button
+                  type="button"
+                  class="d-toast__undo"
+                  onClick={() => {
+                    const fn = toast.undo;
+                    setToast(null);
+                    window.clearTimeout(toastTimer.current);
+                    fn?.();
+                  }}
+                >
+                  {toast.actionLabel ?? 'Отменить'}
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       ) : null}
