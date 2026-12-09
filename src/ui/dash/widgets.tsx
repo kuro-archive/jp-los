@@ -106,13 +106,13 @@ export interface ActivityHeatmapProps {
   readonly onSelectDay?: (day: Ymd) => void;
 }
 
-// 5 уровней палитры из системных CSS-токенов (корректны и в тёмных темах, и в светлой Washi)
+// 5 уровней палитры: от хвойно-графитового #18201C до тёплого янтаря #C89B6A
 const HEAT_COLORS: readonly [string, string, string, string, string] = [
-  'var(--heat-0)',
-  'var(--heat-1)',
-  'var(--heat-2)',
-  'var(--heat-3)',
-  'var(--heat-4)',
+  '#18201C',
+  '#2F3A2F',
+  '#6E6448',
+  '#9F7E56',
+  '#C89B6A',
 ];
 
 function dayOfWeekMon(ymd: Ymd): number {

@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { computeJpPaceStatus } from '../../../domain/forecast';
-import { Badge, Card, ProgressBar } from '../../system';
 import { CardTitle } from '../CardTitle';
 import { JapaneseImmersionChart } from '../charts';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
@@ -74,8 +72,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
   const [newStepTag, setNewStepTag] = useState('ПРАКТИКА');
   const [newStepGuide, setNewStepGuide] = useState('');
 
-  // Мини-колода японского и быстрый ручной ввод минут
-  const [customMinsText, setCustomMinsText] = useState('');
+  // Мини-колода японского
   const [flipped, setFlipped] = useState(false);
   const [showAllDeck, setShowAllDeck] = useState(false);
   const [deckFilter, setDeckFilter] = useState('');
@@ -154,10 +151,10 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
       m >= 60 ? `${Math.round((m / 60) * 10) / 10} ч` : `${m} мин`;
 
     const splitSegments: readonly SplitSegment[] = [
-      { id: 'anki', label: 'Anki', value: byType.anki, valueLabel: fmtMin(byType.anki), color: 'var(--accent)' },
-      { id: 'grammar', label: 'Грамматика', value: byType.grammar, valueLabel: fmtMin(byType.grammar), color: 'var(--positive)' },
-      { id: 'reading', label: 'Чтение', value: byType.reading, valueLabel: fmtMin(byType.reading), color: 'var(--warning)' },
-      { id: 'listening', label: 'Аудирование', value: byType.listening, valueLabel: fmtMin(byType.listening), color: 'var(--info)' },
+      { id: 'anki', label: 'Anki', value: byType.anki, valueLabel: fmtMin(byType.anki), color: '#C89B6A' },
+      { id: 'grammar', label: 'Грамматика', value: byType.grammar, valueLabel: fmtMin(byType.grammar), color: '#7DA88B' },
+      { id: 'reading', label: 'Чтение', value: byType.reading, valueLabel: fmtMin(byType.reading), color: '#D4A85E' },
+      { id: 'listening', label: 'Аудирование', value: byType.listening, valueLabel: fmtMin(byType.listening), color: '#8FA7B8' },
     ];
 
     return { heatEntries, splitSegments };
@@ -259,66 +256,6 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
       ? Math.round((stageDoneCount / currentStage.steps.length) * 100)
       : 0;
 
-  const jpPace = useMemo(
-    () =>
-      computeJpPaceStatus({
-        today,
-        totalHours: totalHrs,
-        targetHours: 950,
-        avgMinsPerDay14: pace14.avgMinsPerDay,
-      }),
-    [today, totalHrs, pace14.avgMinsPerDay],
-  );
-
-  useEffect(() => {
-    setFlipped(false);
-  }, [activeCard?.id]);
-
-  // Клавиатурные хоткеи мини-колоды: Space — переворот, 1–4 — оценка SRS
-  useEffect(() => {
-    if (!activeCard) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (document.querySelector('[role="dialog"]') !== null) return;
-      const target = event.target;
-      if (target instanceof HTMLElement) {
-        const tag = target.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
-          return;
-        }
-      }
-      if (event.code === 'Space' || event.key === ' ') {
-        event.preventDefault();
-        setFlipped((v) => !v);
-        return;
-      }
-      if (event.key === '1' || event.key === '2' || event.key === '3' || event.key === '4') {
-        event.preventDefault();
-        const gradeMap = {
-          '1': 'again',
-          '2': 'hard',
-          '3': 'good',
-          '4': 'easy',
-        } as const;
-        gradeCardSrs(set, activeCard.id, gradeMap[event.key], today, data.habitItems);
-        setFlipped(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeCard, set, today, data.habitItems]);
-
-  const submitCustomMinutes = (e: Event): void => {
-    e.preventDefault();
-    const mins = Math.round(Number(customMinsText.trim().replace(',', '.')));
-    if (!Number.isFinite(mins) || mins <= 0 || mins > 720) {
-      onNotify('Введите длительность от 1 до 720 минут');
-      return;
-    }
-    logMinutes(mins, `+${mins} мин`);
-    setCustomMinsText('');
-  };
-
   return (
     <div class="d-stack">
       {/* Верхняя полоса KPI японского */}
@@ -375,49 +312,6 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
         </section>
       </div>
 
-      {/* Трекер темпа до 950 ч (отстаю / в графике / с опережением) */}
-      <Card as="section" padding="md" aria-label="Трекер темпа 0 → JLPT N3 (950 ч)">
-        <div class="d-row-between d-mb-8" style={{ flexWrap: 'wrap', gap: '8px' }}>
-          <CardTitle mark="歩" text="Трекер темпа · 0 → JLPT N3 (950 ч)" extra="d-mb-0" />
-          <Badge
-            size="md"
-            dot
-            tone={
-              jpPace.verdict === 'ahead'
-                ? 'positive'
-                : jpPace.verdict === 'on-track'
-                  ? 'accent'
-                  : 'warning'
-            }
-          >
-            {jpPace.verdictLabel}
-          </Badge>
-        </div>
-
-        <ProgressBar
-          value={totalHrs}
-          max={950}
-          size="md"
-          tone={
-            jpPace.verdict === 'ahead'
-              ? 'positive'
-              : jpPace.verdict === 'on-track'
-                ? 'accent'
-                : 'warning'
-          }
-          label={`План на сегодня: ${jpPace.expectedHoursNow} ч (${jpPace.deltaHours >= 0 ? `+${jpPace.deltaHours}` : jpPace.deltaHours} ч)`}
-          valueLabel={`${totalHrs} / 950 ч (${n3Pct}%)`}
-        />
-
-        <div class="d-row-between d-mt-8" style={{ flexWrap: 'wrap', gap: '8px' }}>
-          <span class="d-muted-sm d-num">
-            Нужный темп: <strong>{jpPace.requiredMinsPerDay} мин/день</strong> · факт 14 дн.:{' '}
-            <strong>{jpPace.avgMinsPerDay14} мин/день</strong>
-          </span>
-          <span class="d-muted-sm d-num">{jpPace.projectedFinishLabel}</span>
-        </div>
-      </Card>
-
       {/* Полноширинная кривая погружения Факт vs План до 950 ч (JLPT N3) */}
       <JapaneseImmersionChart
         today={today}
@@ -465,62 +359,36 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
               </div>
             </div>
 
-            <div class="d-cats">
+            <div class="d-chips d-chips--4">
               <button
                 type="button"
-                class="d-btn d-btn--sm d-btn--plus d-num"
-                onClick={() => logMinutes(15, '+15 мин')}
-              >
-                +15м
-              </button>
-              <button
-                type="button"
-                class="d-btn d-btn--sm d-btn--plus d-num"
+                class="d-btn d-btn--plus"
                 onClick={() => logMinutes(30, '+30 мин')}
               >
                 +30м
               </button>
               <button
                 type="button"
-                class="d-btn d-btn--sm d-btn--plus d-num"
+                class="d-btn d-btn--plus"
                 onClick={() => logMinutes(45, '+45 мин')}
               >
                 +45м
               </button>
               <button
                 type="button"
-                class="d-btn d-btn--sm d-btn--plus d-num"
+                class="d-btn d-btn--plus"
                 onClick={() => logMinutes(60, '+1 ч')}
               >
                 +1ч
               </button>
               <button
                 type="button"
-                class="d-btn d-btn--sm d-btn--plus d-num"
+                class="d-btn d-btn--plus"
                 onClick={() => logMinutes(90, '+1.5 ч')}
               >
                 +1.5ч
               </button>
             </div>
-
-            <form class="d-form d-mt-10" onSubmit={submitCustomMinutes}>
-              <input
-                class="d-input d-input--compact d-num"
-                type="number"
-                min={1}
-                max={720}
-                placeholder="Свои минуты (напр. 25)…"
-                value={customMinsText}
-                onInput={(e) => setCustomMinsText(e.currentTarget.value)}
-              />
-              <button
-                type="submit"
-                class="d-btn d-btn--sm d-btn--primary"
-                disabled={customMinsText.trim() === ''}
-              >
-                + Записать
-              </button>
-            </form>
 
             <div class="d-row-between d-mt-12">
               <span class="d-muted-sm">Запустить живой таймер на главной:</span>
@@ -606,30 +474,33 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
           <section class="d-card">
             <CardTitle mark="級" text="Шкалы JLPT N5 / N4 / N3 и Anki" />
             <div class="d-stack-sm">
-              <ProgressBar
-                value={totalHrs}
-                max={325}
-                size="sm"
-                tone={n5Pct >= 100 ? 'positive' : 'accent'}
-                label="JLPT N5 (04.07.2027 · ДВФУ)"
-                valueLabel={`${totalHrs} / 325 ч (${n5Pct}%)`}
-              />
-              <ProgressBar
-                value={totalHrs}
-                max={600}
-                size="sm"
-                tone={n4Pct >= 100 ? 'positive' : 'accent'}
-                label="JLPT N4 (05.12.2027 · ключ к CoE)"
-                valueLabel={`${totalHrs} / 600 ч (${n4Pct}%)`}
-              />
-              <ProgressBar
-                value={totalHrs}
-                max={950}
-                size="sm"
-                tone={n3Pct >= 100 ? 'positive' : 'accent'}
-                label="JLPT N3 (02.07.2028 · цель до вылета)"
-                valueLabel={`${totalHrs} / 950 ч (${n3Pct}%)`}
-              />
+              <div>
+                <div class="d-limit__head">
+                  <span>JLPT N5 (04.07.2027 · ДВФУ)</span>
+                  <span class="d-num">{totalHrs} / 325 ч ({n5Pct}%)</span>
+                </div>
+                <div class="d-limit__bar">
+                  <span class="d-limit__fill" style={{ width: `${n5Pct}%` }} />
+                </div>
+              </div>
+              <div>
+                <div class="d-limit__head">
+                  <span>JLPT N4 (05.12.2027 · ключ к CoE)</span>
+                  <span class="d-num">{totalHrs} / 600 ч ({n4Pct}%)</span>
+                </div>
+                <div class="d-limit__bar">
+                  <span class="d-limit__fill" style={{ width: `${n4Pct}%` }} />
+                </div>
+              </div>
+              <div>
+                <div class="d-limit__head">
+                  <span>JLPT N3 (02.07.2028 · цель до вылета)</span>
+                  <span class="d-num">{totalHrs} / 950 ч ({n3Pct}%)</span>
+                </div>
+                <div class="d-limit__bar">
+                  <span class="d-limit__fill" style={{ width: `${n3Pct}%` }} />
+                </div>
+              </div>
             </div>
 
             <div class="d-row-between d-mt-12">
@@ -761,7 +632,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                     </span>
                   </button>
                 </div>
-                <div class="d-srs-row d-srs-row--4">
+                <div class="d-srs-row">
                   <button
                     type="button"
                     class="d-btn d-btn--sm"
@@ -770,17 +641,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                       setFlipped(false);
                     }}
                   >
-                    Снова
-                  </button>
-                  <button
-                    type="button"
-                    class="d-btn d-btn--sm"
-                    onClick={() => {
-                      gradeCardSrs(set, activeCard.id, 'hard', today, data.habitItems);
-                      setFlipped(false);
-                    }}
-                  >
-                    Трудно · +1д
+                    Повтор · сегодня
                   </button>
                   <button
                     type="button"

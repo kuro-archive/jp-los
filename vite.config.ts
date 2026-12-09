@@ -38,8 +38,8 @@ export default defineConfig(({ mode }) => {
         scope: BASE,
         display: 'standalone',
         orientation: 'any',
-        background_color: '#0C0E12',
-        theme_color: '#0C0E12',
+        background_color: '#0E1311',
+        theme_color: '#0E1311',
         share_target: {
           action: BASE,
           method: 'GET',

@@ -263,8 +263,8 @@ export function SettingsScreen({
             <CardTitle mark="雪" text="Атмосфера и оформление" aside="локально" />
 
             <div class="d-atmo-section">
-              <div class="d-atmo-label">Цветовая тема (Dark-first + дневная Бумага Васи)</div>
-              <div class="d-theme-grid" role="radiogroup" aria-label="Выбор цветовой темы">
+              <div class="d-atmo-label">Цветовая атмосфера ночной Японии</div>
+              <div class="d-theme-grid" role="radiogroup" aria-label="Выбор ночной темы">
                 {THEMES.map((t) => {
                   const active = theme === t.id;
                   return (

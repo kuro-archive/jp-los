@@ -1,56 +1,111 @@
 body.ds-mode {
-  background: var(--surface-0);
-  color: var(--text-primary);
+  background: #0a0d12;
   overflow-x: clip;
+}
+html[data-theme='showa'] body.ds-mode {
+  background: #100e0d;
+}
+html[data-theme='pine'] body.ds-mode {
+  background: #0e1311;
 }
 body.ds-mode::before {
   display: none;
 }
 
 .ds {
-  /* Все цвета, шрифты, радиусы и переходы приходят из src/ui/system/tokens.css */
-  --bg: var(--surface-0);
-  --surface: var(--surface-1);
-  --nav-glass: var(--surface-glass);
-  --border: var(--border-default);
-  --hairline: var(--border-subtle);
-  --text: var(--text-primary);
-  --text-muted: var(--text-secondary);
-  --text-faint: var(--text-tertiary);
-  --accent-2: var(--info);
-  --vignette-top: var(--accent-subtle);
-  --vignette-mid: transparent;
-  --vignette-side: var(--info-subtle);
+  /* Тема по умолчанию: Ночной Токио (угольно-индиго, тёплый янтарь, холодный неон) */
+  --bg: #0a0d12;
+  --surface: #11161f;
+  --surface-2: #18202d;
+  --nav-glass: rgba(10, 13, 18, 0.8);
+  --border: rgba(214, 224, 240, 0.075);
+  --border-strong: rgba(212, 163, 106, 0.3);
+  --hairline: rgba(255, 255, 255, 0.04);
+  --text: #ede9e0;
+  --text-muted: #8e98a8;
+  --text-faint: #7a8496; /* было #596374 — контраст < 3:1 */
+  --accent: #d4a36a;
+  --accent-2: #7ba4c7;
+  --positive: #74b08a;
+  --negative: #d17b74;
+  --warning: #d4a85e;
+  --vignette-top: rgba(212, 163, 106, 0.09);
+  --vignette-mid: rgba(22, 31, 46, 0.34);
+  --vignette-side: rgba(123, 164, 199, 0.06);
 
   /* Обратная совместимость внутренних токенов */
-  --card: var(--surface-1);
+  --card: var(--surface);
   --card-in: var(--surface-2);
-  --line: var(--border-default);
-  --line-2: var(--border-hover);
-  --tx: var(--text-primary);
-  --tx2: var(--text-secondary);
-  --tx3: var(--text-tertiary);
+  --line: var(--border);
+  --line-2: rgba(226, 232, 240, 0.12);
+  --tx: var(--text);
+  --tx2: var(--text-muted);
+  --tx3: var(--text-faint);
   --mint: var(--positive);
   --amber: var(--accent);
 
-  --serif: var(--font-serif);
-  --mark: var(--font-jp);
-  --sans: var(--font-sans);
-  --mono: var(--font-mono);
-  --ease: var(--ease-out);
-  --t: var(--duration-normal) var(--ease-out);
-  --radius: var(--radius-lg);
-  --card-shadow: var(--shadow-sm);
+  --serif: 'Shippori Mincho', 'Noto Serif JP', 'IBM Plex Serif', Georgia, 'Hiragino Mincho ProN', 'Yu Mincho', serif;
+  --mark: 'Shippori Mincho', 'Noto Serif JP', 'Yu Mincho', 'Hiragino Mincho ProN', 'Noto Serif CJK JP', serif;
+  --sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t: 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --radius: 12px;
+  --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.24);
 
   position: relative;
   isolation: isolate;
   min-height: 100vh;
   overflow-x: clip;
-  background: var(--surface-0);
-  color: var(--text-primary);
+  background:
+    radial-gradient(1120px 520px at 50% -110px, var(--vignette-top), var(--vignette-mid) 44%, transparent 74%),
+    radial-gradient(760px 340px at 84% 0%, var(--vignette-side), transparent 70%),
+    var(--bg);
+  color: var(--text);
   font: 400 15px/1.5 var(--sans);
-  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Тема 2: Сёва / Винил (тёплый обсидиан, старая латунь, киноварь) */
+html[data-theme='showa'] .ds {
+  --bg: #100e0d;
+  --surface: #181513;
+  --surface-2: #221e1b;
+  --nav-glass: rgba(16, 14, 13, 0.82);
+  --border: rgba(235, 224, 212, 0.075);
+  --border-strong: rgba(200, 155, 106, 0.3);
+  --text: #eee7dc;
+  --text-muted: #9b9187;
+  --text-faint: #877d73; /* было #675e56 */
+  --accent: #c89b6a;
+  --accent-2: #b98a6f;
+  --positive: #7da88b;
+  --negative: #c96a5e;
+  --warning: #d4a85e;
+  --vignette-top: rgba(200, 155, 106, 0.095);
+  --vignette-mid: rgba(42, 31, 26, 0.34);
+  --vignette-side: rgba(201, 106, 94, 0.055);
+}
+
+/* Тема 3: Ночная Хвоя (глубокий хвойный графит и тёплая японская бумага) */
+html[data-theme='pine'] .ds {
+  --bg: #0e1311;
+  --surface: #141b17;
+  --surface-2: #1b241f;
+  --nav-glass: rgba(14, 19, 17, 0.8);
+  --border: rgba(226, 232, 224, 0.07);
+  --border-strong: rgba(200, 155, 106, 0.28);
+  --text: #ede9e0;
+  --text-muted: #8b948e;
+  --text-faint: #7b857f; /* было #5b655f */
+  --accent: #c89b6a;
+  --accent-2: #7da88b;
+  --positive: #7da88b;
+  --negative: #c97a6d;
+  --warning: #d4a85e;
+  --vignette-top: rgba(200, 155, 106, 0.088);
+  --vignette-mid: rgba(29, 44, 37, 0.28);
+  --vignette-side: rgba(125, 168, 139, 0.045);
 }
 
 /* Размытая ambient-подложка активной обложки раздела */
@@ -686,7 +741,7 @@ body.ds-mode::before {
   background: var(--surface-2);
   color: var(--text);
   font-size: 14.5px;
-  color-scheme: inherit;
+  color-scheme: dark;
   transition: border-color var(--t), background var(--t), box-shadow var(--t);
 }
 .ds .d-input--compact { min-height: 38px; padding: 0 11px; font-size: 13.5px; }
@@ -708,7 +763,7 @@ body.ds-mode::before {
   background: var(--surface-2);
   color: var(--text);
   font: 400 14px/1.55 var(--sans);
-  color-scheme: inherit;
+  color-scheme: dark;
   transition: border-color var(--t), box-shadow var(--t);
 }
 .ds .d-textarea--tall { min-height: 360px; resize: vertical; }
@@ -3910,30 +3965,30 @@ button.d-heatmap__cell { cursor: pointer; }
   .ds *, .ds *::before, .ds *::after { animation: none !important; transition: none !important; }
 }
 
-/* Quiet Utility surfaces — crisp 1px borders and calm hierarchy across all modules. */
-.ds { --bg:var(--surface-0); --surface:var(--surface-1); background:var(--bg); }
-.d-ambient-bg__img {opacity:.035;animation:none}
-.d-ambient-bg__vignette {background:linear-gradient(180deg,transparent,var(--bg) 82%)}
-.ds-wrap,.d-screen {max-width:1220px}
-.d-banner {height:160px; border-bottom:1px solid var(--border-subtle)}
-.desk-hero-icon {position:relative; z-index:3; width:72px;height:72px; margin-top:-36px; padding:3px; background:var(--surface-2); border:1px solid var(--border-default); border-radius:var(--radius-md); box-shadow:var(--shadow-sm);}
-.desk-hero-icon img {width:100%;height:100%;object-fit:cover;border-radius:4px}
-.d-head {border-bottom:1px solid var(--border-subtle); padding:18px 0 16px; margin-bottom:20px}
-.d-title {font-size:24px}.d-quote {font-size:13.5px}
-.d-main {grid-template-columns:250px minmax(0,1fr) minmax(250px,310px); gap:20px;align-items:start}
-.d-col {gap:16px}.d-col > :last-child {flex:initial}
-.d-card {background:var(--surface-1);border:1px solid var(--border-default);border-radius:var(--radius-lg);box-shadow:var(--shadow-xs);padding:18px 20px;transform:none}
-.d-card:hover {background:var(--surface-1);border-color:var(--border-hover);box-shadow:var(--shadow-xs);transform:none}
-.d-card__title {background:transparent;border-radius:0;padding:0;margin-bottom:14px;gap:8px;font:600 14.5px/1.35 var(--font-sans);letter-spacing:-0.01em}
-.d-card__title .d-mark {background:var(--accent-subtle);border:1px solid var(--accent-border);border-radius:var(--radius-sm);color:var(--accent);min-width:24px;height:24px;padding:0 4px;font-size:13px}
-.d-card__text {flex:1 1 auto}.d-card__aside {white-space:nowrap;font-size:11.5px;color:var(--text-secondary)}
+/* Editorial night desk — cards become sections on a single matte sheet. */
+.ds { --bg:#141618; --surface:#191c1c; --surface-2:#222724; background:var(--bg); }
+html[data-theme='showa'] .ds { --bg:#191614; --surface:#201d1a; --surface-2:#29231f; background:var(--bg); }
+html[data-theme='pine'] .ds { --bg:#151715; --surface:#1b201b; --surface-2:#222a23; background:var(--bg); }
+.d-ambient-bg__img {opacity:.045;animation:none}
+.d-ambient-bg__vignette {background:linear-gradient(180deg,transparent,var(--bg) 85%)}
+.ds-wrap,.d-screen {max-width:1440px}
+.d-banner {height:210px; border-top:5px solid var(--folder-accent)}
+.desk-hero-icon {position:relative; z-index:3; width:78px;height:78px; margin-top:-39px; padding:3px; background:#dfded1; box-shadow:0 5px 16px #0007;}
+.desk-hero-icon img {width:100%;height:100%;object-fit:cover}
+.d-head {border:0; padding:20px 0 12px; margin-bottom:20px}
+.d-title {font-size:28px}.d-quote {font-size:14px}
+.d-main {grid-template-columns:250px minmax(0,1fr) minmax(250px,310px); gap:34px;align-items:start}
+.d-col {gap:25px}.d-col > :last-child {flex:initial}
+.d-card,.d-card:hover {background:transparent;border:0;border-radius:0;box-shadow:none;transform:none}
+.d-card {padding:0;}
+.d-card__title {background:color-mix(in srgb,var(--folder-accent) 18%,transparent);border-radius:4px;padding:5px 9px;gap:7px;font:500 12px/1.35 var(--mono)}
+.d-card__title .d-mark {background:none;color:var(--folder-accent);min-width:16px;height:auto;padding:0;font-size:13px}
+.d-card__text {flex:1 1 auto}.d-card__aside {white-space:normal;font-size:10px}
 .d-rhythm__head .d-card__title {flex:1}
 .d-rhythm__head,.d-week__bar {gap:8px}
-.d-sec-hero {border:1px solid var(--border-default);border-radius:var(--radius-lg);box-shadow:var(--shadow-xs);min-height:116px;margin-bottom:20px}
-.d-sec-hero__content {min-height:116px;padding:18px 22px}.d-sec-hero__seal {background:rgba(115,138,219,0.22);color:#eef1f8;box-shadow:inset 0 0 0 1px rgba(115,138,219,0.42)}
-.d-sec-hero__title {color:#f4f6fb}
-.d-sec-hero__sub,.d-sec-hero__metric-lbl {color:rgba(232,236,245,0.78)}
-.d-sec-hero .d-pring circle:nth-child(2) {stroke:var(--accent)}
+.d-sec-hero {border:0;border-top:5px solid var(--folder-accent);border-radius:2px;box-shadow:none;min-height:170px}
+.d-sec-hero__content {min-height:170px}.d-sec-hero__seal {background:color-mix(in srgb,var(--folder-accent) 30%,transparent);color:#f3f0e8;box-shadow:none}
+.d-sec-hero .d-pring circle:nth-child(2) {stroke:var(--folder-accent)}
 .d-tiles {grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 10px}
 .d-tile,.d-tile:hover {border:0; border-radius:2px; background:transparent;box-shadow:none}
 .d-tile__ph {aspect-ratio:16/10;border-radius:2px}.d-tile__ph::after {background:linear-gradient(0deg,#15171555,transparent 55%)}
@@ -3953,7 +4008,7 @@ button.d-heatmap__cell { cursor: pointer; }
 @media (min-width:769px) and (max-width:1100px) { .desk-left {display:flex} }
 @media (max-width:1099px) { .d-main .d-col > * {order:initial} }
 @media (max-width:768px) {
-  .ds {padding-top:0}
+  .ds {padding-top:env(safe-area-inset-top)}
   .d-banner {margin:0;border:0;border-top:5px solid var(--folder-accent);border-radius:0}
   .d-toast,.d-sw-bar {z-index:101;bottom:calc(78px + env(safe-area-inset-bottom))}
 }
@@ -4058,7 +4113,9 @@ button.d-heatmap__cell { cursor: pointer; }
    ====================================================================== */
 
 /* Страница: никакого горизонтального скролла (hidden — фолбэк для старых iOS без clip). */
-body.ds-mode { overflow-x: hidden; overflow-x: clip; background: var(--surface-0); }
+body.ds-mode { overflow-x: hidden; overflow-x: clip; background: #141618; }
+html[data-theme='showa'] body.ds-mode { background: #191614; }
+html[data-theme='pine'] body.ds-mode { background: #151715; }
 
 /* Тонкие скроллбары в цвет темы. */
 .ds, .ds * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-faint) 55%, transparent) transparent; }
@@ -4218,104 +4275,4 @@ body.ds-mode { overflow-x: hidden; overflow-x: clip; background: var(--surface-0
 @media (max-width: 430px) {
   .d-covers { grid-template-columns: 1fr; }
   .d-cover__thumb--poster { max-width: 180px; }
-}
-
-/* ==========================================================================
-   静 · Quiet Utility Token Unification (Dark Graphite + Light Washi + Mobile)
-   ========================================================================== */
-.ds ::selection {
-  background: var(--accent-subtle);
-  color: var(--text-primary);
-}
-.d-btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
-}
-.d-btn--primary:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-  color: var(--accent-contrast);
-}
-.d-btn--plus {
-  color: var(--positive);
-  background: var(--positive-subtle);
-  border-color: var(--positive-border);
-}
-.d-btn--plus:hover {
-  background: color-mix(in srgb, var(--positive) 20%, transparent);
-  border-color: var(--positive);
-}
-.d-flip-face {
-  background: var(--surface-2);
-  border-color: var(--border-default);
-  box-shadow: var(--shadow-xs);
-}
-.d-flip-face--back {
-  background: color-mix(in srgb, var(--surface-2) 91%, var(--accent) 9%);
-  border-color: var(--accent-border);
-}
-.d-cs-code,
-.d-guide-code {
-  background: var(--surface-inset);
-  border: 1px solid var(--border-default);
-}
-.d-code-block {
-  background: var(--surface-inset);
-  color: var(--text-primary);
-  border-color: var(--border-default);
-}
-.d-inline-code {
-  background: var(--accent-subtle);
-  border-color: var(--accent-border);
-  color: var(--accent);
-}
-.d-week__grid {
-  background: var(--border-subtle);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  gap: 1px;
-  overflow: hidden;
-}
-.d-day {
-  background: var(--surface-1);
-}
-.d-day:hover {
-  background: var(--surface-2);
-}
-.d-rhythm__modes {
-  border-color: var(--border-default);
-  background: var(--surface-inset);
-}
-.d-rhythm__modes button.is-active,
-.air__modes button.is-on {
-  background: var(--accent-subtle);
-  color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-border) inset;
-}
-.d-rhythm__history {
-  background: var(--surface-2);
-  border-color: var(--border-default);
-}
-.d-cover {
-  background: var(--surface-2);
-  border-color: var(--border-default);
-}
-.d-cover:hover {
-  background: var(--surface-3);
-  border-color: var(--border-hover);
-}
-.d-srs-row--4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-@media (max-width: 560px) {
-  .d-srs-row--4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .d-srs-row--4 .d-btn {
-    min-height: 44px;
-    font-size: 13px;
-  }
 }

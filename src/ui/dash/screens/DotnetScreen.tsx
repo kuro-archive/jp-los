@@ -34,7 +34,6 @@ import {
   addTechGap,
   addTechGapsBatch,
   answerCard,
-  gradeCardSrs,
   importNetCards,
   patchCareer,
   patchLegend,
@@ -49,7 +48,6 @@ import {
   toggleKnown,
   toggleTechGap,
   updateCrmRow,
-  type SrsGrade,
 } from '../ops';
 
 type DotnetTab = 'deck' | 'cr' | 'hq' | 'crm';
@@ -230,7 +228,6 @@ function DeckTab({
   const { data, set } = ui;
   const [blockFilter, setBlockFilter] = useState<FlashcardBlockId | 'all'>('all');
   const [deckPane, setDeckPane] = useState<'cards' | 'guide' | 'practice'>('cards');
-  const [focusMode, setFocusMode] = useState(false);
   const [search, setSearch] = useState(focus?.query ?? '');
   const [flipped, setFlipped] = useState(false);
   const [newBlock, setNewBlock] = useState<FlashcardBlockId>(1);
@@ -346,60 +343,11 @@ function DeckTab({
     );
   };
 
-  const handleGrade = (grade: SrsGrade): void => {
+  const handleAnswer = (known: boolean): void => {
     if (!activeCard) return;
-    gradeCardSrs(set, activeCard.id, grade, today, data.habitItems);
+    answerCard(set, activeCard.id, known, today, data.habitItems);
     setFlipped(false);
   };
-
-  // Клавиатурные хоткеи SRS: Space — переворот карточки, 1–4 — оценка (вне полей ввода и модалок)
-  useEffect(() => {
-    if (deckPane !== 'cards') return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (document.querySelector('[role="dialog"]') !== null) return;
-      const target = event.target;
-      if (target instanceof HTMLElement) {
-        const tag = target.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
-          return;
-        }
-      }
-
-      if (event.code === 'Space' || event.key === ' ') {
-        if (blitz !== null && blitz.finishedSecs === null) {
-          event.preventDefault();
-          setBlitz((prev) => (prev ? { ...prev, revealed: !prev.revealed } : null));
-          return;
-        }
-        if (activeCard !== null) {
-          event.preventDefault();
-          setFlipped((v) => !v);
-        }
-        return;
-      }
-
-      if (event.key === '1' || event.key === '2' || event.key === '3' || event.key === '4') {
-        if (blitz !== null && blitz.finishedSecs === null) {
-          event.preventDefault();
-          gradeBlitz(event.key !== '1');
-          return;
-        }
-        if (activeCard !== null) {
-          event.preventDefault();
-          const map: Record<'1' | '2' | '3' | '4', SrsGrade> = {
-            '1': 'again',
-            '2': 'hard',
-            '3': 'good',
-            '4': 'easy',
-          };
-          handleGrade(map[event.key]);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  });
 
   const handleAdd = (e: Event): void => {
     e.preventDefault();
@@ -478,11 +426,11 @@ function DeckTab({
       </div>
 
       {deckPane === 'cards' ? (
-      <div class={focusMode ? 'd-stack' : 'd-screen__grid'} style={focusMode ? { maxWidth: '780px', width: '100%', margin: '0 auto' } : undefined}>
+      <div class="d-screen__grid">
         {/* Левая колонка: Тренировка SRS / Блиц-экзамен + Добавление / Импорт */}
         <div class="d-stack">
           <section class="d-card">
-            <div class="d-row-between d-mb-12" style={{ flexWrap: 'wrap', gap: '8px' }}>
+            <div class="d-row-between d-mb-12">
               <CardTitle
                 mark="練"
                 text={blitz ? `Блиц-экзамен (${blitz.deck.length} вопросов)` : 'Режим тренировки (SRS)'}
@@ -493,37 +441,26 @@ function DeckTab({
                 }
                 extra="d-mb-0"
               />
-              <div class="d-row-gap-6">
+              {blitz ? (
                 <button
                   type="button"
-                  class={focusMode ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
-                  aria-pressed={focusMode}
-                  onClick={() => setFocusMode((v) => !v)}
-                  title="Скрыть добавление и справочник для чистого фокуса на карточках"
+                  class="d-btn d-btn--sm"
+                  onClick={() => setBlitz(null)}
                 >
-                  {focusMode ? 'Фокус-режим: ВКЛ' : 'Фокус-режим'}
+                  Выйти из блица
                 </button>
-                {blitz ? (
-                  <button
-                    type="button"
-                    class="d-btn d-btn--sm"
-                    onClick={() => setBlitz(null)}
-                  >
-                    Выйти из блица
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    class="d-btn d-btn--sm d-btn--primary"
-                    onClick={startBlitz}
-                    disabled={blitzPoolSize === 0}
-                    title={blitzPoolSize === 0 ? 'В колоде нет карточек' : undefined}
-                  >
-                    <IconBolt size={13} />
-                    <span>Блиц ({blitzPoolSize})</span>
-                  </button>
-                )}
-              </div>
+              ) : (
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm d-btn--primary"
+                  onClick={startBlitz}
+                  disabled={blitzPoolSize === 0}
+                  title={blitzPoolSize === 0 ? 'В колоде нет карточек' : undefined}
+                >
+                  <IconBolt size={13} />
+                  <span>Блиц-экзамен ({blitzPoolSize})</span>
+                </button>
+              )}
             </div>
 
             {blitz ? (
@@ -678,47 +615,25 @@ function DeckTab({
                     </span>
                   </button>
                 </div>
-                <div class="d-srs-row d-srs-row--4">
-                  <button
-                    type="button"
-                    class="d-btn d-btn--sm"
-                    onClick={() => handleGrade('again')}
-                  >
-                    1 · Снова
+                <div class="d-flash__answers">
+                  <button type="button" class="d-btn" onClick={() => handleAnswer(false)}>
+                    Повтор (в начало)
                   </button>
                   <button
                     type="button"
-                    class="d-btn d-btn--sm"
-                    onClick={() => handleGrade('hard')}
+                    class="d-btn d-btn--plus"
+                    onClick={() => handleAnswer(true)}
                   >
-                    2 · Трудно +1д
-                  </button>
-                  <button
-                    type="button"
-                    class="d-btn d-btn--sm d-btn--plus"
-                    onClick={() => handleGrade('good')}
-                  >
-                    3 · Хорошо +3д
-                  </button>
-                  <button
-                    type="button"
-                    class="d-btn d-btn--sm d-btn--primary"
-                    onClick={() => handleGrade('easy')}
-                  >
-                    4 · Легко +7д
+                    Знаю ✓
                   </button>
                 </div>
                 <p class="d-empty d-mt-8">
-                  <span class="d-only-desktop">
-                    Хоткеи: <strong>Space</strong> — показать ответ · <strong>1–4</strong> — оценка SRS.{' '}
-                  </span>
-                  Ответ засчитывает «Карточки .NET» в «Ритме дня».
+                  Ответ засчитывает чекбокс «Карточки .NET» в «Ритме дня» и синхронизирован с виджетом «30 секунд».
                 </p>
               </>
             )}
           </section>
 
-          {!focusMode ? (
           <section class="d-card">
             <CardTitle mark="新" text="Добавить / Импортировать карты" />
             <form class="d-form d-form--col" onSubmit={handleAdd}>
@@ -799,11 +714,9 @@ function DeckTab({
               </form>
             ) : null}
           </section>
-          ) : null}
         </div>
 
         {/* Правая колонка: Справочник с защитой от спойлеров во время тренировки */}
-        {!focusMode ? (
         <section class="d-card">
           <div class="d-row-between d-mb-10">
             <CardTitle
@@ -900,7 +813,6 @@ function DeckTab({
             </ul>
           )}
         </section>
-        ) : null}
       </div>
       ) : blockFilter === 'all' ? (
         <section class="d-card d-block-picker">

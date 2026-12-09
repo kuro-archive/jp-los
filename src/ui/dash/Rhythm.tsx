@@ -47,7 +47,6 @@ export function Rhythm({
   onMove,
 }: RhythmProps) {
   const [editing, setEditing] = useState(false);
-  const [showHeatmap, setShowHeatmap] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [selectedDay, setSelectedDay] = useState<Ymd>(today);
 
@@ -211,48 +210,35 @@ export function Rhythm({
         </div>
       )}
 
-      <div class="d-mt-8">
-        <button
-          type="button"
-          class="cc-expand-btn"
-          aria-expanded={showHeatmap}
-          onClick={() => setShowHeatmap((v) => !v)}
-        >
-          <span>Тепловая карта за 12 недель</span>
-          <span>{showHeatmap ? 'Скрыть ↑' : 'Открыть ↓'}</span>
-        </button>
-        {showHeatmap ? (
-          <div class="d-mt-10">
-            <ActivityHeatmap
-              today={today}
-              entries={heatEntries}
-              weeks={12}
-              unit="прив."
-              thresholds={[1, Math.max(2, Math.ceil(items.length * 0.5)), Math.max(3, items.length)]}
-              compact
-              caption="Ритм за 12 недель · нажми дату, чтобы отметить прошлый день"
-              selectedDay={selectedDay}
-              onSelectDay={setSelectedDay}
-            />
-            {selectedDay < today ? (
-              <div class="d-rhythm__history">
-                <strong>Отметки за {formatHeaderDate(selectedDay)}</strong>
-                {items.map((habit) => {
-                  const checked = (log[selectedDay] ?? []).includes(habit.id);
-                  return (
-                    <label key={habit.id} class="d-rhythm__history-item">
-                      <input
-                        type="checkbox"
-                        class="d-checkbox"
-                        checked={checked}
-                        onChange={() => onToggle(habit.id, selectedDay)}
-                      />
-                      <span>{habit.label}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            ) : null}
+      <div class="d-mt-12">
+        <ActivityHeatmap
+          today={today}
+          entries={heatEntries}
+          weeks={12}
+          unit="прив."
+          thresholds={[1, Math.max(2, Math.ceil(items.length * 0.5)), Math.max(3, items.length)]}
+          compact
+          caption="Ритм за 12 недель · нажми дату, чтобы отметить"
+          selectedDay={selectedDay}
+          onSelectDay={setSelectedDay}
+        />
+        {selectedDay < today ? (
+          <div class="d-rhythm__history">
+            <strong>Отметки за {formatHeaderDate(selectedDay)}</strong>
+            {items.map((habit) => {
+              const checked = (log[selectedDay] ?? []).includes(habit.id);
+              return (
+                <label key={habit.id} class="d-rhythm__history-item">
+                  <input
+                    type="checkbox"
+                    class="d-checkbox"
+                    checked={checked}
+                    onChange={() => onToggle(habit.id, selectedDay)}
+                  />
+                  <span>{habit.label}</span>
+                </label>
+              );
+            })}
           </div>
         ) : null}
       </div>

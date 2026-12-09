@@ -1,6 +1,7 @@
-import { ProgressBar } from '../system';
 import { CardTitle } from './CardTitle';
 import type { BalanceModel, CaptureKind } from './model';
+
+const LIMIT_WARN_RATIO = 0.8;
 
 export interface BalanceProps {
   readonly balance: BalanceModel;
@@ -8,26 +9,19 @@ export interface BalanceProps {
 }
 
 export function Balance({ balance, onCapture }: BalanceProps) {
-  const rateRub =
-    balance.jpyRateMicro > 0
-      ? (balance.jpyRateMicro / 1_000_000).toFixed(2).replace('.', ',')
-      : '—';
+  const percent = Math.max(0, Math.min(100, balance.limitRatio * 100));
+  const warn = balance.limitRatio >= LIMIT_WARN_RATIO;
 
   return (
-    <section class="d-card d-balance" id="d-balance" aria-label="Казна">
-      <CardTitle mark="金" text="Казна" aside={`Курс ${rateRub} ₽/¥`} />
+    <section class="d-card d-balance" id="d-balance" aria-label="Баланс">
+      <CardTitle mark="金" text="Баланс" />
 
-      <div class="d-balance__label">Операционный счёт (RUB)</div>
+      <div class="d-balance__label">Общий счёт</div>
       <div class="d-balance__main d-num">{balance.cardLabel}</div>
 
       <dl class="d-rows">
         <div class="d-row">
-          <dt>
-            Копилка CoE
-            {balance.savingsRubLabel !== '—' ? (
-              <span class="d-row__hint d-num">≈ {balance.savingsRubLabel}</span>
-            ) : null}
-          </dt>
+          <dt>Копилка</dt>
           <dd class="d-num is-pos">{balance.savingsLabel}</dd>
         </div>
         <div class="d-row">
@@ -39,35 +33,38 @@ export function Balance({ balance, onCapture }: BalanceProps) {
             {balance.debtLabel}
           </dd>
         </div>
-        <div class="d-row">
-          <dt>Чистый капитал</dt>
-          <dd class={balance.netMinor >= 0 ? 'd-num is-pos' : 'd-num is-neg'}>
-            {balance.netLabel}
-          </dd>
-        </div>
       </dl>
 
       <div class="d-limit">
-        <ProgressBar
-          value={balance.spentMinor}
-          max={Math.max(1, balance.limitMinor)}
-          tone="auto"
-          autoMode="budget"
-          size="sm"
-          label="Лимит месяца"
-          valueLabel={`${balance.limitSpentLabel} / ${balance.limitTotalLabel}`}
-        />
+        <div class="d-limit__head">
+          <span>лимит месяца</span>
+          <span class="d-num">
+            {balance.limitSpentLabel} / {balance.limitTotalLabel}
+          </span>
+        </div>
+        <div
+          class="d-limit__bar"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(percent)}
+        >
+          <span
+            class={warn ? 'd-limit__fill is-warn' : 'd-limit__fill'}
+            style={{ width: `${percent}%` }}
+          />
+        </div>
       </div>
 
       <div class="d-actions">
         <button type="button" class="d-btn d-btn--plus" onClick={() => onCapture('shift')}>
-          + Смена
+          + смена
         </button>
         <button type="button" class="d-btn" onClick={() => onCapture('expense')}>
-          − Расход
+          − расход
         </button>
-        <button type="button" class="d-btn" onClick={() => onCapture('transfer')}>
-          → В копилку ¥
+        <button type="button" class="d-btn d-only-mobile" onClick={() => onCapture('todo')}>
+          + дело
         </button>
       </div>
     </section>
