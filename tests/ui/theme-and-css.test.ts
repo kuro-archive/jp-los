@@ -372,7 +372,7 @@ describe('R3 — Трёхуровневая иерархия поверхнос�
       '<Dates',
       '<QuickLine ',
       '<Tasks',
-      '<Now ',
+      '<Now',
       '<Week ',
       '<Balance ',
       '<Pulse ',

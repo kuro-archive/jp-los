@@ -24,6 +24,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export interface FlashProps {
   readonly today?: Ymd;
   readonly doneToday?: number;
+  readonly dailyGoal?: number;
   readonly cards: readonly Card[];
   readonly onAnswer: (id: string, known: boolean) => void;
   readonly onOpenDeck: (deck: DeckId) => void;
@@ -32,6 +33,7 @@ export interface FlashProps {
 export function Flash({
   today,
   doneToday = 0,
+  dailyGoal = 10,
   cards,
   onAnswer,
   onOpenDeck,
@@ -85,7 +87,7 @@ export function Flash({
       <CardTitle
         mark="学"
         text="30 секунд"
-        aside={`${doneToday}/10 сегодня`}
+        aside={`${doneToday}/${dailyGoal} сегодня`}
       />
 
       <div class="d-flash__bar">

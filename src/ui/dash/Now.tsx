@@ -4,6 +4,7 @@ import { notifyFocusTimerStarted, notifyFocusTimerStopped } from './ambientAudio
 import { CardTitle } from './CardTitle';
 import { openTasksSorted, type Budget, type UiApi } from './data';
 import { formatShort } from './dates';
+import type { DayMode } from './dayMode';
 import { formatTimerMmSs } from './focusTimer';
 import type { DeadlineRow, Ymd } from './model';
 import { addFocus, addTaskReturningId, patchNow, startNowTimer, toggleTask } from './ops';
@@ -35,17 +36,34 @@ interface FocusSuggestion {
 export interface NowProps {
   readonly today: Ymd;
   readonly ui: UiApi;
+  readonly dayMode?: DayMode;
+  readonly onDayModeChange?: (mode: DayMode) => void;
   readonly deadlines?: readonly DeadlineRow[];
   readonly onNotify?: (msg: string) => void;
 }
 
-export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
+export function Now({
+  today,
+  ui,
+  dayMode = 'normal',
+  onDayModeChange,
+  deadlines = [],
+  onNotify,
+}: NowProps) {
   const { data, set } = ui;
   const { now } = data;
   const timer = now.timer;
   const [tick, setTick] = useState(() => Date.now());
   const [mode, setMode] = useState<'focus' | 'jp' | 'net'>(() => timer?.mode ?? 'jp');
-  const [lowEnergy, setLowEnergy] = useState(false);
+  const [localLowEnergy, setLocalLowEnergy] = useState(false);
+  const lowEnergy = onDayModeChange !== undefined ? dayMode === 'low' : localLowEnergy;
+  const setLowEnergy = (next: boolean): void => {
+    if (onDayModeChange !== undefined) {
+      onDayModeChange(next ? 'low' : 'normal');
+    } else {
+      setLocalLowEnergy(next);
+    }
+  };
   const [microOffset, setMicroOffset] = useState(0);
   const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof window !== 'undefined' && 'Notification' in window
@@ -175,7 +193,7 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
           type="button"
           class={lowEnergy ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
           aria-pressed={lowEnergy}
-          onClick={() => setLowEnergy((v) => !v)}
+          onClick={() => setLowEnergy(!lowEnergy)}
           title="Короткие микро-шаги на 10–20 минут после тяжёлой смены"
         >
           Мало сил (10–20м)

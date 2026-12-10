@@ -175,6 +175,9 @@ const isHabitItemList = (v: unknown): boolean =>
 const isJpSessionType = (v: unknown): boolean =>
   v === 'anki' || v === 'grammar' || v === 'reading' || v === 'listening';
 
+const isDayMode = (v: unknown): boolean =>
+  v === 'normal' || v === 'shift' || v === 'low';
+
 export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boolean>> = {
   tasks: isTask,
   study: isTask,
@@ -189,6 +192,7 @@ export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boole
   habitItems: isHabitItemList,
   habits: isStrArr,
   rhythmShiftDays: isBool,
+  dayModes: isDayMode,
   dotnetLabsDone: isBool,
   focus: isNum,
   now: isNow,

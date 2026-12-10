@@ -50,6 +50,7 @@ import {
   useLiveState,
   type Migration,
 } from '../../store/live';
+import type { DayMode } from './dayMode';
 import type { SectionId, Ymd } from './model';
 import { kvGet } from './store';
 
@@ -277,6 +278,7 @@ export interface UiData {
   readonly habitItems: readonly HabitItem[];
   readonly habits: HabitLog;
   readonly rhythmShiftDays: Readonly<Record<Ymd, boolean>>;
+  readonly dayModes: Readonly<Record<Ymd, DayMode>>;
   readonly dotnetLabsDone: Readonly<Record<string, boolean>>;
   readonly focus: FocusLog;
   readonly now: NowState;
@@ -461,6 +463,7 @@ export const EMPTY_DATA: UiData = {
   habitItems: DEFAULT_HABIT_ITEMS,
   habits: {},
   rhythmShiftDays: {},
+  dayModes: {},
   dotnetLabsDone: {},
   focus: {},
   now: { pinned: null, budget: 'h12', timer: null },
@@ -648,6 +651,9 @@ const isHabitItemList: Guard<readonly HabitItem[]> = (v): v is readonly HabitIte
 const isJpSessionType: Guard<JpSessionType> = (v): v is JpSessionType =>
   v === 'anki' || v === 'grammar' || v === 'reading' || v === 'listening';
 
+const isDayMode: Guard<DayMode> = (v): v is DayMode =>
+  v === 'normal' || v === 'shift' || v === 'low';
+
 /* ---------- Чтение UiData из единого AppState ---------- */
 
 /* ---------- Наложение актуальных текстов seed на сохранённый прогресс ----------
@@ -723,6 +729,7 @@ export function readUiData(state: AppState): UiData {
     habitItems: readOne(state, 'habitItems', isHabitItemList, DEFAULT_HABIT_ITEMS),
     habits: readMap(state, 'habits', isStrArr),
     rhythmShiftDays: readMap(state, 'rhythmShiftDays', isBool),
+    dayModes: readMap(state, 'dayModes', isDayMode),
     dotnetLabsDone: readMap(state, 'dotnetLabsDone', isBool),
     focus: readMap(state, 'focus', isNum),
     now: readOne(state, 'now', isNow, EMPTY_DATA.now),
@@ -779,6 +786,8 @@ export function computeUiDiff<K extends keyof UiData>(
       return diffMap(state, 'habits', value as UiData['habits'], by);
     case 'rhythmShiftDays':
       return diffMap(state, 'rhythmShiftDays', value as UiData['rhythmShiftDays'], by);
+    case 'dayModes':
+      return diffMap(state, 'dayModes', value as UiData['dayModes'], by);
     case 'dotnetLabsDone':
       return diffMap(state, 'dotnetLabsDone', value as UiData['dotnetLabsDone'], by);
     case 'focus':

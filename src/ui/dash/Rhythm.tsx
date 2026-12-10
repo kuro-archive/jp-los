@@ -3,14 +3,16 @@ import { CardTitle } from './CardTitle';
 import { ConfirmDeleteBtn } from './ConfirmDeleteBtn';
 import { matchCoreHabit, type HabitItem, type HabitLog } from './data';
 import { addDays, formatHeaderDate } from './dates';
+import { DAY_MODES, type DayMode } from './dayMode';
 import { IconEdit } from './icons';
 import { ActivityHeatmap } from './widgets';
 import type { Ymd } from './model';
 
 export interface RhythmProps {
   readonly today: Ymd;
-  readonly isShift: boolean;
-  readonly onModeChange: (shift: boolean) => void;
+  readonly mode: DayMode;
+  readonly onModeChange: (mode: DayMode) => void;
+  readonly onOpenReview?: () => void;
   readonly onNavigate: (path: string) => void;
   readonly items: readonly HabitItem[];
   readonly log: HabitLog;
@@ -35,8 +37,9 @@ function calcStreak(today: Ymd, log: HabitLog, habitId: string): number {
 
 export function Rhythm({
   today,
-  isShift,
+  mode,
   onModeChange,
+  onOpenReview,
   onNavigate,
   items,
   log,
@@ -50,11 +53,18 @@ export function Rhythm({
   const [newLabel, setNewLabel] = useState('');
   const [selectedDay, setSelectedDay] = useState<Ymd>(today);
 
+  const isShift = mode === 'shift';
+  const isLow = mode === 'low';
   const doneToday = log[today] ?? [];
-  const mandatory = isShift ? items.filter((h) => { const core = matchCoreHabit(h); return core === 'jp' || core === 'net'; }) : items;
-  const count = mandatory.filter((h) => doneToday.includes(h.id)).length;
-  const allDone = mandatory.length > 0 && count === mandatory.length;
-  const totalCount = isShift ? 2 : items.length;
+  const coreJpNet = items.filter((h) => {
+    const core = matchCoreHabit(h);
+    return core === 'jp' || core === 'net';
+  });
+  const mandatory = isShift || isLow ? coreJpNet : items;
+  const doneMandatory = mandatory.filter((h) => doneToday.includes(h.id)).length;
+  const totalCount = isLow ? 1 : isShift ? Math.max(1, coreJpNet.length) : items.length;
+  const count = isLow ? Math.min(1, doneMandatory) : doneMandatory;
+  const allDone = totalCount > 0 && count >= totalCount;
 
   const weekDays = useMemo(() => {
     const days: Ymd[] = [];
@@ -101,9 +111,30 @@ export function Rhythm({
         </button>
       </div>
 
-      <div class="d-rhythm__modes" role="group" aria-label="Режим дня">
-        <button type="button" class={!isShift ? 'is-active' : ''} aria-pressed={!isShift} onClick={() => onModeChange(false)}>Обычный</button>
-        <button type="button" class={isShift ? 'is-active' : ''} aria-pressed={isShift} onClick={() => onModeChange(true)}>Смена</button>
+      <div class="d-rhythm__bar">
+        <div class="d-rhythm__modes" role="group" aria-label="Режим дня">
+          {DAY_MODES.map((m) => (
+            <button
+              type="button"
+              key={m.id}
+              class={mode === m.id ? 'is-active' : ''}
+              aria-pressed={mode === m.id}
+              onClick={() => onModeChange(m.id)}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        {onOpenReview !== undefined ? (
+          <button
+            type="button"
+            class="d-rhythm__review-btn"
+            onClick={onOpenReview}
+            title="Закрыть день за 60 секунд и сохранить итог в Архив → Ревью"
+          >
+            反省 Итог дня
+          </button>
+        ) : null}
       </div>
       {!editing ? (
         <ul class="d-habits">
@@ -112,13 +143,35 @@ export function Rhythm({
             const streak = calcStreak(today, log, habit.id);
             const coreId = matchCoreHabit(habit);
             const coreById = {
-              jp: { hint: isShift ? '10–15 мин · только повторы Anki, 0 новых' : '45 мин · Anki + кана / учебник', path: 'japanese' },
-              net: { hint: isShift ? '3–5 карточек в «30 секунд»' : '10 карточек + 1 кейс Code Review', path: 'dotnet' },
-              code: { hint: isShift ? 'выходной от кода (опционально в смену)' : '45–60 мин · CRUD / Школа 21 / проект', path: 'study' },
+              jp: {
+                hint: isLow
+                  ? '10 мин · 3 карточки или повторы без новых'
+                  : isShift
+                    ? '10–15 мин · только повторы Anki, 0 новых'
+                    : '45 мин · Anki + кана / учебник',
+                path: 'japanese',
+              },
+              net: {
+                hint: isLow
+                  ? '3 карточки в «30 секунд» — достаточно'
+                  : isShift
+                    ? '3–5 карточек в «30 секунд»'
+                    : '10 карточек + 1 кейс Code Review',
+                path: 'dotnet',
+              },
+              code: {
+                hint: isLow || isShift
+                  ? 'выходной от кода (опционально без чувства вины)'
+                  : '45–60 мин · CRUD / Школа 21 / проект',
+                path: 'study',
+              },
             };
             const core = coreId === null ? null : coreById[coreId];
             return (
-              <li key={habit.id} class={isShift && coreId === 'code' ? 'd-habit-row is-optional' : 'd-habit-row'}>
+              <li
+                key={habit.id}
+                class={(isShift || isLow) && coreId === 'code' ? 'd-habit-row is-optional' : 'd-habit-row'}
+              >
                 <label class={checked ? 'd-habit is-done' : 'd-habit'}>
                   <input
                     type="checkbox"

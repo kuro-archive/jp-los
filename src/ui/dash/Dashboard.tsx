@@ -1,11 +1,13 @@
-import { useCallback, useMemo } from 'preact/hooks';
+import { useCallback, useMemo, useState } from 'preact/hooks';
 import { shortWindows } from '../../data/plan';
 import { quoteFor } from '../quotes';
 import { Balance } from './Balance';
 import type { CoversApi } from './covers';
-import { rhythmModeForDay, type UiApi } from './data';
+import { matchCoreHabit, type UiApi } from './data';
 import { Dates } from './DatesCard';
+import { dailyFlashGoal, resolveDayMode, type DayMode } from './dayMode';
 import { OrbitalClock } from './DeskWidgets';
+import { EveningReview } from './EveningReview';
 import { Banner } from './Banner';
 import { Air } from './Air';
 import { Pulse } from './Pulse';
@@ -66,6 +68,37 @@ export function Dashboard({
   onNotify,
 }: DashboardProps) {
   const { data, set } = ui;
+  const [reviewOpen, setReviewOpen] = useState(false);
+
+  const shiftsToday = useMemo(
+    () => money.view.events.filter((ev) => ev.day === today && ev.kind === 'shift').length,
+    [money.view.events, today],
+  );
+  const dayMode: DayMode = resolveDayMode(
+    today,
+    data.dayModes,
+    data.rhythmShiftDays,
+    shiftsToday > 0,
+  );
+  const changeDayMode = useCallback(
+    (next: DayMode): void => {
+      set('dayModes', (prev) => ({ ...prev, [today]: next }));
+      set('rhythmShiftDays', (prev) => ({ ...prev, [today]: next === 'shift' }));
+    },
+    [set, today],
+  );
+
+  const reviewHabits = useMemo(() => {
+    const doneToday = data.habits[today] ?? [];
+    const coreJpNet = data.habitItems.filter((h) => {
+      const c = matchCoreHabit(h);
+      return c === 'jp' || c === 'net';
+    });
+    const mandatory = dayMode === 'normal' ? data.habitItems : coreJpNet;
+    const doneCount = mandatory.filter((h) => doneToday.includes(h.id)).length;
+    const total = dayMode === 'low' ? 1 : dayMode === 'shift' ? Math.max(1, coreJpNet.length) : data.habitItems.length;
+    return { done: dayMode === 'low' ? Math.min(1, doneCount) : doneCount, total };
+  }, [data.habits, data.habitItems, today, dayMode]);
 
   const pickDay = useCallback(
     (day: Ymd): void => onOpenCapture(day > today ? 'todo' : 'shift', day),
@@ -182,8 +215,9 @@ export function Dashboard({
             <OrbitalClock />
             <Rhythm
               today={today}
-              isShift={rhythmModeForDay(today, data.rhythmShiftDays, money.view.events.some((event) => event.day === today && event.kind === 'shift'))}
-              onModeChange={(shift) => set('rhythmShiftDays', (prev) => ({ ...prev, [today]: shift }))}
+              mode={dayMode}
+              onModeChange={changeDayMode}
+              onOpenReview={() => setReviewOpen(true)}
               onNavigate={onNavigate}
               items={data.habitItems}
               log={data.habits}
@@ -212,6 +246,7 @@ export function Dashboard({
               placeholder="+ Дело и Enter"
               className="d-tasks--main"
               withDue={false}
+              gentleMode={dayMode !== 'normal'}
               today={today}
               tasks={data.tasks}
               onAdd={(text, due) => {
@@ -220,7 +255,14 @@ export function Dashboard({
               onToggle={(id) => toggleTask(set, 'tasks', id)}
               onRemove={(id) => removeTask(set, 'tasks', id)}
             />
-            <Now today={today} ui={ui} deadlines={windowDeadlines} onNotify={(m) => onNotify(m)} />
+            <Now
+              today={today}
+              ui={ui}
+              dayMode={dayMode}
+              onDayModeChange={changeDayMode}
+              deadlines={windowDeadlines}
+              onNotify={(m) => onNotify(m)}
+            />
             <Week today={today} events={events} onPickDay={pickDay} />
           </div>
           <div class="d-col desk-right">
@@ -229,6 +271,7 @@ export function Dashboard({
             <Flash
               today={today}
               doneToday={data.flashLog[today] ?? 0}
+              dailyGoal={dailyFlashGoal(dayMode)}
               cards={data.cards}
               onAnswer={(id, known) => answerCard(set, id, known, today, data.habitItems)}
               onOpenDeck={(deck) => onNavigate(deck === 'jp' ? 'japanese' : 'dotnet')}
@@ -245,6 +288,19 @@ export function Dashboard({
           </div>
         </main>
       </div>
+
+      {reviewOpen ? (
+        <EveningReview
+          today={today}
+          mode={dayMode}
+          habitsDone={reviewHabits.done}
+          habitsTotal={reviewHabits.total}
+          shiftsToday={shiftsToday}
+          ui={ui}
+          onClose={() => setReviewOpen(false)}
+          onNotify={(m) => onNotify(m)}
+        />
+      ) : null}
     </>
   );
 }

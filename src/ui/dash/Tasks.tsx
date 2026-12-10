@@ -11,6 +11,7 @@ export interface TasksProps {
   readonly placeholder: string;
   readonly className: string;
   readonly withDue: boolean;
+  readonly gentleMode?: boolean;
   readonly today: Ymd;
   readonly tasks: readonly Task[];
   readonly onAdd: (text: string, due: Ymd | null) => void;
@@ -24,6 +25,7 @@ export function Tasks({
   placeholder,
   className,
   withDue,
+  gentleMode = false,
   today,
   tasks,
   onAdd,
@@ -53,8 +55,19 @@ export function Tasks({
       {visible.length === 0 ? <p class="d-empty">Список пуст.</p> : null}
 
       <ul class="d-tasks__list">
-        {visible.map((t) => (
-          <li key={t.id} class={t.done ? 'd-task is-done' : 'd-task'}>
+        {visible.map((t) => {
+          const isSoftMuted = gentleMode && !t.done && (t.due === null || t.due > today);
+          return (
+          <li
+            key={t.id}
+            class={
+              t.done
+                ? 'd-task is-done'
+                : isSoftMuted
+                  ? 'd-task is-gentle-muted'
+                  : 'd-task'
+            }
+          >
             <label class="d-task__main">
               <input
                 type="checkbox"
@@ -80,7 +93,8 @@ export function Tasks({
               ×
             </button>
           </li>
-        ))}
+          );
+        })}
       </ul>
 
       <form class={withDue ? 'd-tasks__form d-tasks__form--due' : 'd-tasks__form'} onSubmit={submit}>

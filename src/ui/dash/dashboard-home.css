@@ -335,12 +335,19 @@
   margin-bottom: 0;
   flex: 1;
 }
+.d-rhythm__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: -2px 0 10px;
+}
 .d-rhythm__modes {
   display: flex;
-  gap: 3px;
-  margin: -5px 0 10px auto;
+  gap: 2px;
   width: max-content;
-  padding: 3px;
+  padding: 2px;
   border: 1px solid var(--border);
   border-radius: 4px;
 }
@@ -348,7 +355,7 @@
   border: 0;
   background: transparent;
   color: var(--text-muted);
-  padding: 5px 8px;
+  padding: 4px 7px;
   font: 10px var(--mono);
   cursor: pointer;
   border-radius: 2px;
@@ -357,6 +364,96 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
   box-shadow: 0 0 0 1px var(--border-strong) inset;
+}
+.d-rhythm__review-btn {
+  border: 0;
+  border-bottom: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  padding: 3px 2px;
+  font: 10.5px var(--mono);
+  cursor: pointer;
+  transition: color var(--t), border-color var(--t);
+}
+.d-rhythm__review-btn:hover {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.d-task.is-gentle-muted {
+  opacity: 0.68;
+  transition: opacity var(--t);
+}
+.d-task.is-gentle-muted:hover,
+.d-task.is-gentle-muted:focus-within {
+  opacity: 1;
+}
+
+/* ---------- Вечерний итог дня (反省) ---------- */
+.d-review-modal {
+  width: min(520px, calc(100vw - 28px));
+  max-height: calc(100vh - 36px);
+  overflow: auto;
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.d-review-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.d-review-modal__head > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.d-review-modal__mark {
+  color: var(--accent);
+  font: 500 15px/1 var(--mark);
+}
+.d-review-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+.d-review-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.d-review-stats span {
+  color: var(--text-muted);
+  font: 10px/1.2 var(--mono);
+  text-transform: uppercase;
+}
+.d-review-stats strong {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.d-review-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.d-review-field > span {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.d-review-modal__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
 }
 
 .d-habit-row {
