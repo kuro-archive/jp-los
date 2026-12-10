@@ -21,6 +21,8 @@ import type { CaptureCategory, Ymd } from '../model';
 import { signedMovement, titleOfMovement, type MoneyLive } from '../money';
 import {
   computeCoeKpiPaceHint,
+  computeMonthlyBurnMetrics,
+  computeMonthShiftNpdReserveMinor,
   filterMovementsLog,
   formatShiftCost,
   type MovementFilterKind,
@@ -73,10 +75,33 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
   const [limitOpen, setLimitOpen] = useState(false);
   const [limitVal, setLimitVal] = useState(() => String(Math.round(balance.limitMinor / 100)));
 
+  // Режим «После Ozon» (переключает фокус формы с смен на оклад/накопления CoE)
+  const [afterOzon, setAfterOzon] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('jp-los:after-ozon') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleAfterOzon = (): void => {
+    const next = !afterOzon;
+    setAfterOzon(next);
+    try {
+      window.localStorage.setItem('jp-los:after-ozon', next ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+    if (next && tab === 'shift') {
+      setTab('income');
+      setAmount('');
+    }
+    onNotify(next ? 'Режим «После Ozon»: фокус на зарплату и CoE' : 'Обычный режим со сменами');
+  };
+
   // Форма операций
-  const [tab, setTab] = useState<OpTab>('shift');
+  const [tab, setTab] = useState<OpTab>(() => (afterOzon ? 'income' : 'shift'));
   const [transferDest, setTransferDest] = useState<TransferDest>('savings');
-  const [amount, setAmount] = useState(lastShift.amountText);
+  const [amount, setAmount] = useState(() => (afterOzon ? '' : lastShift.amountText));
   const [hours, setHours] = useState(lastShift.hoursText);
   const [toJpy, setToJpy] = useState('');
   const [category, setCategory] = useState<CaptureCategory>('groceries');
@@ -453,6 +478,14 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
     return minor !== null ? formatShiftCost(minor, avgShiftMinor) : null;
   }, [tab, amount, avgShiftMinor]);
   const spentShiftsLabel = formatShiftCost(balance.spentMinor, avgShiftMinor);
+  const burn = useMemo(
+    () => computeMonthlyBurnMetrics(today, balance.spentMinor, balance.limitMinor),
+    [today, balance.spentMinor, balance.limitMinor],
+  );
+  const npdReserveMinor = useMemo(
+    () => computeMonthShiftNpdReserveMinor(today, money.state?.movements ?? {}),
+    [today, money.state?.movements],
+  );
 
   const coePaceHint = useMemo(
     () =>
@@ -855,6 +888,29 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
                 <span>Изменить лимит</span>
                 <IconEdit size={12} />
               </button>
+            </div>
+
+            <div class="d-burn-strip d-mt-8" aria-label="Темп расходов и НПД">
+              <div>
+                <span>Безопасно/день</span>
+                <strong class="d-num is-pos">{formatMoney(burn.safePerDayMinor, 'RUB')}</strong>
+              </div>
+              <div>
+                <span>Темп/день</span>
+                <strong class="d-num">{formatMoney(burn.burnPerDayMinor, 'RUB')}</strong>
+              </div>
+              <div>
+                <span>Прогноз месяца</span>
+                <strong class={burn.overBudget ? 'd-num is-neg' : 'd-num'}>
+                  {formatMoney(burn.projectedMinor, 'RUB')}
+                </strong>
+              </div>
+              {npdReserveMinor > 0 ? (
+                <div>
+                  <span>Резерв 6% НПД</span>
+                  <strong class="d-num is-acc">{formatMoney(npdReserveMinor, 'RUB')}</strong>
+                </div>
+              ) : null}
             </div>
 
             {limitOpen ? (
@@ -1326,6 +1382,59 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
                       <span class={ripe ? 'd-dates__when is-ripe d-num' : 'd-dates__when d-num'}>
                         {ripe ? '72ч прошли' : `${Math.ceil(leftMs / 3_600_000)} ч`}
                       </span>
+                      {ripe && wishMinor !== null && wishMinor > 0 ? (
+                        <div class="d-row-gap-6">
+                          <button
+                            type="button"
+                            class="d-btn d-btn--sm"
+                            title="Записать как расход и убрать из карантина"
+                            onClick={() => {
+                              void money
+                                .capture({
+                                  kind: 'expense',
+                                  day: today,
+                                  amountText: w.priceText,
+                                  category: 'other',
+                                  note: w.text,
+                                })
+                                .then((res) => {
+                                  if (res.ok) {
+                                    removeWish(set, w.id);
+                                    onNotify(`Куплено: ${w.text} (−${w.priceText} ₽)`);
+                                  } else {
+                                    onNotify(res.message);
+                                  }
+                                });
+                            }}
+                          >
+                            Купил
+                          </button>
+                          <button
+                            type="button"
+                            class="d-btn d-btn--sm d-btn--plus"
+                            title="Отказаться от покупки и перевести сумму в Копилку Японии"
+                            onClick={() => {
+                              void money
+                                .capture({
+                                  kind: 'transfer',
+                                  day: today,
+                                  amountText: w.priceText,
+                                  note: `Отказ 72ч: ${w.text}`,
+                                })
+                                .then((res) => {
+                                  if (res.ok) {
+                                    removeWish(set, w.id);
+                                    onNotify(`Отказ от импульса → ${w.priceText} ₽ ушли в Копилку ✓`);
+                                  } else {
+                                    onNotify(res.message);
+                                  }
+                                });
+                            }}
+                          >
+                            → Копилка
+                          </button>
+                        </div>
+                      ) : null}
                       <button
                         type="button"
                         class="d-icon-btn"
@@ -1343,7 +1452,18 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
           </section>
 
           <section class="d-card">
-            <CardTitle mark="算" text="Симулятор накоплений (CoE ¥2M)" />
+            <div class="d-row-between d-mb-10">
+              <CardTitle mark="算" text="Симулятор накоплений (CoE ¥2M)" extra="d-mb-0" />
+              <button
+                type="button"
+                class={afterOzon ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
+                aria-pressed={afterOzon}
+                onClick={toggleAfterOzon}
+                title="Переключить фокус формы операций с смен на оклад Middle .NET"
+              >
+                После Ozon
+              </button>
+            </div>
             <div class="d-grid-2">
               <div class="d-field d-mb-0">
                 <span class="d-field__label">Откладывать в месяц, ₽</span>

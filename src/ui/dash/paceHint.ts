@@ -218,3 +218,57 @@ export function formatShiftCost(amountMinor: number, avgShiftMinor: number): str
   const label = String(rounded).replace('.', ',');
   return `≈ ${label} см.`;
 }
+
+/* ---------- 5. Burn-rate, безопасный дневной бюджет и резерв 6% НПД ---------- */
+
+export interface MonthlyBurnMetrics {
+  readonly dayOfMonth: number;
+  readonly daysInMonth: number;
+  readonly daysLeft: number;
+  readonly burnPerDayMinor: number;
+  readonly projectedMinor: number;
+  readonly safePerDayMinor: number;
+  readonly overBudget: boolean;
+}
+
+export function computeMonthlyBurnMetrics(
+  today: DayKey,
+  spentMinor: number,
+  limitMinor: number,
+): MonthlyBurnMetrics {
+  const parts = today.split('-').map(Number);
+  const year = parts[0] ?? 2026;
+  const month = parts[1] ?? 12;
+  const dayOfMonth = Math.max(1, parts[2] ?? 1);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const daysLeft = Math.max(1, daysInMonth - dayOfMonth + 1);
+  const safeSpent = Math.max(0, spentMinor);
+  const safeLimit = Math.max(0, limitMinor);
+  const burnPerDayMinor = Math.round(safeSpent / dayOfMonth);
+  const projectedMinor = Math.round(burnPerDayMinor * daysInMonth);
+  const remaining = Math.max(0, safeLimit - safeSpent);
+  const safePerDayMinor = Math.round(remaining / daysLeft);
+  return {
+    dayOfMonth,
+    daysInMonth,
+    daysLeft,
+    burnPerDayMinor,
+    projectedMinor,
+    safePerDayMinor,
+    overBudget: safeLimit > 0 && projectedMinor > safeLimit,
+  };
+}
+
+export function computeMonthShiftNpdReserveMinor(
+  today: DayKey,
+  movements: Readonly<Record<string, Movement>>,
+): number {
+  const ym = today.slice(0, 7);
+  let monthShiftsMinor = 0;
+  for (const mv of Object.values(movements)) {
+    if (mv.del || mv.kind !== 'in' || mv.category !== 'shift') continue;
+    if (mv.day.slice(0, 7) !== ym) continue;
+    monthShiftsMinor += Math.max(0, mv.baseAmt);
+  }
+  return Math.round(monthShiftsMinor * 0.06);
+}

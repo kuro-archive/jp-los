@@ -38,6 +38,7 @@ import {
   importNetCards,
   patchCareer,
   patchLegend,
+  patchSim,
   removeCard,
   removeCrmRow,
   removeTechGap,
@@ -47,6 +48,7 @@ import {
   toggleCareerId,
   toggleCodeReview,
   toggleKnown,
+  toggleMilestone,
   toggleTechGap,
   updateCrmRow,
 } from '../ops';
@@ -1442,6 +1444,11 @@ function CrmGapsTaxTab({
   const [salary, setSalary] = useState('200–240к net');
   const [stage, setStage] = useState<CrmStage>('applied');
   const [note, setNote] = useState('');
+  const [editCrmId, setEditCrmId] = useState<string | null>(null);
+  const [editCompany, setEditCompany] = useState('');
+  const [editChannel, setEditChannel] = useState('');
+  const [editSalary, setEditSalary] = useState('');
+  const [editNote, setEditNote] = useState('');
 
   const [gapText, setGapText] = useState('');
   const [gapModalId, setGapModalId] = useState<string | null>(null);
@@ -1658,10 +1665,74 @@ function CrmGapsTaxTab({
                         {formatShort(row.updatedDay)}
                       </span>
                     </div>
-                    <div class="d-muted-sm">
-                      {row.channel}
-                      {row.note ? ` · ${row.note}` : ''}
-                    </div>
+                    {editCrmId === row.id ? (
+                      <form
+                        class="d-form d-form--col d-mt-8"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!editCompany.trim()) return;
+                          updateCrmRow(
+                            set,
+                            row.id,
+                            {
+                              company: editCompany.trim(),
+                              channel: editChannel.trim() || row.channel,
+                              salary: editSalary.trim(),
+                              note: editNote.trim(),
+                            },
+                            today,
+                          );
+                          setEditCrmId(null);
+                          onNotify('Запись CRM обновлена');
+                        }}
+                      >
+                        <div class="d-grid-2">
+                          <input
+                            class="d-input d-input--compact"
+                            type="text"
+                            value={editCompany}
+                            placeholder="Компания"
+                            onInput={(e) => setEditCompany(e.currentTarget.value)}
+                          />
+                          <input
+                            class="d-input d-input--compact d-num"
+                            type="text"
+                            value={editSalary}
+                            placeholder="Вилка"
+                            onInput={(e) => setEditSalary(e.currentTarget.value)}
+                          />
+                        </div>
+                        <div class="d-grid-2">
+                          <input
+                            class="d-input d-input--compact"
+                            type="text"
+                            value={editChannel}
+                            placeholder="Канал"
+                            onInput={(e) => setEditChannel(e.currentTarget.value)}
+                          />
+                          <input
+                            class="d-input d-input--compact"
+                            type="text"
+                            value={editNote}
+                            placeholder="Заметка / дата фоллоу-апа"
+                            onInput={(e) => setEditNote(e.currentTarget.value)}
+                          />
+                        </div>
+                        <div class="d-row-end">
+                          <button type="button" class="d-btn d-btn--sm" onClick={() => setEditCrmId(null)}>
+                            Отмена
+                          </button>
+                          <button type="submit" class="d-btn d-btn--sm d-btn--primary">
+                            Сохранить
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div class="d-muted-sm">
+                        {row.channel}
+                        {row.note ? ` · ${row.note}` : ''}
+                      </div>
+                    )}
                     <div class="d-row-between d-mt-8">
                       <div class="d-cats">
                         {CRM_STAGES.map((st) => (
@@ -1669,13 +1740,42 @@ function CrmGapsTaxTab({
                             type="button"
                             key={st.id}
                             class={row.stage === st.id ? 'd-cat d-cat--xs is-on' : 'd-cat d-cat--xs'}
-                            onClick={() => updateCrmRow(set, row.id, { stage: st.id }, today)}
+                            onClick={() => {
+                              updateCrmRow(set, row.id, { stage: st.id }, today);
+                              if (
+                                st.id === 'offer' &&
+                                data.milestones.some((m) => m.id === 'm4' && !m.done)
+                              ) {
+                                toggleMilestone(set, 'm4', today);
+                                onNotify('Оффер получен! Веха m4 (Middle .NET) отмечена ✓');
+                              }
+                            }}
                           >
                             {st.label}
                           </button>
                         ))}
                       </div>
-                      <ConfirmDeleteBtn iconOnly ariaLabel="Удалить компанию из CRM" onConfirm={() => removeCrmRow(set, row.id)} />
+                      <div class="d-row-gap-6">
+                        <button
+                          type="button"
+                          class="d-icon-btn"
+                          aria-label="Редактировать запись CRM"
+                          onClick={() => {
+                            if (editCrmId === row.id) {
+                              setEditCrmId(null);
+                              return;
+                            }
+                            setEditCrmId(row.id);
+                            setEditCompany(row.company);
+                            setEditChannel(row.channel);
+                            setEditSalary(row.salary);
+                            setEditNote(row.note);
+                          }}
+                        >
+                          <IconEdit size={13} />
+                        </button>
+                        <ConfirmDeleteBtn iconOnly ariaLabel="Удалить компанию из CRM" onConfirm={() => removeCrmRow(set, row.id)} />
+                      </div>
                     </div>
                   </li>
                 );
@@ -1818,6 +1918,30 @@ function CrmGapsTaxTab({
               <dd class="d-num">{ndfl.npdText}</dd>
             </div>
           </dl>
+          <div class="d-row-between d-mt-12">
+            <span class="d-muted-sm">
+              При жизни на 35 000 ₽/мес можно откладывать{' '}
+              <strong class="d-num is-acc">
+                {Math.max(0, data.career.ndflNetMonthly - 35_000).toLocaleString('ru-RU')} ₽/мес
+              </strong>
+            </span>
+            <button
+              type="button"
+              class="d-btn d-btn--sm d-btn--accent"
+              onClick={() => {
+                const estSave = Math.max(
+                  50_000,
+                  Math.round((data.career.ndflNetMonthly - 35_000) / 5_000) * 5_000,
+                );
+                patchSim(set, { monthlySaveRub: estSave });
+                onNotify(
+                  `В симулятор CoE (Финансы) передано ${estSave.toLocaleString('ru-RU')} ₽/мес`,
+                );
+              }}
+            >
+              Примерить в CoE →
+            </button>
+          </div>
         </section>
       </div>
     </div>

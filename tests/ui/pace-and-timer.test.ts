@@ -8,6 +8,8 @@ import {
 import {
   computeCoeKpiPaceHint,
   computeJpKpiPaceHint,
+  computeMonthlyBurnMetrics,
+  computeMonthShiftNpdReserveMinor,
   filterMovementsLog,
 } from '../../src/ui/dash/paceHint';
 import { resolveMidnightRollover } from '../../src/ui/dash/hooks';
@@ -164,5 +166,24 @@ describe('Таймер вкладки, прогнозы KPI и фильтр жу
     expect(resolveMidnightRollover('2026-12-09', '2026-12-09', '2026-12-10')).toBe('2026-12-10');
     expect(resolveMidnightRollover('2026-12-05', '2026-12-09', '2026-12-10')).toBe('2026-12-05');
     expect(resolveMidnightRollover('2026-12-09', '2026-12-09', '2026-12-09')).toBe('2026-12-09');
+  });
+
+  it('считает burn-rate, безопасный бюджет на день и резерв 6% НПД со смен месяца', () => {
+    const burn = computeMonthlyBurnMetrics('2026-12-10', 1_000_000, 3_000_000);
+    expect(burn.dayOfMonth).toBe(10);
+    expect(burn.daysInMonth).toBe(31);
+    expect(burn.daysLeft).toBe(22);
+    expect(burn.burnPerDayMinor).toBe(100_000);
+    expect(burn.projectedMinor).toBe(3_100_000);
+    expect(burn.overBudget).toBe(true);
+    expect(burn.safePerDayMinor).toBe(Math.round(2_000_000 / 22));
+
+    const npd = computeMonthShiftNpdReserveMinor('2026-12-10', {
+      s1: makeMov({ id: 's1', kind: 'in', category: 'shift', baseAmt: 500_000, day: '2026-12-04' }),
+      s2: makeMov({ id: 's2', kind: 'in', category: 'shift', baseAmt: 500_000, day: '2026-12-09' }),
+      old: makeMov({ id: 'old', kind: 'in', category: 'shift', baseAmt: 500_000, day: '2026-11-28' }),
+      inc: makeMov({ id: 'inc', kind: 'in', category: 'other-income', baseAmt: 2_000_000, day: '2026-12-05' }),
+    });
+    expect(npd).toBe(60_000); // 6% от 10 000 ₽ = 600 ₽
   });
 });
