@@ -50,6 +50,7 @@ import {
   useLiveState,
   type Migration,
 } from '../../store/live';
+import type { KanjiMark } from '../../data/kanji';
 import type { DayMode } from './dayMode';
 import type { SectionId, Ymd } from './model';
 import { kvGet } from './store';
@@ -296,6 +297,7 @@ export interface UiData {
   readonly jpTypeLog: JpTypeLog;
   readonly jpVocab: JpVocabState;
   readonly jpStages: readonly JpStage[];
+  readonly kanjiStatus: Readonly<Record<string, KanjiMark>>;
   readonly flashLog: FlashDoneLog;
 }
 
@@ -481,6 +483,7 @@ export const EMPTY_DATA: UiData = {
   jpTypeLog: {},
   jpVocab: DEFAULT_JP_VOCAB,
   jpStages: DEFAULT_JP_STAGES,
+  kanjiStatus: {},
   flashLog: {},
 };
 
@@ -654,6 +657,9 @@ const isJpSessionType: Guard<JpSessionType> = (v): v is JpSessionType =>
 const isDayMode: Guard<DayMode> = (v): v is DayMode =>
   v === 'normal' || v === 'shift' || v === 'low';
 
+const isKanjiMark: Guard<KanjiMark> = (v): v is KanjiMark =>
+  v === 'learning' || v === 'known';
+
 /* ---------- Чтение UiData из единого AppState ---------- */
 
 /* ---------- Наложение актуальных текстов seed на сохранённый прогресс ----------
@@ -749,6 +755,7 @@ export function readUiData(state: AppState): UiData {
     jpTypeLog: readMap(state, 'jpTypeLog', isJpSessionType),
     jpVocab: readOne(state, 'jpVocab', isJpVocab, DEFAULT_JP_VOCAB),
     jpStages: readList(state, 'jpStages', isJpStage).map(overlayJpStage),
+    kanjiStatus: readMap(state, 'kanjiStatus', isKanjiMark),
     flashLog: readMap(state, 'flashLog', isNum),
   };
 }
@@ -822,6 +829,8 @@ export function computeUiDiff<K extends keyof UiData>(
       return diffOne(state, 'jpVocab', value as UiData['jpVocab'], by);
     case 'jpStages':
       return diffList(state, 'jpStages', value as UiData['jpStages'], by);
+    case 'kanjiStatus':
+      return diffMap(state, 'kanjiStatus', value as UiData['kanjiStatus'], by);
     case 'flashLog':
       return diffMap(state, 'flashLog', value as UiData['flashLog'], by);
   }

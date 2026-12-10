@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { CardTitle } from '../CardTitle';
+import { KanjiMatrix } from '../KanjiMatrix';
 import { JapaneseImmersionChart } from '../charts';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { DateField } from '../DateField';
@@ -76,6 +77,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
 
   // Мини-колода японского
   const [flipped, setFlipped] = useState(false);
+  const [audioQuiz, setAudioQuiz] = useState(false);
   const [showAllDeck, setShowAllDeck] = useState(false);
   const [deckFilter, setDeckFilter] = useState('');
   const [showBulkImport, setShowBulkImport] = useState(false);
@@ -202,6 +204,12 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
   const jpCards = useMemo(() => data.cards.filter((c) => c.deck === 'jp'), [data.cards]);
   const jpKnown = jpCards.filter((c) => c.known).length;
   const activeCard = useMemo(() => pickCard(jpCards, today), [jpCards, today]);
+
+  useEffect(() => {
+    if (audioQuiz && !flipped && activeCard !== null) {
+      speakJapanese(activeCard.front);
+    }
+  }, [audioQuiz, flipped, activeCard?.id]);
 
   const submitCard = (e: Event): void => {
     e.preventDefault();
@@ -592,19 +600,35 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                 extra="d-mb-0"
               />
               {activeCard ? (
-                <button
-                  type="button"
-                  class="d-icon-btn"
-                  aria-label="Озвучить по-японски"
-                  title="Озвучить слово (ja-JP)"
-                  onClick={() => {
-                    if (!speakJapanese(activeCard.front)) {
-                      onNotify('Синтез речи ja-JP недоступен в этом браузере');
-                    }
-                  }}
-                >
-                  <IconSpeaker size={15} />
-                </button>
+                <div class="d-row-gap-6">
+                  <button
+                    type="button"
+                    class={audioQuiz ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
+                    aria-pressed={audioQuiz}
+                    title="Услышь и угадай: скрывает написание до переворота карточки"
+                    onClick={() => {
+                      const next = !audioQuiz;
+                      setAudioQuiz(next);
+                      setFlipped(false);
+                      if (next) speakJapanese(activeCard.front);
+                    }}
+                  >
+                    Аудио-квиз
+                  </button>
+                  <button
+                    type="button"
+                    class="d-icon-btn"
+                    aria-label="Озвучить по-японски"
+                    title="Озвучить слово (ja-JP)"
+                    onClick={() => {
+                      if (!speakJapanese(activeCard.front)) {
+                        onNotify('Синтез речи ja-JP недоступен в этом браузере');
+                      }
+                    }}
+                  >
+                    <IconSpeaker size={15} />
+                  </button>
+                </div>
               ) : null}
             </div>
             {activeCard ? (
@@ -617,25 +641,37 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                   >
                     <span class="d-flip-face d-flip-face--front">
                       <span class="d-trainer-card__side">
-                        ЗНАК / СЛОВО
+                        {audioQuiz ? 'УСЛЫШЬ И УГАДАЙ' : 'ЗНАК / СЛОВО'}
                         {(activeCard.nextReviewAt ?? activeCard.due) ? (
                           <span class="d-num">
                             {' '}· след. {formatShort((activeCard.nextReviewAt ?? activeCard.due)!)}
                           </span>
                         ) : null}
                       </span>
-                      <span
-                        class={
-                          activeCard.front.length <= 4
-                            ? 'd-trainer-card__kanji'
-                            : 'd-trainer-card__body'
-                        }
-                      >
-                        {activeCard.front}
-                      </span>
+                      {audioQuiz ? (
+                        <span class="d-audio-quiz-face">
+                          <span class="d-audio-quiz-face__mark" aria-hidden="true">聞</span>
+                          <span class="d-muted-sm">
+                            Прослушай (кнопка звука выше) и нажми, чтобы проверить кандзи
+                          </span>
+                        </span>
+                      ) : (
+                        <span
+                          class={
+                            activeCard.front.length <= 4
+                              ? 'd-trainer-card__kanji'
+                              : 'd-trainer-card__body'
+                          }
+                        >
+                          {activeCard.front}
+                        </span>
+                      )}
                     </span>
                     <span class="d-flip-face d-flip-face--back">
                       <span class="d-trainer-card__side">ЧТЕНИЕ И ПЕРЕВОД</span>
+                      {audioQuiz ? (
+                        <span class="d-trainer-card__kanji">{activeCard.front}</span>
+                      ) : null}
                       <span class="d-trainer-card__body">{activeCard.back}</span>
                     </span>
                   </button>
@@ -1071,6 +1107,33 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
           </section>
         </div>
       </div>
+
+      <KanjiMatrix
+        statusMap={data.kanjiStatus}
+        onSetStatus={(ch, next) => {
+          set('kanjiStatus', (prev) => {
+            const copy = { ...prev };
+            if (next === null) delete copy[ch];
+            else copy[ch] = next;
+            return copy;
+          });
+        }}
+        onAddToDeck={(entry) => {
+          const exists = jpCards.some((c) => c.front.trim() === entry.char);
+          if (exists) {
+            onNotify(`Кандзи ${entry.char} уже есть в колоде`);
+            return;
+          }
+          addCard(
+            set,
+            'jp',
+            entry.char,
+            `${entry.on} / ${entry.kun} · ${entry.meaning} (${entry.example})`,
+          );
+          onNotify(`Кандзи ${entry.char} добавлен в колоду 日本語`);
+        }}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

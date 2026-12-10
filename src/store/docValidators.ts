@@ -178,6 +178,9 @@ const isJpSessionType = (v: unknown): boolean =>
 const isDayMode = (v: unknown): boolean =>
   v === 'normal' || v === 'shift' || v === 'low';
 
+const isKanjiMark = (v: unknown): boolean =>
+  v === 'learning' || v === 'known';
+
 export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boolean>> = {
   tasks: isTask,
   study: isTask,
@@ -210,6 +213,7 @@ export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boole
   jpTypeLog: isJpSessionType,
   jpVocab: isJpVocab,
   jpStages: isJpStage,
+  kanjiStatus: isKanjiMark,
   flashLog: isNum,
 };
 
