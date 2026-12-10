@@ -65,6 +65,10 @@ export function runSync(): Promise<SyncResult | null> {
     setStatus({ phase: 'off' });
     return Promise.resolve(null);
   }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (status.phase !== 'pending') setStatus({ phase: 'pending', message: '' });
+    return Promise.resolve(null);
+  }
   setStatus({ phase: 'syncing', message: '' });
   running = syncNow(cfg)
     .then((result) => {
@@ -106,13 +110,18 @@ export function startAutoSync(): void {
   started = true;
   onLocalWrite(() => schedule(DEBOUNCE_MS));
   window.addEventListener('online', () => schedule(1_000));
+  window.addEventListener('pagehide', () => {
+    if (status.phase === 'pending') runSync().catch(() => undefined);
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && status.phase === 'pending') {
       runSync().catch(() => undefined);
     }
     if (document.visibilityState === 'visible') schedule(1_500);
   });
-  if (loadConfig()) runSync().catch(() => undefined);
+  if (loadConfig() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    runSync().catch(() => undefined);
+  }
 }
 
 export function useSyncStatus(): SyncStatus {

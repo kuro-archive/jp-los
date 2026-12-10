@@ -900,20 +900,26 @@
   .d-main {
     display: flex;
     flex-direction: column;
-    gap: 28px;
+    gap: 26px;
   }
   .d-col,
-  .desk-left {
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    gap: 24px;
-  }
+  .desk-left,
   .desk-center,
   .desk-right {
-    display: flex;
+    display: contents;
   }
-  .desk-left .air { width: 100%; }
+  .d-main .d-qline { order: 1; }
+  .d-main .d-now { order: 2; }
+  .d-main .d-rhythm { order: 3; }
+  .d-main .d-tasks { order: 4; }
+  .d-main .d-balance { order: 5; }
+  .d-main .pulse { order: 6; }
+  .d-main .d-dates { order: 7; }
+  .d-main .d-flash { order: 8; }
+  .d-main .d-week { order: 9; }
+  .d-main .d-inbox { order: 10; }
+  .d-main .air { order: 11; width: 100%; }
+  .d-main .desk-orbit { order: 12; }
   .desk-orbit__dial { max-width: 190px; }
 
   .d-inbox__bar { flex-direction: column; align-items: stretch; gap: 10px; }

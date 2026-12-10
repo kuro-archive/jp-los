@@ -58,19 +58,21 @@ describe('Карточка «Готовность к Японии» (Pulse.tsx)'
     expect(formatReadinessPct(1)).toBe('100%');
   });
 
-  it('на стартовых данных считает 7 этапов / 51 шаг японского, вехи m1–m10, долг 74 564 ₽ и 4 пункта чемодана', () => {
+  it('на стартовых данных считает 6 треков до вылета (включая .NET, японский до N3 и вехи m1–m8)', () => {
     const res = computeJapanReadiness(EMPTY_DATA, makeMoney());
     expect(res.overallPct).toBe(0);
     expect(res.overallLabel).toBe('0%');
-    expect(res.rows).toHaveLength(5);
+    expect(res.rows).toHaveLength(6);
 
-    const [coe, debt, jp, milestones, packing] = res.rows;
+    const [coe, debt, jp, dotnet, milestones, packing] = res.rows;
     expect(coe?.detail).toContain('¥0 из ¥2\u00a0000\u00a0000');
     expect(debt?.detail).toContain('74\u00a0564 ₽');
     expect(debt?.detail).toContain('≈ 15 смен');
-    expect(jp?.detail).toBe('0/7 эт. · 0/51 шаг. · 0/950 ч');
-    expect(milestones?.title).toBe('Вехи плана m1–m10');
-    expect(milestones?.detail).toContain('0/10 · далее 01:');
+    expect(jp?.detail).toContain('шаг. до вылета · 0/950 ч');
+    expect(dotnet?.key).toBe('dotnet');
+    expect(dotnet?.detail).toContain('карты 0/');
+    expect(milestones?.title).toBe('Вехи до вылета m1–m8');
+    expect(milestones?.detail).toContain('0/8 · далее 01:');
     expect(milestones?.deepTarget).toMatchObject({ section: 'projects', subtab: 'milestones' });
     expect(packing?.detail).toContain('0/4 · 2 загранпаспорта');
     expect(packing?.deepTarget).toMatchObject({ kind: 'list', section: 'archive', id: 'list_pack_jp' });
@@ -120,22 +122,23 @@ describe('Карточка «Готовность к Японии» (Pulse.tsx)'
       ),
     };
     const r1 = computeJapanReadiness(renamed, makeMoney());
-    expect(r1.rows[4]?.progress).toBe(0.5);
-    expect(r1.rows[4]?.detail).toContain('2/4 ·');
+    expect(r1.rows[5]?.progress).toBe(0.5);
+    expect(r1.rows[5]?.detail).toContain('2/4 ·');
 
     const deleted: UiData = {
       ...EMPTY_DATA,
       lists: EMPTY_DATA.lists.filter((l) => l.id !== 'list_pack_jp'),
     };
     const r2 = computeJapanReadiness(deleted, makeMoney({ debtMinor: 0, savingsJpy: 2_000_000 }));
-    expect(r2.rows[4]?.progress).toBeNull();
-    // Из 4 оставшихся активных треков 2 закрыты на 100% (CoE и Долг), 2 на 0% -> ровно 50%
-    expect(r2.overallPct).toBe(50);
+    expect(r2.rows[5]?.progress).toBeNull();
+    // Из 5 оставшихся активных треков 2 закрыты на 100% (CoE и Долг), 3 на 0% -> ровно 40%
+    expect(r2.overallPct).toBe(40);
   });
 
-  it('показывает 100% ✓ только когда закрыты все 5 треков', () => {
+  it('показывает 100% ✓ только когда закрыты все 6 треков до вылета', () => {
     const doneData: UiData = {
       ...EMPTY_DATA,
+      jpVocab: { words: 3000, kanji: 600, baseMinutes: 950 * 60 },
       jpStages: EMPTY_DATA.jpStages.map((st) => ({
         ...st,
         steps: st.steps.map((s) => ({ ...s, done: true })),
@@ -153,6 +156,7 @@ describe('Карточка «Готовность к Японии» (Pulse.tsx)'
     );
     expect(res.overallPct).toBe(100);
     expect(res.overallLabel).toBe('100% ✓');
-    expect(res.rows[2]?.detail).toContain('7/7 эт. · 51/51 шаг.');
+    expect(res.rows[2]?.detail).toContain('950/950 ч');
+    expect(res.rows[3]?.detail).toContain('закрыта ✓');
   });
 });

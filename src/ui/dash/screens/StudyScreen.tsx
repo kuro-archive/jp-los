@@ -1,9 +1,13 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { CardTitle } from '../CardTitle';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { DateField } from '../DateField';
 import type { UiApi } from '../data';
 import { formatShort } from '../dates';
+import {
+  consumePendingSearchTarget,
+  subscribeSearchTarget,
+} from '../globalSearch';
 import { IconEdit } from '../icons';
 import type { Ymd } from '../model';
 import {
@@ -47,6 +51,22 @@ export function StudyScreen({ today, ui, onNotify }: StudyScreenProps) {
   const [editTaskId, setEditTaskId] = useState<string | null>(null);
   const [editTaskText, setEditTaskText] = useState('');
   const [editTaskDue, setEditTaskDue] = useState<string>('');
+
+  useEffect(() => {
+    const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
+      if (!t || t.section !== 'study') return;
+      const found = data.study.find((item) => item.id === t.id);
+      if (found?.subjectId) setSelectedSubj(found.subjectId);
+      else setSelectedSubj('all');
+    };
+    applyTarget(consumePendingSearchTarget('study'));
+    return subscribeSearchTarget((t) => {
+      if (t.section === 'study') {
+        consumePendingSearchTarget('study');
+        applyTarget(t);
+      }
+    });
+  }, [data.study]);
 
   const createSubject = (e: Event): void => {
     e.preventDefault();

@@ -1,4 +1,5 @@
 import { CardTitle } from './CardTitle';
+import { codeReviewCases } from '../../data/dotnet';
 import { totalJpHours, type CustomList, type UiData } from './data';
 import { dispatchSearchTarget, type SearchDeepTarget } from './globalSearch';
 import type { MoneyPort, SectionId } from './model';
@@ -28,7 +29,7 @@ export function findPackingList(lists: readonly CustomList[]): CustomList | unde
 }
 
 export interface ReadinessRow {
-  readonly key: 'coe' | 'debt' | 'japanese' | 'milestones' | 'packing';
+  readonly key: 'coe' | 'debt' | 'japanese' | 'dotnet' | 'milestones' | 'packing';
   readonly section: SectionId;
   readonly title: string;
   readonly detail: string;
@@ -91,40 +92,65 @@ export function computeJapanReadiness(
     rightLabel: debtProgress === null ? '↗' : `${formatReadinessPct(debtProgress)} ↗`,
   };
 
-  // 3. Японский: 7 этапов / 51 шаг + часы до 950 ч
-  const totalStages = data.jpStages.length;
-  const doneStages = data.jpStages.filter(
-    (st) => st.steps.length > 0 && st.steps.every((s) => s.done),
-  ).length;
-  const jpSteps = data.jpStages.flatMap((stage) => stage.steps);
+  // 3. Японский к вылету (Этапы 01–04 + 07 и часы до 950 ч N3; пострелокационные 05–06 не занижают вылет)
+  const preStages = data.jpStages.filter((st) => st.code !== '05' && st.code !== '06');
+  const activeJpStages = preStages.length > 0 ? preStages : data.jpStages;
+  const jpSteps = activeJpStages.flatMap((stage) => stage.steps);
   const jpStepsDone = jpSteps.filter((step) => step.done).length;
   const jpHours = totalJpHours(data);
-  const jpProgress = jpSteps.length > 0 ? ratio(jpStepsDone, jpSteps.length) : ratio(jpHours, 950);
+  const stepsRatio = jpSteps.length > 0 ? ratio(jpStepsDone, jpSteps.length) : 0;
+  const hoursRatio = ratio(jpHours, 950);
+  const jpProgress = jpSteps.length > 0 ? (stepsRatio + hoursRatio) / 2 : hoursRatio;
   const jpRow: ReadinessRow = {
     key: 'japanese',
     section: 'japanese',
-    title: 'Японский · маршрут',
-    detail: `${doneStages}/${totalStages} эт. · ${jpStepsDone}/${jpSteps.length} шаг. · ${jpHours}/950 ч`,
+    title: 'Японский → N3 (950 ч)',
+    detail: `${jpStepsDone}/${jpSteps.length} шаг. до вылета · ${jpHours}/950 ч`,
     progress: jpProgress,
     rightLabel: `${formatReadinessPct(jpProgress)} ↗`,
   };
 
-  // 4. Вехи плана m1–m10
-  const mTotal = data.milestones.length;
-  const mDone = data.milestones.filter((m) => m.done).length;
-  const nextMilestone = data.milestones.find((m) => !m.done);
+  // 4. Middle .NET: оффер (m4 / CRM offer) или прогресс базы (колода + Live CR)
+  const netCards = data.cards.filter((c) => c.deck === 'net');
+  const netKnown = netCards.filter((c) => c.known).length;
+  const crDone = codeReviewCases.filter((c) => data.codeReviewDone.includes(c.id)).length;
+  const hasOffer =
+    data.milestones.some((m) => m.id === 'm4' && m.done) ||
+    data.crm.some((r) => r.stage === 'offer');
+  const netDeckTarget = Math.max(1, Math.ceil(netCards.length * 0.85));
+  const netProgress = hasOffer
+    ? 1
+    : (ratio(netKnown, netDeckTarget) + ratio(crDone, Math.max(1, codeReviewCases.length))) / 2;
+  const dotnetRow: ReadinessRow = {
+    key: 'dotnet',
+    section: 'dotnet',
+    title: 'Middle .NET · оффер',
+    detail: hasOffer
+      ? 'Оффер / веха m4 закрыта ✓'
+      : `карты ${netKnown}/${netCards.length} · CR ${crDone}/${codeReviewCases.length}`,
+    progress: netProgress,
+    rightLabel: `${formatReadinessPct(netProgress)} ↗`,
+  };
+
+  // 5. Вехи плана до вылета m1–m8 (+ постпереездные m9–m10 отдельно)
+  const preMilestones = data.milestones.filter((m) => m.id !== 'm9' && m.id !== 'm10');
+  const activeMilestones = preMilestones.length > 0 ? preMilestones : data.milestones;
+  const postCount = Math.max(0, data.milestones.length - activeMilestones.length);
+  const mTotal = activeMilestones.length;
+  const mDone = activeMilestones.filter((m) => m.done).length;
+  const nextMilestone = activeMilestones.find((m) => !m.done);
   const lastMilestoneNum =
-    mTotal > 0 ? Number(data.milestones[mTotal - 1]!.code) || mTotal : 10;
+    mTotal > 0 ? Number(activeMilestones[mTotal - 1]!.code) || mTotal : 8;
   const mProgress = mTotal > 0 ? ratio(mDone, mTotal) : 0;
   const milestonesRow: ReadinessRow = {
     key: 'milestones',
     section: 'projects',
-    title: `Вехи плана m1–m${lastMilestoneNum}`,
+    title: `Вехи до вылета m1–m${lastMilestoneNum}`,
     detail:
       mTotal === 0
         ? 'вехи не заданы'
         : nextMilestone === undefined
-          ? `${mDone}/${mTotal} закрыто ✓`
+          ? `${mDone}/${mTotal} закрыто ✓${postCount > 0 ? ` (+${postCount} после прилёта)` : ''}`
           : `${mDone}/${mTotal} · далее ${nextMilestone.code}: ${nextMilestone.title}`,
     progress: mProgress,
     rightLabel: `${formatReadinessPct(mProgress)} ↗`,
@@ -173,7 +199,14 @@ export function computeJapanReadiness(
     };
   }
 
-  const rows: readonly ReadinessRow[] = [coeRow, debtRow, jpRow, milestonesRow, packingRow];
+  const rows: readonly ReadinessRow[] = [
+    coeRow,
+    debtRow,
+    jpRow,
+    dotnetRow,
+    milestonesRow,
+    packingRow,
+  ];
 
   if (!money.connected) {
     return {

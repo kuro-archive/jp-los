@@ -673,7 +673,7 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
           <section class="d-card">
             <CardTitle
               mark="標"
-              text="Ключевые вехи маршрута (8)"
+              text={`Ключевые вехи маршрута (${data.milestones.length})`}
               aside={`${milestonesDone}/${data.milestones.length}`}
             />
             <ul class="d-timeline">

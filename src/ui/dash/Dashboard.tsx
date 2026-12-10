@@ -12,6 +12,7 @@ import { Banner } from './Banner';
 import { Air } from './Air';
 import { Pulse } from './Pulse';
 import { daysBetween, formatHeaderDate } from './dates';
+import { dispatchSearchTarget } from './globalSearch';
 import { Flash } from './Flash';
 import { Inbox } from './Inbox';
 import type {
@@ -283,7 +284,10 @@ export function Dashboard({
                 addTaskReturningId(set, 'tasks', text, null);
                 onNotify('Перенесено в задачи');
               }}
-              onOpenNotes={() => onNavigate('archive')}
+              onOpenNotes={() => {
+                dispatchSearchTarget({ kind: 'note', section: 'archive', id: '', subtab: 'notes' });
+                onNavigate('archive');
+              }}
             />
           </div>
         </main>

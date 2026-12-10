@@ -74,11 +74,26 @@ function sendBackgroundNotification(mins: number, label: string): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   if (document.visibilityState !== 'hidden') return;
+  const title = '静 · Сессия фокуса завершена';
+  const options: NotificationOptions = {
+    body: `Засчитано +${mins} мин (${label})`,
+    silent: true,
+    tag: 'jp-los-focus-done',
+  };
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    void navigator.serviceWorker.ready
+      .then((reg) => reg.showNotification(title, options))
+      .catch(() => {
+        try {
+          new Notification(title, options);
+        } catch {
+          /* ignore */
+        }
+      });
+    return;
+  }
   try {
-    new Notification('静 · Сессия фокуса завершена', {
-      body: `Засчитано +${mins} мин (${label})`,
-      silent: true,
-    });
+    new Notification(title, options);
   } catch {
     /* В некоторых мобильных PWA конструктор Notification недоступен напрямую. */
   }
