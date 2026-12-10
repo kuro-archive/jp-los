@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { lowEnergyActions } from '../../data/plan';
+import { notifyFocusTimerStarted, notifyFocusTimerStopped } from './ambientAudio';
 import { CardTitle } from './CardTitle';
 import { openTasksSorted, type Budget, type UiApi } from './data';
 import { formatShort } from './dates';
@@ -152,6 +153,7 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
   const start = (minutes: number): void => {
     const totalMs = minutes * MINUTE;
     patchNow(set, { timer: { endsAt: Date.now() + totalMs, totalMs, mode } });
+    notifyFocusTimerStarted();
   };
 
   const stop = (): void => {
@@ -159,6 +161,7 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
     const elapsed = Math.floor((Date.now() - (timer.endsAt - timer.totalMs)) / MINUTE);
     addFocus(set, today, elapsed, timer.mode ?? 'focus', data.habitItems);
     patchNow(set, { timer: null });
+    notifyFocusTimerStopped();
   };
 
   return (
@@ -199,6 +202,7 @@ export function Now({ today, ui, deadlines = [], onNotify }: NowProps) {
                     m.tag === 'JP' ? 'jp' : m.tag === '.NET' ? 'net' : 'focus';
                   setMode(nextMode);
                   startNowTimer(set, m.mins, nextMode);
+                  notifyFocusTimerStarted();
                   setLowEnergy(false);
                   onNotify?.(`Микро-шаг запущен (${m.mins}м)`);
                 }}

@@ -9,6 +9,9 @@ html[data-theme='showa'] body.ds-mode {
 html[data-theme='pine'] body.ds-mode {
   background: #151715;
 }
+html[data-theme='washi'] body.ds-mode {
+  background: #f3efe6;
+}
 body.ds-mode::before {
   display: none;
 }
@@ -114,6 +117,38 @@ html[data-theme='pine'] .ds {
   --vignette-side: rgba(125, 168, 139, 0.045);
 }
 
+/* Тема 4: Васи / Бумага (дневной лист: тёплая рисовая бумага, тушь суми, киноварь) */
+html[data-theme='washi'] .ds {
+  color-scheme: light;
+  --bg: #f3efe6;
+  --surface: #ece6d9;
+  --surface-2: #e4ddd0;
+  --nav-glass: rgba(243, 239, 230, 0.9);
+  --border: rgba(31, 29, 26, 0.12);
+  --border-strong: rgba(158, 74, 53, 0.36);
+  --hairline: rgba(31, 29, 26, 0.08);
+  --line-2: rgba(31, 29, 26, 0.16);
+  --text: #1f1d1a;
+  --text-muted: #5d564c;
+  --text-faint: #776f63;
+  --accent: #9e4a35;
+  --accent-2: #3f6780;
+  --positive: #3c6b50;
+  --negative: #a94438;
+  --warning: #9c6b22;
+  --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 6px 18px rgba(31, 29, 26, 0.08);
+}
+html[data-theme='washi'] .ds::after { opacity: 0.035; }
+html[data-theme='washi'] .ds .d-day--today .d-day__num { color: #f7f4ec; }
+html[data-theme='washi'] .ds .d-sec-hero__title,
+html[data-theme='washi'] .ds .d-sec-hero__metric-val { color: #f4f0e7; }
+html[data-theme='washi'] .ds .d-sec-hero__sub,
+html[data-theme='washi'] .ds .d-sec-hero__metric-lbl { color: rgba(244, 240, 231, 0.8); }
+html[data-theme='washi'] .ds .d-book-code { background: #e8e1d4; }
+html[data-theme='washi'] .ds .d-book-code code { color: #24211d; }
+html[data-theme='washi'] .ds .d-book-inline-code,
+html[data-theme='washi'] .ds .d-book-markdown :not(pre) > code { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
 /* Ультратонкая текстура японской бумаги поверх всего приложения */
 .ds::after {
   content: '';
@@ -210,7 +245,7 @@ html[data-theme='pine'] .ds {
 
 .ds .d-num {
   font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 .ds .d-nowrap {
   white-space: nowrap;

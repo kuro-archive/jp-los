@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
+import { notifyFocusTimerStopped } from './ambientAudio';
 import type { TimerState, UiApi } from './data';
 import type { Ymd } from './model';
 import { addFocus, patchNow } from './ops';
@@ -123,6 +124,7 @@ export function useFocusTimerLifecycle(
           const label = timerModeLabel(mode);
           addFocus(curUi.set, todayRef.current, mins, mode, curUi.data.habitItems);
           patchNow(curUi.set, { timer: null });
+          notifyFocusTimerStopped();
           playFocusCompleteChime();
           sendBackgroundNotification(mins, label);
           notifyRef.current(`Сессия завершена: +${mins} мин (${label})`);

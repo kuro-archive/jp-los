@@ -219,6 +219,13 @@ describe('R2 — Наследование тем (tokyo, showa, pine) и мат�
         surface2: '#222a23',
         accent: '#c89b6a',
       },
+      washi: {
+        selector: "html[data-theme='washi'] .ds",
+        bg: '#f3efe6',
+        surface: '#ece6d9',
+        surface2: '#e4ddd0',
+        accent: '#9e4a35',
+      },
     };
 
     for (const theme of THEMES) {
@@ -278,7 +285,7 @@ describe('R2 — Наследование тем (tokyo, showa, pine) и мат�
     });
 
     expect(readTheme()).toBe('tokyo');
-    for (const id of ['showa', 'pine', 'tokyo'] as const) {
+    for (const id of ['showa', 'pine', 'washi', 'tokyo'] as const) {
       applyTheme(id);
       expect(attrs.get('data-theme')).toBe(id);
       expect(readTheme()).toBe(id);

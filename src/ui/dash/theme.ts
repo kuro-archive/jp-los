@@ -1,4 +1,4 @@
-export type ThemeId = 'tokyo' | 'showa' | 'pine';
+export type ThemeId = 'tokyo' | 'showa' | 'pine' | 'washi';
 
 const THEME_KEY = 'jp-los:theme';
 
@@ -32,13 +32,20 @@ export const THEMES: readonly ThemeMeta[] = [
     sub: 'Глубокий хвойный графит, бумага и шалфей',
     swatches: ['#151715', '#222A23', '#C89B6A', '#7DA88B'],
   },
+  {
+    id: 'washi',
+    mark: '和',
+    title: 'Васи / Бумага',
+    sub: 'Дневная рисовая бумага, тушь суми и киноварь',
+    swatches: ['#F3EFE6', '#E4DDD0', '#9E4A35', '#3C6B50'],
+  },
 ];
 
 export function readTheme(): ThemeId {
   if (typeof window === 'undefined') return 'tokyo';
   try {
     const raw = window.localStorage.getItem(THEME_KEY);
-    if (raw === 'tokyo' || raw === 'showa' || raw === 'pine') return raw;
+    if (raw === 'tokyo' || raw === 'showa' || raw === 'pine' || raw === 'washi') return raw;
     return 'tokyo';
   } catch {
     return 'tokyo';

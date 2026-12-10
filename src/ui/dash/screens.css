@@ -125,27 +125,30 @@
 .d-subtabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding-bottom: 4px;
+  gap: 18px;
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: 0;
 }
 .d-subtab {
   min-height: 36px;
-  padding: 0 14px;
+  padding: 0 2px 8px;
   border: 0;
-  border-radius: 9px;
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--border) inset;
+  border-bottom: 1.5px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-muted);
   font: 500 13.5px/1 var(--sans);
   cursor: pointer;
-  transition: color var(--t), background var(--t), box-shadow var(--t);
+  transition: color var(--t), border-color var(--t);
 }
-.d-subtab:hover { color: var(--text); background: var(--surface-2); }
+.d-subtab:hover { color: var(--text); background: transparent; }
 .d-subtab.is-on {
-  color: var(--accent);
-  background: rgba(200, 155, 106, 0.12);
-  box-shadow: 0 0 0 1px var(--border-strong) inset;
-  animation: d-tab-on 260ms var(--ease) both;
+  color: var(--text);
+  background: transparent;
+  border-bottom-color: var(--folder-accent, var(--accent));
+  box-shadow: none;
+  animation: none;
 }
 
 .d-kpi-grid {
