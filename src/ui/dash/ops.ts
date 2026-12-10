@@ -20,7 +20,7 @@ import type {
   StudySubject,
   Task,
 } from './data';
-import { addDays } from './dates';
+import { addDays, toYmd } from './dates';
 import type { Ymd } from './model';
 
 export type TaskList = 'tasks' | 'study';
@@ -278,17 +278,91 @@ export function bumpJpVocab(
   }));
 }
 
-export function toggleJpStep(set: Setter, stageId: string, stepId: string): void {
+function setJpStepDone(set: Setter, stepId: string, done: boolean): void {
+  set('jpStages', (prev) => {
+    let changed = false;
+    const next = prev.map((st) => {
+      if (!st.steps.some((s) => s.id === stepId)) return st;
+      return {
+        ...st,
+        steps: st.steps.map((s) => {
+          if (s.id !== stepId || s.done === done) return s;
+          changed = true;
+          return { ...s, done };
+        }),
+      };
+    });
+    return changed ? next : prev;
+  });
+}
+
+function setMasterStepDone(set: Setter, stepId: string, done: boolean): void {
+  set('projects', (prev) => {
+    let changed = false;
+    const next = prev.map((p) => {
+      if (p.id !== 'proj_jp28_master' || !p.stages) return p;
+      const stages = p.stages.map((st) => {
+        if (!st.steps.some((s) => s.id === stepId)) return st;
+        return {
+          ...st,
+          steps: st.steps.map((s) => {
+            if (s.id !== stepId || s.done === done) return s;
+            changed = true;
+            return { ...s, done };
+          }),
+        };
+      });
+      return changed ? { ...p, stages } : p;
+    });
+    return changed ? next : prev;
+  });
+}
+
+function setMilestoneDone(set: Setter, milestoneId: string, done: boolean, today: Ymd): void {
+  set('milestones', (prev) => {
+    let changed = false;
+    const next = prev.map((m) => {
+      if (m.id !== milestoneId || m.done === done) return m;
+      changed = true;
+      return { ...m, done, date: done ? today : '' };
+    });
+    return changed ? next : prev;
+  });
+}
+
+export function toggleJpStep(
+  set: Setter,
+  stageId: string,
+  stepId: string,
+  today?: Ymd,
+): void {
+  let nextDone: boolean | null = null;
   set('jpStages', (prev) =>
     prev.map((st) =>
       st.id === stageId
         ? {
             ...st,
-            steps: st.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done } : s)),
+            steps: st.steps.map((s) => {
+              if (s.id !== stepId) return s;
+              nextDone = !s.done;
+              return { ...s, done: nextDone };
+            }),
           }
         : st,
     ),
   );
+  if (nextDone !== null) {
+    const syncDate = today ?? toYmd(new Date());
+    if (stepId === 'jp2_8') {
+      setMilestoneDone(set, 'm5', nextDone, syncDate);
+      setMasterStepDone(set, 's3_5', nextDone);
+    } else if (stepId === 'jp3_8') {
+      setMilestoneDone(set, 'm6', nextDone, syncDate);
+      setMasterStepDone(set, 's4_1', nextDone);
+    } else if (stepId === 'jp4_7') {
+      setMasterStepDone(set, 's7_1', nextDone);
+    }
+  }
 }
 
 export function addJpStep(
@@ -869,7 +943,9 @@ export function toggleStep(
   projectId: string,
   stepId: string,
   stageId?: string,
+  today?: Ymd,
 ): void {
+  let nextDone: boolean | null = null;
   set('projects', (prev) =>
     prev.map((p) => {
       if (p.id !== projectId) return p;
@@ -880,7 +956,11 @@ export function toggleStep(
             st.id === stageId
               ? {
                   ...st,
-                  steps: st.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done } : s)),
+                  steps: st.steps.map((s) => {
+                    if (s.id !== stepId) return s;
+                    nextDone = !s.done;
+                    return { ...s, done: nextDone };
+                  }),
                 }
               : st,
           ),
@@ -888,10 +968,28 @@ export function toggleStep(
       }
       return {
         ...p,
-        steps: p.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done } : s)),
+        steps: p.steps.map((s) => {
+          if (s.id !== stepId) return s;
+          nextDone = !s.done;
+          return { ...s, done: nextDone };
+        }),
       };
     }),
   );
+  if (projectId === 'proj_jp28_master' && nextDone !== null) {
+    const syncDate = today ?? toYmd(new Date());
+    if (stepId === 's3_5') {
+      setJpStepDone(set, 'jp2_8', nextDone);
+      setMilestoneDone(set, 'm5', nextDone, syncDate);
+    } else if (stepId === 's4_1') {
+      setJpStepDone(set, 'jp3_8', nextDone);
+      setMilestoneDone(set, 'm6', nextDone, syncDate);
+    } else if (stepId === 's7_1') {
+      setJpStepDone(set, 'jp4_7', nextDone);
+    } else if (stepId === 's7_5') {
+      setMilestoneDone(set, 'm8', nextDone, syncDate);
+    }
+  }
 }
 
 export function updateStepGuide(
@@ -950,11 +1048,25 @@ export function removeStep(
 }
 
 export function toggleMilestone(set: Setter, id: string, today: Ymd): void {
+  let nextDone: boolean | null = null;
   set('milestones', (prev) =>
-    prev.map((m) =>
-      m.id === id ? { ...m, done: !m.done, date: !m.done ? today : '' } : m,
-    ),
+    prev.map((m) => {
+      if (m.id !== id) return m;
+      nextDone = !m.done;
+      return { ...m, done: nextDone, date: nextDone ? today : '' };
+    }),
   );
+  if (nextDone !== null) {
+    if (id === 'm5') {
+      setJpStepDone(set, 'jp2_8', nextDone);
+      setMasterStepDone(set, 's3_5', nextDone);
+    } else if (id === 'm6') {
+      setJpStepDone(set, 'jp3_8', nextDone);
+      setMasterStepDone(set, 's4_1', nextDone);
+    } else if (id === 'm8') {
+      setMasterStepDone(set, 's7_5', nextDone);
+    }
+  }
 }
 
 /* ---------- Заметки и произвольные Списки / Коллекции ---------- */

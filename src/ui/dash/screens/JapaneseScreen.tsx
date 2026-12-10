@@ -18,6 +18,7 @@ import { IconEdit, IconLock, IconSpeaker } from '../icons';
 import { computeJpStageLocks } from '../locks';
 import type { Ymd } from '../model';
 import { computeJpKpiPaceHint } from '../paceHint';
+import { applyPracticeStat, togglePracticeHardMap } from '../practiceEval';
 import { ActivityHeatmap, CategorySplitBar, type HeatmapEntry, type SplitSegment } from '../widgets';
 import {
   addCard,
@@ -1006,12 +1007,14 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
             <div class="d-strip d-strip--wrap-desktop d-mb-12" role="tablist">
               {data.jpStages.map((st, idx) => {
                 const doneCnt = st.steps.filter((s) => s.done).length;
+                const stPct =
+                  st.steps.length > 0 ? Math.round((doneCnt / st.steps.length) * 100) : 0;
                 const lockInfo = jpLocks[st.id];
                 const locked = Boolean(lockInfo?.locked);
                 const isActive = st.id === currentStage?.id;
                 const cls = [
                   'd-cat',
-                  'd-cat--sm',
+                  'd-cat--stage',
                   isActive ? 'is-on' : '',
                   locked ? 'is-locked' : idx > 0 ? 'is-unlocked' : '',
                 ]
@@ -1022,11 +1025,23 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
                     type="button"
                     key={st.id}
                     class={cls}
+                    title={lockInfo?.conditionTitle}
                     onClick={() => setActiveStageId(st.id)}
                   >
-                    {locked ? <IconLock size={12} className="d-ico-inline" /> : null}
-                    <span>
-                      {st.code} · {st.short} ({doneCnt}/{st.steps.length})
+                    <span class="d-inline-ico-head">
+                      {locked ? <IconLock size={12} className="d-ico-inline" /> : null}
+                      <span>
+                        {st.code} · {st.short} ({doneCnt}/{st.steps.length})
+                      </span>
+                      {locked && lockInfo ? (
+                        <span class="d-stage-chip-pct d-num">{lockInfo.progressPct}%</span>
+                      ) : null}
+                    </span>
+                    <span class="d-stage-chip-bar" aria-hidden="true">
+                      <span
+                        class={stPct >= 100 && st.steps.length > 0 ? 'is-done' : ''}
+                        style={{ width: `${stPct}%` }}
+                      />
                     </span>
                   </button>
                 );
@@ -1110,6 +1125,23 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
                       </div>
                     </div>
 
+                    {currentJpLock.requirements && currentJpLock.requirements.length > 0 ? (
+                      <ul class="d-lock-reqs" aria-label="Условия разблокировки этапа">
+                        {currentJpLock.requirements.map((req) => (
+                          <li
+                            key={req.label}
+                            class={req.met ? 'd-lock-req d-lock-req--met' : 'd-lock-req'}
+                          >
+                            <span class="d-lock-req__mark" aria-hidden="true">
+                              {req.met ? '✓' : '○'}
+                            </span>
+                            <span class="d-lock-req__label">{req.label}</span>
+                            <span class="d-lock-req__detail d-num">{req.detail}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+
                     <div class="d-stage-lock-preview" aria-hidden="true">
                       {currentStage.steps.slice(0, 3).map((step) => (
                         <div key={step.id} class="d-stage-lock-preview__row">
@@ -1148,7 +1180,7 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
                                   type="checkbox"
                                   class="d-checkbox"
                                   checked={step.done}
-                                  onChange={() => toggleJpStep(set, currentStage.id, step.id)}
+                                  onChange={() => toggleJpStep(set, currentStage.id, step.id, today)}
                                 />
                                 <span class="d-task__text">
                                   <span class="d-task__label">
@@ -1310,6 +1342,13 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
           ) : (
             <KanaKanjiPractice
               practiceRequest={practiceRequest}
+              practiceStats={data.practiceStats}
+              onRecordPractice={(char, passed, score) => {
+                set('practiceStats', (prev) => applyPracticeStat(prev, char, passed, score));
+              }}
+              onToggleHard={(char) => {
+                set('practiceStats', (prev) => togglePracticeHardMap(prev, char));
+              }}
               onNotify={onNotify}
             />
           )}

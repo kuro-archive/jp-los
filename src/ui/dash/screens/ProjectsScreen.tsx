@@ -301,7 +301,7 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
                 </div>
               </div>
 
-              {/* Если у проекта есть этапы (например Мастер-план JP28 — 8 этапов) */}
+              {/* Если у проекта есть этапы (например Мастер-план JP28 — 10 этапов) */}
               {currentProject.stages && currentProject.stages.length > 0 ? (
                 <>
                   <div class="d-strip d-strip--wrap-desktop d-mb-12" role="tablist">
@@ -325,6 +325,7 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
                           type="button"
                           key={st.id}
                           class={cls}
+                          title={lockInfo?.conditionTitle}
                           onClick={() => setActiveStageId(st.id)}
                         >
                           <span class="d-inline-ico-head">
@@ -332,6 +333,9 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
                             <span>
                               {st.code} · {st.date} ({d}/{st.steps.length})
                             </span>
+                            {locked && lockInfo ? (
+                              <span class="d-stage-chip-pct d-num">{lockInfo.progressPct}%</span>
+                            ) : null}
                           </span>
                           <span class="d-stage-chip-bar" aria-hidden="true">
                             <span
@@ -489,6 +493,23 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
                     </div>
                   </div>
 
+                  {currentStageLock.requirements && currentStageLock.requirements.length > 0 ? (
+                    <ul class="d-lock-reqs" aria-label="Условия разблокировки этапа">
+                      {currentStageLock.requirements.map((req) => (
+                        <li
+                          key={req.label}
+                          class={req.met ? 'd-lock-req d-lock-req--met' : 'd-lock-req'}
+                        >
+                          <span class="d-lock-req__mark" aria-hidden="true">
+                            {req.met ? '✓' : '○'}
+                          </span>
+                          <span class="d-lock-req__label">{formatNbspMoney(req.label)}</span>
+                          <span class="d-lock-req__detail d-num">{formatNbspMoney(req.detail)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+
                   <div class="d-stage-lock-preview" aria-hidden="true">
                     {currentStage.steps.slice(0, 3).map((step) => (
                       <div key={step.id} class="d-stage-lock-preview__row">
@@ -529,7 +550,7 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
                                 class="d-checkbox"
                                 checked={step.done}
                                 onChange={() =>
-                                  toggleStep(set, currentProject.id, step.id, currentStage?.id)
+                                  toggleStep(set, currentProject.id, step.id, currentStage?.id, today)
                                 }
                               />
                               <span class="d-task__text">

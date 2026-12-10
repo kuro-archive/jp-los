@@ -53,6 +53,7 @@ import {
 import type { KanjiMark } from '../../data/kanji';
 import type { DayMode } from './dayMode';
 import type { SectionId, Ymd } from './model';
+import type { PracticeCharStat } from './practiceEval';
 import { kvGet } from './store';
 
 /* ---------- Типы всех синхронизируемых коллекций Life OS ---------- */
@@ -298,6 +299,7 @@ export interface UiData {
   readonly jpVocab: JpVocabState;
   readonly jpStages: readonly JpStage[];
   readonly kanjiStatus: Readonly<Record<string, KanjiMark>>;
+  readonly practiceStats: Readonly<Record<string, PracticeCharStat>>;
   readonly flashLog: FlashDoneLog;
 }
 
@@ -484,6 +486,7 @@ export const EMPTY_DATA: UiData = {
   jpVocab: DEFAULT_JP_VOCAB,
   jpStages: DEFAULT_JP_STAGES,
   kanjiStatus: {},
+  practiceStats: {},
   flashLog: {},
 };
 
@@ -660,6 +663,18 @@ const isDayMode: Guard<DayMode> = (v): v is DayMode =>
 const isKanjiMark: Guard<KanjiMark> = (v): v is KanjiMark =>
   v === 'learning' || v === 'known';
 
+const isPracticeCharStat: Guard<PracticeCharStat> = (v): v is PracticeCharStat =>
+  isObj(v) &&
+  isNum(v['attempts']) &&
+  v['attempts'] >= 0 &&
+  isNum(v['errors']) &&
+  v['errors'] >= 0 &&
+  isNum(v['lastScore']) &&
+  v['lastScore'] >= 0 &&
+  v['lastScore'] <= 100 &&
+  isBool(v['hard']) &&
+  isNum(v['updatedAt']);
+
 /* ---------- Чтение UiData из единого AppState ---------- */
 
 /* ---------- Наложение актуальных текстов seed на сохранённый прогресс ----------
@@ -677,6 +692,25 @@ const SEED_JP_STAGES = new Map(defaultJpStages.map((st) => [`jpst_${st.code}`, s
 const SEED_JP_STEPS = new Map(defaultJpStages.flatMap((st) => st.steps.map((s) => [s.id, s] as const)));
 const SEED_MILESTONES = new Map(defaultMilestones.map((m) => [m.id, m]));
 const SEED_CARDS_BY_ID = new Map(DEFAULT_CARDS.map((c) => [c.id, c]));
+const SEED_DEBTS = new Map(defaultDebts.map((d) => [d.id, d]));
+
+const LEGACY_PLAN_GUIDE_MARKERS: readonly string[] = [
+  '26 400 ₽',
+  '4 100 ₽',
+  '15–18 000 ₽',
+  '~16 200 ₽',
+  '@dotnet_jobs',
+  'всего 45 мин/день = 5,25 ч/нед',
+  'мобилке на Kotlin',
+  'официальную справку о трудоустройстве',
+  'переключи 3 утренних слота',
+  'С твоей базой N3 до N2',
+];
+
+function shouldOverlayStepGuide(guide: string | undefined): boolean {
+  if (guide === undefined || guide.trim() === '') return true;
+  return LEGACY_PLAN_GUIDE_MARKERS.some((marker) => guide.includes(marker));
+}
 
 function DEFAULT_JP28_PROJECT_STAGES(): readonly ProjectStage[] {
   return DEFAULT_JP28_PROJECT.stages ?? [];
@@ -688,13 +722,39 @@ function overlayProject(p: Project): Project {
     const seed = SEED_PLAN_STAGES.get(st.code);
     const steps = st.steps.map((s) => {
       const seedStep = SEED_PLAN_STEPS.get(s.id);
-      return seedStep ? { ...s, text: seedStep.title, tag: seedStep.tag } : s;
+      return seedStep
+        ? {
+            ...s,
+            text: seedStep.title,
+            tag: seedStep.tag,
+            ...(shouldOverlayStepGuide(s.guide) ? { guide: seedStep.guide } : {}),
+          }
+        : s;
     });
     return seed ? { ...st, title: seed.title, summary: seed.summary, date: seed.date, unlockRule: seed.unlockRule, steps } : { ...st, steps };
   });
   const presentCodes = new Set(stages.map((st) => st.code));
   const added = DEFAULT_JP28_PROJECT_STAGES().filter((st) => !LEGACY_PLAN_STAGE_CODES.has(st.code) && !presentCodes.has(st.code));
   return { ...p, stages: added.length > 0 ? [...stages, ...added] : stages };
+}
+
+function overlayDebt(d: DebtItem): DebtItem {
+  if (d.id === 'd5' && d.due === '2027-01-15' && d.title === 'Кредитка Т-Банк — полное закрытие') {
+    const seed = SEED_DEBTS.get('d5');
+    return {
+      ...d,
+      due: seed?.due ?? '2027-02-09',
+      deadlineLabel: seed?.deadlineLabel ?? 'до 09.02.2027',
+    };
+  }
+  if (
+    (d.id === 'd6' || d.id === 'd7' || d.id === 'd8' || d.id === 'd9' || d.id === 'd10') &&
+    d.title.includes('(досрочно в янв.)')
+  ) {
+    const seed = SEED_DEBTS.get(d.id);
+    return seed ? { ...d, title: seed.title } : d;
+  }
+  return d;
 }
 
 function overlayJpStage(st: JpStage): JpStage {
@@ -739,9 +799,9 @@ export function readUiData(state: AppState): UiData {
     dotnetLabsDone: readMap(state, 'dotnetLabsDone', isBool),
     focus: readMap(state, 'focus', isNum),
     now: readOne(state, 'now', isNow, EMPTY_DATA.now),
-    debts: readList(state, 'debts', isDebtItem).sort(
-      (a, b) => a.due.localeCompare(b.due) || a.id.localeCompare(b.id),
-    ),
+    debts: readList(state, 'debts', isDebtItem)
+      .map(overlayDebt)
+      .sort((a, b) => a.due.localeCompare(b.due) || a.id.localeCompare(b.id)),
     bnplLocks: readOne(state, 'bnplLocks', isStrArr, []),
     sim: readOne(state, 'sim', isSimSettings, DEFAULT_SIM),
     codeReviewDone: readOne(state, 'codeReviewDone', isStrArr, []),
@@ -756,6 +816,7 @@ export function readUiData(state: AppState): UiData {
     jpVocab: readOne(state, 'jpVocab', isJpVocab, DEFAULT_JP_VOCAB),
     jpStages: readList(state, 'jpStages', isJpStage).map(overlayJpStage),
     kanjiStatus: readMap(state, 'kanjiStatus', isKanjiMark),
+    practiceStats: readMap(state, 'practiceStats', isPracticeCharStat),
     flashLog: readMap(state, 'flashLog', isNum),
   };
 }
@@ -831,6 +892,8 @@ export function computeUiDiff<K extends keyof UiData>(
       return diffList(state, 'jpStages', value as UiData['jpStages'], by);
     case 'kanjiStatus':
       return diffMap(state, 'kanjiStatus', value as UiData['kanjiStatus'], by);
+    case 'practiceStats':
+      return diffMap(state, 'practiceStats', value as UiData['practiceStats'], by);
     case 'flashLog':
       return diffMap(state, 'flashLog', value as UiData['flashLog'], by);
   }

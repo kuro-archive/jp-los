@@ -52,24 +52,24 @@ export const defaultDebts: readonly DebtScheduleItem[] = [
     "paid": false
   },
   {
-    "id": "d5",
-    "title": "Кредитка Т-Банк — полное закрытие",
-    "deadlineLabel": "до 15.01.2027",
-    "due": "2027-01-15",
-    "amtMinor": 2157400,
-    "paid": false
-  },
-  {
     "id": "d6",
-    "title": "New 3DS LL — №2 (досрочно в янв.)",
+    "title": "New 3DS LL — платёж №2",
     "deadlineLabel": "до 06.02.2027",
     "due": "2027-02-06",
     "amtMinor": 414000,
     "paid": false
   },
   {
+    "id": "d5",
+    "title": "Кредитка Т-Банк — полное закрытие",
+    "deadlineLabel": "до 09.02.2027",
+    "due": "2027-02-09",
+    "amtMinor": 2157400,
+    "paid": false
+  },
+  {
     "id": "d7",
-    "title": "New 3DS LL — №3 (досрочно в янв.)",
+    "title": "New 3DS LL — платёж №3",
     "deadlineLabel": "до 06.03.2027",
     "due": "2027-03-06",
     "amtMinor": 414000,
@@ -77,7 +77,7 @@ export const defaultDebts: readonly DebtScheduleItem[] = [
   },
   {
     "id": "d8",
-    "title": "New 3DS LL — №4 (досрочно в янв.)",
+    "title": "New 3DS LL — платёж №4",
     "deadlineLabel": "до 06.04.2027",
     "due": "2027-04-06",
     "amtMinor": 414000,
@@ -85,7 +85,7 @@ export const defaultDebts: readonly DebtScheduleItem[] = [
   },
   {
     "id": "d9",
-    "title": "New 3DS LL — №5 (досрочно в янв.)",
+    "title": "New 3DS LL — платёж №5",
     "deadlineLabel": "до 06.05.2027",
     "due": "2027-05-06",
     "amtMinor": 414000,
@@ -93,7 +93,7 @@ export const defaultDebts: readonly DebtScheduleItem[] = [
   },
   {
     "id": "d10",
-    "title": "New 3DS LL — №6 финал (досрочно в янв.)",
+    "title": "New 3DS LL — платёж №6 финал",
     "deadlineLabel": "до 06.06.2027",
     "due": "2027-06-06",
     "amtMinor": 404400,

@@ -181,6 +181,18 @@ const isDayMode = (v: unknown): boolean =>
 const isKanjiMark = (v: unknown): boolean =>
   v === 'learning' || v === 'known';
 
+const isPracticeCharStat = (v: unknown): boolean =>
+  isObj(v) &&
+  isNum(v['attempts']) &&
+  v['attempts'] >= 0 &&
+  isNum(v['errors']) &&
+  v['errors'] >= 0 &&
+  isNum(v['lastScore']) &&
+  v['lastScore'] >= 0 &&
+  v['lastScore'] <= 100 &&
+  isBool(v['hard']) &&
+  isNum(v['updatedAt']);
+
 export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boolean>> = {
   tasks: isTask,
   study: isTask,
@@ -214,6 +226,7 @@ export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boole
   jpVocab: isJpVocab,
   jpStages: isJpStage,
   kanjiStatus: isKanjiMark,
+  practiceStats: isPracticeCharStat,
   flashLog: isNum,
 };
 

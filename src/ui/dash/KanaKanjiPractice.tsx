@@ -1,9 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
 import { HIRAGANA_SEED, KATAKANA_SEED, type KanaEntry, type KanaVariant } from '../../data/kana';
 import { KANJI_COUNTS, KANJI_SEED, type KanjiLevel } from '../../data/kanji';
+import { getGlyphStrokeSpec, type StrokePath } from '../../data/strokes';
 import { CardTitle } from './CardTitle';
 import { IconSpeaker } from './icons';
 import { speakJapanese } from './ops';
+import {
+  applyPracticeStat,
+  buildRetryPool,
+  evaluatePracticeStrokes,
+  needsRetry,
+  togglePracticeHardMap,
+  type PracticeCharStat,
+  type StrokeEvaluationResult,
+} from './practiceEval';
 
 export type PracticeScript = 'hiragana' | 'katakana' | 'kanji';
 export type PracticeKanjiFilter = 'ALL' | KanjiLevel;
@@ -38,6 +48,9 @@ export interface PracticeRequest {
 export interface KanaKanjiPracticeProps {
   readonly practiceRequest?: PracticeRequest | null;
   readonly onNotify?: (msg: string) => void;
+  readonly practiceStats?: Readonly<Record<string, PracticeCharStat>>;
+  readonly onRecordPractice?: (char: string, passed: boolean, score: number) => void;
+  readonly onToggleHard?: (char: string) => void;
 }
 
 function mapKanaItem(entry: KanaEntry): PracticeItem {
@@ -190,7 +203,33 @@ function drawStrokePath(
   ctx.stroke();
 }
 
-export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracticeProps) {
+function buildSvgStrokePath(stroke: StrokePath): string {
+  const first = stroke[0];
+  if (!first) return '';
+  const parts: string[] = [`M ${(first[0] * 100).toFixed(2)} ${(first[1] * 100).toFixed(2)}`];
+  for (let i = 1; i < stroke.length; i++) {
+    const pt = stroke[i]!;
+    parts.push(`L ${(pt[0] * 100).toFixed(2)} ${(pt[1] * 100).toFixed(2)}`);
+  }
+  return parts.join(' ');
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+export function KanaKanjiPractice({
+  practiceRequest,
+  onNotify,
+  practiceStats,
+  onRecordPractice,
+  onToggleHard,
+}: KanaKanjiPracticeProps) {
+  const uid = useId().replace(/:/g, '');
   const initialKanjiEntry = practiceRequest
     ? KANJI_SEED.find((k) => k.char === practiceRequest.char)
     : undefined;
@@ -206,7 +245,17 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
     practiceRequest?.char ?? HIRAGANA_SEED[0]?.char ?? 'あ',
   );
   const [showGuide, setShowGuide] = useState<boolean>(true);
+  const [memoryRevealed, setMemoryRevealed] = useState<boolean>(false);
+  const [retryOnly, setRetryOnly] = useState<boolean>(false);
+  const [showHint, setShowHint] = useState<boolean>(false);
   const [strokes, setStrokes] = useState<readonly PracticeStroke[]>([]);
+  const [evaluation, setEvaluation] = useState<StrokeEvaluationResult | null>(null);
+  const [localStats, setLocalStats] = useState<Readonly<Record<string, PracticeCharStat>>>({});
+
+  // Анимация порядка черт
+  const [animating, setAnimating] = useState<boolean>(false);
+  const [animStrokeIdx, setAnimStrokeIdx] = useState<number>(0);
+  const [animProgress, setAnimProgress] = useState<number>(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
@@ -214,6 +263,33 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
   const inkColorRef = useRef<string>('#ede9e0');
   const strokesRef = useRef<readonly PracticeStroke[]>(strokes);
   strokesRef.current = strokes;
+  const attemptRecordedRef = useRef<boolean>(false);
+
+  const effectiveStats = practiceStats ?? localStats;
+
+  const recordPracticeAttempt = useCallback(
+    (char: string, passed: boolean, score: number): void => {
+      if (attemptRecordedRef.current) return;
+      attemptRecordedRef.current = true;
+      if (onRecordPractice) {
+        onRecordPractice(char, passed, score);
+      } else {
+        setLocalStats((prev) => applyPracticeStat(prev, char, passed, score));
+      }
+    },
+    [onRecordPractice],
+  );
+
+  const handleToggleHard = useCallback(
+    (char: string): void => {
+      if (onToggleHard) {
+        onToggleHard(char);
+      } else {
+        setLocalStats((prev) => togglePracticeHardMap(prev, char));
+      }
+    },
+    [onToggleHard],
+  );
 
   // Синхронизация запроса на практику из KanjiMatrix («Прописать 筆»)
   useEffect(() => {
@@ -223,13 +299,18 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
       practiceRequest.level ?? entry?.level ?? 'ALL';
     setScript('kanji');
     setKanjiLevel(resolvedLevel);
+    setRetryOnly(false);
     setSelectedChar(practiceRequest.char);
     draftStrokeRef.current = [];
     activePointerIdRef.current = null;
+    attemptRecordedRef.current = false;
     setStrokes([]);
+    setEvaluation(null);
+    setMemoryRevealed(false);
+    setAnimating(false);
   }, [practiceRequest?.nonce, practiceRequest?.char, practiceRequest?.level]);
 
-  const pool = useMemo(
+  const basePool = useMemo(
     () =>
       getPracticePool({
         script,
@@ -239,17 +320,35 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
     [script, kanaShowDakuten, kanjiLevel],
   );
 
+  const retryPool = useMemo(
+    () => buildRetryPool(basePool, effectiveStats),
+    [basePool, effectiveStats],
+  );
+
+  const pool = retryOnly ? retryPool : basePool;
+
   const currentItem = useMemo(
     () => pool.find((item) => item.char === selectedChar) ?? pool[0] ?? null,
     [pool, selectedChar],
   );
+
+  const currentSpec = useMemo(
+    () => (currentItem ? getGlyphStrokeSpec(currentItem.char) : undefined),
+    [currentItem?.char],
+  );
+  const referenceStrokes = currentSpec?.strokes ?? [];
+  const expectedStrokes = referenceStrokes.length;
 
   useEffect(() => {
     if (currentItem && currentItem.char !== selectedChar) {
       setSelectedChar(currentItem.char);
       draftStrokeRef.current = [];
       activePointerIdRef.current = null;
+      attemptRecordedRef.current = false;
       setStrokes([]);
+      setEvaluation(null);
+      setMemoryRevealed(false);
+      setAnimating(false);
     }
   }, [currentItem?.char, selectedChar]);
 
@@ -297,6 +396,8 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
     renderCanvas();
   }, [strokes, currentItem?.char, renderCanvas]);
 
+  const hasCanvas = currentItem !== null;
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -329,27 +430,116 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
       mo?.disconnect();
       window.removeEventListener('resize', syncSizeAndColor);
     };
-  }, [renderCanvas]);
+  }, [renderCanvas, hasCanvas]);
 
-  const selectCharacter = (char: string): void => {
+  // Блокировка нативного скролла и pull-to-refresh при тач-рисовании на мобильной PWA
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const preventTouchScroll = (e: TouchEvent): void => {
+      e.preventDefault();
+    };
+    canvas.addEventListener('touchstart', preventTouchScroll, { passive: false });
+    canvas.addEventListener('touchmove', preventTouchScroll, { passive: false });
+    return () => {
+      canvas.removeEventListener('touchstart', preventTouchScroll);
+      canvas.removeEventListener('touchmove', preventTouchScroll);
+    };
+  }, [hasCanvas]);
+
+  // Последовательная анимация порядка черт (1..N)
+  useEffect(() => {
+    if (!animating || referenceStrokes.length === 0) return undefined;
+
+    if (prefersReducedMotion()) {
+      let stepIdx = 0;
+      setAnimStrokeIdx(0);
+      setAnimProgress(1);
+      const timer = window.setInterval(() => {
+        stepIdx += 1;
+        if (stepIdx >= referenceStrokes.length) {
+          window.clearInterval(timer);
+          setAnimating(false);
+          setAnimStrokeIdx(0);
+          setAnimProgress(0);
+          return;
+        }
+        setAnimStrokeIdx(stepIdx);
+        setAnimProgress(1);
+      }, 450);
+      return () => window.clearInterval(timer);
+    }
+
+    let rafId = 0;
+    const strokeDurationMs = 620;
+    const pauseMs = 180;
+    const stepTotalMs = strokeDurationMs + pauseMs;
+    const startedAt = performance.now();
+
+    const tick = (now: number): void => {
+      const elapsed = now - startedAt;
+      const idx = Math.floor(elapsed / stepTotalMs);
+      if (idx >= referenceStrokes.length) {
+        setAnimating(false);
+        setAnimStrokeIdx(0);
+        setAnimProgress(0);
+        return;
+      }
+      const inStep = elapsed - idx * stepTotalMs;
+      const progress = Math.max(0, Math.min(1, inStep / strokeDurationMs));
+      setAnimStrokeIdx(idx);
+      setAnimProgress(progress);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [animating, currentItem?.char, referenceStrokes.length]);
+
+  const resetDrawingState = (): void => {
     draftStrokeRef.current = [];
     activePointerIdRef.current = null;
+    attemptRecordedRef.current = false;
     setStrokes([]);
+    setEvaluation(null);
+    setMemoryRevealed(false);
+    setAnimating(false);
+  };
+
+  const selectCharacter = (char: string): void => {
+    resetDrawingState();
     setSelectedChar(char);
   };
 
   const switchScript = (nextScript: PracticeScript): void => {
     setScript(nextScript);
-    const nextPool = getPracticePool({
+    const nextBase = getPracticePool({
       script: nextScript,
       kanaShowDakuten,
       kanjiLevel,
     });
-    const first = nextPool[0]?.char ?? (nextScript === 'katakana' ? 'ア' : nextScript === 'kanji' ? '一' : 'あ');
-    draftStrokeRef.current = [];
-    activePointerIdRef.current = null;
-    setStrokes([]);
+    const nextPool = retryOnly ? buildRetryPool(nextBase, effectiveStats) : nextBase;
+    const first =
+      nextPool[0]?.char ??
+      nextBase[0]?.char ??
+      (nextScript === 'katakana' ? 'ア' : nextScript === 'kanji' ? '一' : 'あ');
+    resetDrawingState();
     setSelectedChar(first);
+  };
+
+  const handleCheck = (overrideStrokes?: readonly PracticeStroke[]): void => {
+    if (!currentItem) return;
+    const targetStrokes = overrideStrokes ?? strokes;
+    const result = evaluatePracticeStrokes(targetStrokes, referenceStrokes);
+    setEvaluation(result);
+    if (!showGuide && result.status !== 'empty') {
+      setMemoryRevealed(true);
+    }
+    if (result.status !== 'empty') {
+      recordPracticeAttempt(currentItem.char, result.status === 'pass', result.contourScore);
+    }
   };
 
   const handlePointerDown = (e: PointerEvent): void => {
@@ -405,7 +595,18 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
     const finalized = draftStrokeRef.current;
     draftStrokeRef.current = [];
     if (commit && finalized.length > 0) {
-      setStrokes((prev) => [...prev, [...finalized]]);
+      attemptRecordedRef.current = false;
+      const nextStrokes = [...strokesRef.current, [...finalized]];
+      setStrokes(nextStrokes);
+      // В режиме с образцом автопроверяем при совпадении ожидаемого числа черт;
+      // в режиме «По памяти» оставляем знак скрытым до явного нажатия «Проверить».
+      if (showGuide && expectedStrokes > 0 && nextStrokes.length === expectedStrokes && currentItem) {
+        const result = evaluatePracticeStrokes(nextStrokes, referenceStrokes);
+        setEvaluation(result);
+        recordPracticeAttempt(currentItem.char, result.status === 'pass', result.contourScore);
+      } else {
+        setEvaluation(null);
+      }
     } else {
       renderCanvas();
     }
@@ -413,13 +614,33 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
 
   const handleUndo = (): void => {
     draftStrokeRef.current = [];
+    attemptRecordedRef.current = false;
+    setEvaluation(null);
     setStrokes((prev) => prev.slice(0, -1));
   };
 
   const handleClear = (): void => {
     draftStrokeRef.current = [];
     activePointerIdRef.current = null;
+    attemptRecordedRef.current = false;
     setStrokes([]);
+    setEvaluation(null);
+    if (!showGuide) {
+      setMemoryRevealed(false);
+    }
+  };
+
+  const toggleGuideMode = (): void => {
+    setShowGuide((prev) => {
+      const next = !prev;
+      if (next) {
+        setMemoryRevealed(false);
+      } else {
+        setAnimating(false);
+        setMemoryRevealed(false);
+      }
+      return next;
+    });
   };
 
   const speakCurrent = (): void => {
@@ -429,13 +650,58 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
     }
   };
 
+  const isGuideVisible = showGuide || memoryRevealed;
+  const isMemoryMasked = !showGuide && !memoryRevealed;
+  const currentStat = currentItem ? effectiveStats[currentItem.char] : undefined;
+  const isCurrentHard = Boolean(currentStat?.hard);
+
+  const rawExample = currentItem ? (currentItem.example ?? currentSpec?.example ?? '') : '';
+  const displayGroup = currentItem
+    ? isMemoryMasked
+      ? currentItem.group.replaceAll(currentItem.char, '＿')
+      : currentItem.group
+    : '';
+  const displaySublabel = currentItem
+    ? isMemoryMasked
+      ? currentItem.sublabel.replaceAll(currentItem.char, '＿')
+      : currentItem.sublabel
+    : '';
+  const displayExample =
+    currentItem && rawExample
+      ? isMemoryMasked
+        ? rawExample.replaceAll(currentItem.char, '＿')
+        : rawExample
+      : '';
+  const displayRadical =
+    currentItem && currentSpec?.radical
+      ? isMemoryMasked
+        ? currentSpec.radical.replaceAll(currentItem.char, '＿')
+        : currentSpec.radical
+      : '';
+  const displayRadicalMeaning =
+    currentItem && currentSpec?.radicalMeaning
+      ? isMemoryMasked
+        ? currentSpec.radicalMeaning.replaceAll(currentItem.char, '＿')
+        : currentSpec.radicalMeaning
+      : '';
+  const displayTip =
+    currentItem && currentSpec?.tip
+      ? isMemoryMasked
+        ? currentSpec.tip.replaceAll(currentItem.char, '＿')
+        : currentSpec.tip
+      : '';
+
+  const markerActiveId = `p-arrow-active-${uid}`;
+  const markerMutedId = `p-arrow-muted-${uid}`;
+  const markerDoneId = `p-arrow-done-${uid}`;
+
   return (
     <section class="d-card d-practice-card" aria-label="Прописи каны и кандзи">
       <div class="d-row-between d-mb-10">
         <CardTitle
           mark="筆"
           text="Прописи · Хирагана, Катакана и Кандзи"
-          aside={`${pool.length} зн. · штрихов: ${strokes.length}`}
+          aside={`${pool.length} зн. · штрихов: ${strokes.length}${expectedStrokes > 0 ? `/${expectedStrokes}` : ''}`}
           extra="d-mb-0"
         />
         <div class="d-seg d-seg--sm" role="tablist" aria-label="Выбор азбуки для прописи">
@@ -459,42 +725,53 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
       </div>
 
       <div class="d-practice-toolbar">
-        {script === 'kanji' ? (
-          <div class="d-cats" role="group" aria-label="Уровень кандзи для прописи">
-            {([
-              ['ALL', `Все (${KANJI_COUNTS.total})`],
-              ['N5', `N5 (${KANJI_COUNTS.N5})`],
-              ['N4', `N4 (${KANJI_COUNTS.N4})`],
-              ['N3', `N3 (${KANJI_COUNTS.N3})`],
-            ] as const).map(([lv, label]) => (
+        <div class="d-practice-filters">
+          {script === 'kanji' ? (
+            <div class="d-cats" role="group" aria-label="Уровень кандзи для прописи">
+              {([
+                ['ALL', `Все (${KANJI_COUNTS.total})`],
+                ['N5', `N5 (${KANJI_COUNTS.N5})`],
+                ['N4', `N4 (${KANJI_COUNTS.N4})`],
+                ['N3', `N3 (${KANJI_COUNTS.N3})`],
+              ] as const).map(([lv, label]) => (
+                <button
+                  type="button"
+                  key={lv}
+                  class={kanjiLevel === lv ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+                  onClick={() => setKanjiLevel(lv)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div class="d-cats" role="group" aria-label="Набор знаков каны">
               <button
                 type="button"
-                key={lv}
-                class={kanjiLevel === lv ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
-                onClick={() => setKanjiLevel(lv)}
+                class={!kanaShowDakuten ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+                onClick={() => setKanaShowDakuten(false)}
               >
-                {label}
+                Базовые 46
               </button>
-            ))}
-          </div>
-        ) : (
-          <div class="d-cats" role="group" aria-label="Набор знаков каны">
-            <button
-              type="button"
-              class={!kanaShowDakuten ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
-              onClick={() => setKanaShowDakuten(false)}
-            >
-              Базовые 46
-            </button>
-            <button
-              type="button"
-              class={kanaShowDakuten ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
-              onClick={() => setKanaShowDakuten(true)}
-            >
-              Все + дакутэн (71)
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                class={kanaShowDakuten ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+                onClick={() => setKanaShowDakuten(true)}
+              >
+                Все + дакутэн (71)
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            class={retryOnly ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
+            aria-pressed={retryOnly}
+            onClick={() => setRetryOnly((v) => !v)}
+          >
+            Ошибки / трудные ({retryPool.length})
+          </button>
+        </div>
 
         <div class="d-practice-nav">
           <button
@@ -535,18 +812,31 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
           <div class="d-practice-stage">
             <div class="d-practice-meta">
               <div class="d-practice-meta__head">
-                <span class="d-practice-meta__char">{currentItem.char}</span>
+                <span
+                  class={isMemoryMasked ? 'd-practice-meta__char is-masked' : 'd-practice-meta__char'}
+                  aria-label={isMemoryMasked ? 'Знак скрыт в режиме по памяти' : currentItem.char}
+                >
+                  {isMemoryMasked ? '?' : currentItem.char}
+                </span>
                 <div class="d-practice-meta__copy">
                   <div class="d-practice-meta__title">
-                    <span class="d-tag">{currentItem.group}</span>
+                    <span class="d-tag d-practice-meta__group">{displayGroup}</span>
                     <strong>{currentItem.label}</strong>
                     <button
                       type="button"
                       class="d-icon-btn"
-                      aria-label={`Озвучить ${currentItem.char}`}
+                      aria-label="Озвучить знак"
                       onClick={speakCurrent}
                     >
                       <IconSpeaker size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      class={isCurrentHard ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
+                      aria-pressed={isCurrentHard}
+                      onClick={() => handleToggleHard(currentItem.char)}
+                    >
+                      {isCurrentHard ? 'Трудный ★' : 'Трудный ☆'}
                     </button>
                   </div>
                   {currentItem.script === 'kanji' ? (
@@ -554,14 +844,18 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
                       <div class="d-kanji-detail__readings">
                         <span>Он: <b>{currentItem.on}</b></span>
                         <span>Кун: <b>{currentItem.kun}</b></span>
+                        {expectedStrokes > 0 ? (
+                          <span>Черт: <b>{expectedStrokes}</b></span>
+                        ) : null}
                       </div>
-                      {currentItem.example ? (
-                        <div class="d-kanji-detail__ex">{currentItem.example}</div>
+                      {displayExample ? (
+                        <div class="d-kanji-detail__ex">{displayExample}</div>
                       ) : null}
                     </>
                   ) : (
-                    <div class="d-muted-sm d-num">
-                      {currentItem.script === 'hiragana' ? 'Хирагана' : 'Катакана'} · {currentItem.sublabel}
+                    <div class="d-muted-sm d-num d-practice-meta__sub">
+                      {currentItem.script === 'hiragana' ? 'Хирагана' : 'Катакана'} · {displaySublabel}
+                      {expectedStrokes > 0 ? ` · черт: ${expectedStrokes}` : ''}
                     </div>
                   )}
                 </div>
@@ -580,15 +874,115 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
                   <line x1="0" y1="0" x2="100" y2="100" stroke-dasharray="2 4" class="is-diag" />
                   <line x1="100" y1="0" x2="0" y2="100" stroke-dasharray="2 4" class="is-diag" />
                 </svg>
-                {showGuide ? (
+
+                {isGuideVisible ? (
                   <span class="d-practice-guide">{currentItem.char}</span>
+                ) : null}
+
+                {isGuideVisible && referenceStrokes.length > 0 ? (
+                  <svg
+                    class="d-practice-guide-svg"
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="xMidYMid meet"
+                  >
+                    <defs>
+                      <marker
+                        id={markerActiveId}
+                        viewBox="0 0 8 8"
+                        refX="6"
+                        refY="4"
+                        markerWidth="4.2"
+                        markerHeight="4.2"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 1 1.5 L 7 4 L 1 6.5 z" class="d-practice-arrow is-active" />
+                      </marker>
+                      <marker
+                        id={markerMutedId}
+                        viewBox="0 0 8 8"
+                        refX="6"
+                        refY="4"
+                        markerWidth="4.2"
+                        markerHeight="4.2"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 1 1.5 L 7 4 L 1 6.5 z" class="d-practice-arrow" />
+                      </marker>
+                      <marker
+                        id={markerDoneId}
+                        viewBox="0 0 8 8"
+                        refX="6"
+                        refY="4"
+                        markerWidth="4.2"
+                        markerHeight="4.2"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 1 1.5 L 7 4 L 1 6.5 z" class="d-practice-arrow is-done" />
+                      </marker>
+                    </defs>
+
+                    {referenceStrokes.map((stroke, idx) => {
+                      const d = buildSvgStrokePath(stroke);
+                      const start = stroke[0];
+                      if (!d || !start) return null;
+
+                      let stateCls = 'is-upcoming';
+                      let markerEnd: string | undefined = `url(#${markerMutedId})`;
+                      let dashOffset = 0;
+
+                      if (animating) {
+                        if (idx < animStrokeIdx) {
+                          stateCls = 'is-done';
+                          markerEnd = `url(#${markerDoneId})`;
+                        } else if (idx === animStrokeIdx) {
+                          stateCls = 'is-active';
+                          dashOffset = Math.max(0, 100 * (1 - animProgress));
+                          markerEnd = animProgress >= 0.96 ? `url(#${markerActiveId})` : undefined;
+                        } else {
+                          stateCls = 'is-upcoming is-anim-wait';
+                          markerEnd = undefined;
+                        }
+                      } else if (idx < strokes.length) {
+                        stateCls = 'is-done';
+                        markerEnd = `url(#${markerDoneId})`;
+                      } else if (idx === strokes.length && strokes.length < expectedStrokes) {
+                        stateCls = 'is-active';
+                        markerEnd = `url(#${markerActiveId})`;
+                      }
+
+                      const sx = start[0] * 100;
+                      const sy = start[1] * 100;
+
+                      return (
+                        <g key={idx} class={`d-practice-guide-stroke ${stateCls}`}>
+                          <path
+                            d={d}
+                            pathLength={100}
+                            class="d-practice-guide-path"
+                            markerEnd={markerEnd}
+                            style={
+                              animating && idx === animStrokeIdx
+                                ? { strokeDasharray: '100', strokeDashoffset: `${dashOffset}` }
+                                : undefined
+                            }
+                          />
+                          <g class="d-practice-guide-badge">
+                            <circle cx={sx} cy={sy} r={2.35} />
+                            <text x={sx} y={sy} textAnchor="middle" dominantBaseline="central">
+                              {idx + 1}
+                            </text>
+                          </g>
+                        </g>
+                      );
+                    })}
+                  </svg>
                 ) : null}
               </div>
 
               <canvas
                 ref={canvasRef}
                 class="d-practice-canvas"
-                aria-label={`Холст для прописи ${currentItem.char}`}
+                aria-label={`Холст для прописи ${isMemoryMasked ? 'знака по памяти' : currentItem.char}`}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={(e) => finishStroke(e, true)}
@@ -597,6 +991,13 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
             </div>
 
             <div class="d-practice-controls">
+              <button
+                type="button"
+                class="d-btn d-btn--sm d-btn--primary"
+                onClick={() => handleCheck()}
+              >
+                Проверить
+              </button>
               <button
                 type="button"
                 class="d-btn d-btn--sm"
@@ -617,32 +1018,135 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
                 type="button"
                 class={showGuide ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
                 aria-pressed={showGuide}
-                onClick={() => setShowGuide((v) => !v)}
+                onClick={toggleGuideMode}
               >
-                Образец
+                {showGuide ? 'Образец' : 'По памяти'}
+              </button>
+              <button
+                type="button"
+                class={animating ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
+                disabled={expectedStrokes === 0 || isMemoryMasked}
+                aria-pressed={animating}
+                title={
+                  isMemoryMasked
+                    ? 'Доступно в режиме с образцом или после проверки'
+                    : 'Показать анимацию порядка черт'
+                }
+                onClick={() => {
+                  setAnimStrokeIdx(0);
+                  setAnimProgress(0);
+                  setAnimating((v) => !v);
+                }}
+              >
+                {animating ? 'Стоп' : 'Показать порядок'}
+              </button>
+              <button
+                type="button"
+                class={showHint ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
+                aria-expanded={showHint}
+                onClick={() => setShowHint((v) => !v)}
+              >
+                Подсказка
               </button>
               <span class="d-muted-sm d-num d-practice-strokes-stat">
                 Штрихов: {strokes.length}
+                {expectedStrokes > 0 ? ` / ${expectedStrokes}` : ''}
+                {!showGuide && !memoryRevealed ? ' · без подложки' : ''}
               </span>
             </div>
+
+            {evaluation ? (
+              <div
+                class={`d-practice-feedback is-${evaluation.status}`}
+                role="status"
+                aria-live="polite"
+              >
+                <div class="d-practice-feedback__head">
+                  <strong>{evaluation.summary}</strong>
+                  {evaluation.status !== 'empty' ? (
+                    <span class="d-num d-practice-feedback__score">
+                      {evaluation.contourScore}%
+                    </span>
+                  ) : null}
+                </div>
+                {evaluation.details.length > 0 ? (
+                  <ul class="d-practice-feedback__list">
+                    {evaluation.details.map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+
+            {showHint ? (
+              <div class="d-practice-hint">
+                {currentItem.script === 'kanji' && displayRadical ? (
+                  <div class="d-practice-hint__row">
+                    <span class="d-practice-hint__label">Ключ (радикал)</span>
+                    <span>
+                      <strong>{displayRadical}</strong>
+                      {displayRadicalMeaning ? ` (${displayRadicalMeaning})` : ''}
+                    </span>
+                  </div>
+                ) : (
+                  <div class="d-practice-hint__row">
+                    <span class="d-practice-hint__label">Ряд каны</span>
+                    <span>{displaySublabel}</span>
+                  </div>
+                )}
+                {displayTip ? (
+                  <div class="d-practice-hint__row">
+                    <span class="d-practice-hint__label">Совет</span>
+                    <span>{displayTip}</span>
+                  </div>
+                ) : null}
+                {displayExample ? (
+                  <div class="d-practice-hint__row">
+                    <span class="d-practice-hint__label">Пример употребления</span>
+                    <span>{displayExample}</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div class="d-practice-picker-wrap">
             <div class="d-practice-picker" role="grid" aria-label="Выбор знака для прописи">
               {pool.map((item) => {
                 const isSelected = item.char === currentItem.char;
+                const st = effectiveStats[item.char];
+                const isRetryItem = needsRetry(st);
+                const cellCls = [
+                  'd-practice-cell',
+                  isSelected ? 'is-selected' : '',
+                  isRetryItem ? 'is-retry' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
                 return (
                   <button
                     type="button"
                     key={item.char}
-                    class={isSelected ? 'd-practice-cell is-selected' : 'd-practice-cell'}
+                    class={cellCls}
                     aria-pressed={isSelected}
-                    title={`${item.char} — ${item.label} (${item.sublabel})`}
+                    title={
+                      isMemoryMasked && isSelected
+                        ? 'Знак скрыт в режиме «По памяти»'
+                        : `${item.char} — ${item.label} (${item.sublabel})`
+                    }
                     onClick={() => selectCharacter(item.char)}
                   >
-                    <span class="d-practice-cell__glyph">{item.char}</span>
+                    <span class="d-practice-cell__glyph">
+                      {isMemoryMasked && isSelected ? '?' : item.char}
+                    </span>
                     {item.script !== 'kanji' ? (
                       <span class="d-practice-cell__sub d-num">{item.label}</span>
+                    ) : null}
+                    {st?.hard ? (
+                      <span class="d-practice-cell__mark" aria-hidden="true">★</span>
+                    ) : st && st.errors > 0 ? (
+                      <span class="d-practice-cell__mark is-err" aria-hidden="true">•</span>
                     ) : null}
                   </button>
                 );
@@ -651,7 +1155,22 @@ export function KanaKanjiPractice({ practiceRequest, onNotify }: KanaKanjiPracti
           </div>
         </div>
       ) : (
-        <p class="d-empty">Знаков для практики не найдено.</p>
+        <div class="d-empty-state">
+          <p class="d-empty">
+            {retryOnly
+              ? 'В этом наборе пока нет знаков с ошибками или отметкой «Трудный ★».'
+              : 'Знаков для практики не найдено.'}
+          </p>
+          {retryOnly ? (
+            <button
+              type="button"
+              class="d-btn d-btn--sm"
+              onClick={() => setRetryOnly(false)}
+            >
+              Показать все знаки ({basePool.length})
+            </button>
+          ) : null}
+        </div>
       )}
     </section>
   );

@@ -7,6 +7,7 @@ import {
   CAREER_TEMPLATES,
   CAREER_TRAPS_20,
   CAREER_WHY_10,
+  type CareerTrack,
   type LegendPassport,
 } from '../../../data/career';
 import {
@@ -209,7 +210,7 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
   );
 }
 
-/* ---------- 1) Колода 186+ карт + Блиц-экзамен ---------- */
+/* ---------- 1) Колода 362+ карт + Блиц-экзамен ---------- */
 
 interface BlitzState {
   readonly deck: readonly Card[];
@@ -988,7 +989,7 @@ function CodeReviewTab({
               <button
                 type="button"
                 class={isDone ? 'd-btn d-btn--sm d-btn--plus' : 'd-btn d-btn--sm'}
-                onClick={() => toggleCodeReview(set, current.id, today)}
+                onClick={() => toggleCodeReview(set, current.id, today, data.habitItems)}
               >
                 {isDone ? 'Разобрано ✓' : 'Отметить «Разобрано»'}
               </button>
@@ -1055,6 +1056,7 @@ function CareerHqTab({
 }) {
   const { data, set } = ui;
   const [sub, setSub] = useState<HqSubTab>('plan');
+  const [trackFilter, setTrackFilter] = useState<CareerTrack | 'all'>('ru-middle');
   const [openGuideId, setOpenGuideId] = useState<string | null>(CAREER_LAUNCH_STEPS[0]?.id ?? null);
   const [openWhyId, setOpenWhyId] = useState<string | null>('why_01');
   const [tplRecipient, setTplRecipient] = useState('');
@@ -1092,6 +1094,61 @@ function CareerHqTab({
   const checkedTodayIds =
     data.career.channelsCheckedDay === today ? data.career.channelsCheckedIds : [];
   const totalChannels = CAREER_CHANNELS.reduce((s, g) => s + g.items.length, 0);
+
+  const ruTemplatesCount = CAREER_TEMPLATES.filter((t) => t.track === 'ru-middle').length;
+  const jpTemplatesCount = CAREER_TEMPLATES.filter((t) => t.track === 'jp-senior').length;
+  const visibleTemplates =
+    trackFilter === 'all'
+      ? CAREER_TEMPLATES
+      : CAREER_TEMPLATES.filter((t) => t.track === trackFilter);
+
+  const ruHrCount = CAREER_HR_SCRIPTS.filter((h) => h.track === 'ru-middle').length;
+  const jpHrCount = CAREER_HR_SCRIPTS.filter((h) => h.track === 'jp-senior').length;
+  const visibleHrScripts =
+    trackFilter === 'all'
+      ? CAREER_HR_SCRIPTS
+      : CAREER_HR_SCRIPTS.filter((h) => h.track === trackFilter);
+
+  const renderTrackFilter = (ruCount: number, jpCount: number, allCount: number) => (
+    <div class="d-career-track-bar" role="group" aria-label="Фильтр трека карьеры">
+      <button
+        type="button"
+        class={
+          trackFilter === 'ru-middle'
+            ? 'd-cat d-cat--sm d-career-track-pill is-on is-active'
+            : 'd-cat d-cat--sm d-career-track-pill'
+        }
+        aria-pressed={trackFilter === 'ru-middle'}
+        onClick={() => setTrackFilter('ru-middle')}
+      >
+        РФ Middle .NET (сейчас) <span class="d-num">({ruCount})</span>
+      </button>
+      <button
+        type="button"
+        class={
+          trackFilter === 'jp-senior'
+            ? 'd-cat d-cat--sm d-career-track-pill is-on is-active'
+            : 'd-cat d-cat--sm d-career-track-pill'
+        }
+        aria-pressed={trackFilter === 'jp-senior'}
+        onClick={() => setTrackFilter('jp-senior')}
+      >
+        Токио · Senior <span class="d-num">({jpCount})</span>
+      </button>
+      <button
+        type="button"
+        class={
+          trackFilter === 'all'
+            ? 'd-cat d-cat--sm d-career-track-pill is-on is-active'
+            : 'd-cat d-cat--sm d-career-track-pill'
+        }
+        aria-pressed={trackFilter === 'all'}
+        onClick={() => setTrackFilter('all')}
+      >
+        Все <span class="d-num">({allCount})</span>
+      </button>
+    </div>
+  );
 
   return (
     <div class="d-stack">
@@ -1235,11 +1292,13 @@ function CareerHqTab({
 
       {sub === 'templates' ? (
         <div class="d-stack">
+          {renderTrackFilter(ruTemplatesCount, jpTemplatesCount, CAREER_TEMPLATES.length)}
+
           <section class="d-card d-tpl-vars">
             <div class="d-row-between d-mb-10">
               <CardTitle
                 mark="変"
-                text={`Автоподстановка переменных для всех ${CAREER_TEMPLATES.length} шаблонов`}
+                text={`Автоподстановка переменных для шаблонов (${visibleTemplates.length})`}
                 aside="в реальном времени"
                 extra="d-mb-0"
               />
@@ -1291,22 +1350,24 @@ function CareerHqTab({
             </div>
           </section>
 
-          <section class="d-card d-tpl-card">
-            <div class="d-tpl-head">
-              <CardTitle mark="技" text="30 ключевых навыков для hh.ru / Хабр" extra="d-mb-0" />
-              <button
-                type="button"
-                class="d-btn d-btn--sm d-btn--plus"
-                onClick={() => void copyText(CAREER_HH_SKILLS_30, '30 навыков hh.ru')}
-              >
-                Копировать
-              </button>
-            </div>
-            <p class="d-guide-box d-tpl-body">{CAREER_HH_SKILLS_30}</p>
-          </section>
+          {trackFilter !== 'jp-senior' ? (
+            <section class="d-card d-tpl-card">
+              <div class="d-tpl-head">
+                <CardTitle mark="技" text="30 ключевых навыков для hh.ru / Хабр" extra="d-mb-0" />
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm d-btn--plus"
+                  onClick={() => void copyText(CAREER_HH_SKILLS_30, '30 навыков hh.ru')}
+                >
+                  Копировать
+                </button>
+              </div>
+              <p class="d-guide-box d-tpl-body">{CAREER_HH_SKILLS_30}</p>
+            </section>
+          ) : null}
 
           <div class="d-screen__grid">
-            {CAREER_TEMPLATES.map((tpl) => {
+            {visibleTemplates.map((tpl) => {
               const rendered = substituteTemplate(tpl.text);
               return (
                 <section key={tpl.id} class="d-card d-tpl-card">
@@ -1330,21 +1391,24 @@ function CareerHqTab({
       ) : null}
 
       {sub === 'hr' ? (
-        <div class="d-screen__grid">
-          {CAREER_HR_SCRIPTS.map((hr) => (
-            <section key={hr.id} class="d-card">
-              <CardTitle mark="答" text={hr.q} aside={hr.tag} />
-              {hr.warn ? <p class="d-error">{hr.warn}</p> : null}
-              <pre class="d-guide-box">{hr.a}</pre>
-              <button
-                type="button"
-                class="d-btn d-btn--sm d-mt-10"
-                onClick={() => void copyText(hr.a, hr.tag)}
-              >
-                Скопировать ответ
-              </button>
-            </section>
-          ))}
+        <div class="d-stack">
+          {renderTrackFilter(ruHrCount, jpHrCount, CAREER_HR_SCRIPTS.length)}
+          <div class="d-screen__grid">
+            {visibleHrScripts.map((hr) => (
+              <section key={hr.id} class="d-card">
+                <CardTitle mark="答" text={hr.q} aside={hr.tag} />
+                {hr.warn ? <p class="d-error">{hr.warn}</p> : null}
+                <pre class="d-guide-box">{hr.a}</pre>
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm d-mt-10"
+                  onClick={() => void copyText(hr.a, hr.tag)}
+                >
+                  Скопировать ответ
+                </button>
+              </section>
+            ))}
+          </div>
         </div>
       ) : null}
 

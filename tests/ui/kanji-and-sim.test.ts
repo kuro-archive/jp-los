@@ -10,7 +10,23 @@ import {
 } from '../../src/data/kanji';
 import { DEFAULT_CARDS } from '../../src/ui/dash/data';
 import { buildInterviewSession } from '../../src/ui/dash/InterviewSim';
+import { resolveCanvasInkColor } from '../../src/ui/dash/KanaKanjiPractice';
 import { formatShiftCost } from '../../src/ui/dash/paceHint';
+
+declare const process: { cwd(): string };
+interface Fs {
+  readFileSync(p: string, enc: 'utf8'): string;
+}
+interface Path {
+  join(...parts: string[]): string;
+}
+const fsModule = 'node:fs';
+const pathModule = 'node:path';
+const fs = (await import(/* @vite-ignore */ fsModule)) as Fs;
+const path = (await import(/* @vite-ignore */ pathModule)) as Path;
+
+const ROOT = process.cwd();
+const readRepo = (...parts: string[]): string => fs.readFileSync(path.join(ROOT, ...parts), 'utf8');
 
 describe('Матрица кандзи N5 → N4 → N3', () => {
   it('содержит уникальные иероглифы всех трёх уровней с чтениями и примерами', () => {
@@ -116,5 +132,84 @@ describe('Симулятор техсобеса (15 мин) и «Цена в с�
     expect(formatShiftCost(5_500_000, 500_000)).toBe('≈ 11 см.');
     expect(formatShiftCost(0, 500_000)).toBeNull();
     expect(formatShiftCost(100_000, 0)).toBeNull();
+  });
+});
+
+describe('M3 Регрессия: прописи (тач, SVG-подложка, режим по памяти), JapaneseScreen и матовая палитра', () => {
+  it('KanaKanjiPractice.tsx: non-passive touchstart/touchmove на canvas и тач-блокировка в screens.css', () => {
+    const practiceTsx = readRepo('src', 'ui', 'dash', 'KanaKanjiPractice.tsx');
+    const screensCss = readRepo('src', 'ui', 'dash', 'screens.css');
+
+    expect(practiceTsx).toContain("addEventListener('touchstart', preventTouchScroll, { passive: false })");
+    expect(practiceTsx).toContain("addEventListener('touchmove', preventTouchScroll, { passive: false })");
+    expect(practiceTsx).toContain('e.preventDefault()');
+
+    const padBlock = screensCss.match(/\.d-practice-pad\s*\{[\s\S]*?\}/)?.[0] ?? '';
+    const canvasBlock = screensCss.match(/\.d-practice-canvas\s*\{[\s\S]*?\}/)?.[0] ?? '';
+    expect(padBlock).toContain('touch-action: none');
+    expect(padBlock).toContain('overscroll-behavior: contain');
+    expect(canvasBlock).toContain('touch-action: none');
+    expect(canvasBlock).toContain('overscroll-behavior: contain');
+  });
+
+  it('подложка пропорциональна холсту (container-type: inline-size, 72cqw) и SVG порядка черт настроен корректно', () => {
+    const practiceTsx = readRepo('src', 'ui', 'dash', 'KanaKanjiPractice.tsx');
+    const screensCss = readRepo('src', 'ui', 'dash', 'screens.css');
+
+    const padBlock = screensCss.match(/\.d-practice-pad\s*\{[\s\S]*?\}/)?.[0] ?? '';
+    const guideBlock = screensCss.match(/\.d-practice-guide\s*\{[\s\S]*?\}/)?.[0] ?? '';
+    expect(padBlock).toContain('container-type: inline-size');
+    expect(guideBlock).toContain('72cqw');
+
+    expect(practiceTsx).toContain('class="d-practice-guide-svg"');
+    expect(practiceTsx).toContain('viewBox="0 0 100 100"');
+    expect(practiceTsx).toContain('<marker');
+    expect(practiceTsx).toContain('d-practice-guide-badge');
+    expect(practiceTsx).toContain('idx === strokes.length && strokes.length < expectedStrokes');
+    expect(practiceTsx).toContain('Показать порядок');
+    expect(practiceTsx).toContain('strokeDashoffset');
+  });
+
+  it('режим «По памяти» маскирует знак и примеры до проверки и записывает попытку идемпотентно', () => {
+    const practiceTsx = readRepo('src', 'ui', 'dash', 'KanaKanjiPractice.tsx');
+
+    expect(practiceTsx).toContain('По памяти');
+    expect(practiceTsx).toContain("isMemoryMasked ? '?' : currentItem.char");
+    expect(practiceTsx).toContain("rawExample.replaceAll(currentItem.char, '＿')");
+    expect(practiceTsx).toContain('attemptRecordedRef');
+    expect(practiceTsx).toContain('if (attemptRecordedRef.current) return;');
+  });
+
+  it('JapaneseScreen.tsx передаёт today в toggleJpStep, подключает practiceStats и рендерит .d-lock-reqs', () => {
+    const jpScreen = readRepo('src', 'ui', 'dash', 'screens', 'JapaneseScreen.tsx');
+
+    expect(jpScreen).toContain('toggleJpStep(set, currentStage.id, step.id, today)');
+    expect(jpScreen).toContain('practiceStats={data.practiceStats}');
+    expect(jpScreen).toContain('onRecordPractice=');
+    expect(jpScreen).toContain('onToggleHard=');
+    expect(jpScreen).toContain('class="d-lock-reqs"');
+  });
+
+  it('соблюдает матовую палитру без #000/#000000 и содержит стили .d-lock-reqs и .d-career-track-bar', () => {
+    const practiceTsx = readRepo('src', 'ui', 'dash', 'KanaKanjiPractice.tsx');
+    const screensCss = readRepo('src', 'ui', 'dash', 'screens.css');
+
+    expect(resolveCanvasInkColor('#000')).toBe('#ede9e0');
+    expect(resolveCanvasInkColor('#000000')).toBe('#ede9e0');
+    expect(resolveCanvasInkColor('rgb(0, 0, 0)')).toBe('#ede9e0');
+    const practiceWithoutGuard = practiceTsx.replace(
+      "lower === '#000' || lower === '#000000' || lower === 'rgb(0, 0, 0)'",
+      '',
+    );
+    expect(practiceWithoutGuard).not.toMatch(/#000(?:000)?\b/i);
+
+    const cssWithoutMask = screensCss
+      .split('\n')
+      .filter((line) => !line.includes('mask-image:'))
+      .join('\n');
+    expect(cssWithoutMask).not.toMatch(/#000(?:000)?\b/i);
+
+    expect(screensCss).toContain('.d-lock-reqs');
+    expect(screensCss).toContain('.d-career-track-bar');
   });
 });
