@@ -206,3 +206,15 @@ export function filterMovementsLog(
     summaryLabel,
   };
 }
+
+/* ---------- 4. «Цена в сменах» по среднему чеку смены ---------- */
+
+export function formatShiftCost(amountMinor: number, avgShiftMinor: number): string | null {
+  if (!Number.isFinite(amountMinor) || amountMinor <= 0) return null;
+  if (!Number.isFinite(avgShiftMinor) || avgShiftMinor <= 0) return null;
+  const shifts = amountMinor / avgShiftMinor;
+  if (shifts < 0.05) return null;
+  const rounded = shifts >= 10 ? Math.round(shifts) : Math.round(shifts * 10) / 10;
+  const label = String(rounded).replace('.', ',');
+  return `≈ ${label} см.`;
+}

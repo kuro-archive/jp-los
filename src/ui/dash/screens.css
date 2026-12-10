@@ -1350,3 +1350,26 @@
     grid-column: 1 / -1;
   }
 }
+
+/* ---------- Симулятор техсобеса (15 мин) ---------- */
+.d-sim-step {
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.d-sim-step__q {
+  font: 500 15.5px/1.5 var(--sans);
+  color: var(--text);
+}
+.d-sim-step__a {
+  padding: 12px 14px;
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.d-sim-step__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -22,6 +22,7 @@ import { signedMovement, titleOfMovement, type MoneyLive } from '../money';
 import {
   computeCoeKpiPaceHint,
   filterMovementsLog,
+  formatShiftCost,
   type MovementFilterKind,
 } from '../paceHint';
 import { CategorySplitBar, ProgressRing, type SplitSegment } from '../widgets';
@@ -443,8 +444,15 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
   const fxRangePct = Math.round(
     ((Math.min(85, Math.max(50, Math.round(unifiedFx * 100))) - 50) / 35) * 100,
   );
-  const avgShiftLabel = formatMoney(lastShift.avgShiftMinor ?? 500_000, 'RUB');
+  const avgShiftMinor = lastShift.avgShiftMinor ?? 500_000;
+  const avgShiftLabel = formatMoney(avgShiftMinor, 'RUB');
   const avgHourlyLabel = formatMoney(lastShift.avgHourlyMinor ?? 41_667, 'RUB');
+  const expenseShiftPreview = useMemo(() => {
+    if (tab !== 'expense') return null;
+    const minor = parseMinor(amount, 'RUB');
+    return minor !== null ? formatShiftCost(minor, avgShiftMinor) : null;
+  }, [tab, amount, avgShiftMinor]);
+  const spentShiftsLabel = formatShiftCost(balance.spentMinor, avgShiftMinor);
 
   const coePaceHint = useMemo(
     () =>
@@ -747,7 +755,12 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
 
               {tab === 'expense' ? (
                 <div>
-                  <span class="d-field__label">Категория</span>
+                  <div class="d-row-between">
+                    <span class="d-field__label">Категория</span>
+                    {expenseShiftPreview ? (
+                      <span class="d-muted-sm d-num">Цена в сменах: {expenseShiftPreview}</span>
+                    ) : null}
+                  </div>
                   <div class="d-cats">
                     {CATEGORIES.map((c) => (
                       <button
@@ -800,7 +813,11 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
             <CardTitle
               mark="限"
               text="Лимит месяца и категории"
-              aside={`${balance.limitSpentLabel} / ${balance.limitTotalLabel}`}
+              aside={
+                spentShiftsLabel
+                  ? `${balance.limitSpentLabel} (${spentShiftsLabel}) / ${balance.limitTotalLabel}`
+                  : `${balance.limitSpentLabel} / ${balance.limitTotalLabel}`
+              }
             />
             <div class="d-limit__bar">
               <span
@@ -1282,8 +1299,8 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
                 {data.wishes.map((w) => {
                   const leftMs = w.startedAt + QUARANTINE_MS - nowMs;
                   const ripe = leftMs <= 0;
-                  const priceNum = Number(w.priceText.replace(',', '.')) || 0;
-                  const shiftsEq = priceNum > 0 ? (priceNum / (Number(lastShift.amountText) || 5000)).toFixed(1) : null;
+                  const wishMinor = parseMinor(w.priceText, 'RUB');
+                  const shiftsEq = wishMinor !== null ? formatShiftCost(wishMinor, avgShiftMinor) : null;
                   return (
                     <li key={w.id} class="d-list__row">
                       <span class="d-dates__label">
@@ -1291,7 +1308,7 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
                         {w.priceText ? (
                           <span class="d-muted-sm d-num">
                             {' '}
-                            · {w.priceText} ₽{shiftsEq ? ` (~${shiftsEq} см.)` : ''}
+                            · {w.priceText} ₽{shiftsEq ? ` (${shiftsEq})` : ''}
                           </span>
                         ) : null}
                       </span>

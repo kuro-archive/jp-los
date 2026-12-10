@@ -20,6 +20,7 @@ import { BookReader, CopyButton } from '../BookReader';
 import type { DotnetBlockGuide } from '../../../data/dotnet-guides';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { CSharpCodeView, renderRichCodeText } from '../csharp';
+import { InterviewSim } from '../InterviewSim';
 import { pickCard, type Card, type CrmStage, type UiApi } from '../data';
 import { daysBetween, formatShort } from '../dates';
 import {
@@ -50,7 +51,7 @@ import {
   updateCrmRow,
 } from '../ops';
 
-type DotnetTab = 'deck' | 'cr' | 'hq' | 'crm';
+type DotnetTab = 'deck' | 'cr' | 'sim' | 'hq' | 'crm';
 type HqSubTab = 'plan' | 'channels' | 'templates' | 'hr' | 'traps' | 'why' | 'legend';
 
 const BLOCK_IDS: readonly FlashcardBlockId[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -168,6 +169,13 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
         </button>
         <button
           type="button"
+          class={tab === 'sim' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setTab('sim')}
+        >
+          Симулятор (15м)
+        </button>
+        <button
+          type="button"
           class={tab === 'hq' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setTab('hq')}
         >
@@ -188,6 +196,9 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
         ) : null}
         {tab === 'cr' ? (
           <CodeReviewTab today={today} ui={ui} onNotify={onNotify} focusCaseId={focusCrId} />
+        ) : null}
+        {tab === 'sim' ? (
+          <InterviewSim today={today} ui={ui} netCards={netCards} onNotify={onNotify} />
         ) : null}
         {tab === 'hq' ? <CareerHqTab today={today} ui={ui} onNotify={onNotify} /> : null}
         {tab === 'crm' ? <CrmGapsTaxTab today={today} ui={ui} onNotify={onNotify} /> : null}
