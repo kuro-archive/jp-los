@@ -16,7 +16,7 @@ import {
 } from '../../../data/dotnet';
 import { CardTitle } from '../CardTitle';
 import { dotnetBlockGuides } from '../../../data/dotnet-guides';
-import { BookReader, CopyButton } from '../BookReader';
+import { BookReader } from '../BookReader';
 import type { DotnetBlockGuide } from '../../../data/dotnet-guides';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { CSharpCodeView, renderRichCodeText } from '../csharp';
@@ -840,15 +840,17 @@ function DeckTab({
           </div>
         </section>
       ) : deckPane === 'guide' ? (
-        <div class="d-stack" key={`guide-${blockFilter}`}>
-          {dotnetBlockGuides[String(blockFilter)] ? (
-            <GuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} pane="guide" />
-          ) : null}
-          <BookReader block={blockFilter} ui={ui} />
-        </div>
+        <BookReader
+          key={`guide-${blockFilter}`}
+          block={blockFilter}
+          ui={ui}
+          guide={dotnetBlockGuides[String(blockFilter)]}
+        />
       ) : (
         <div class="d-stack" key={`practice-${blockFilter}`}>
-          {dotnetBlockGuides[String(blockFilter)] ? <GuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} pane={deckPane} /> : null}
+          {dotnetBlockGuides[String(blockFilter)] ? (
+            <PracticeGuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} />
+          ) : null}
           <BookReader block={blockFilter} ui={ui} mode="practice" />
         </div>
       )}
@@ -856,19 +858,40 @@ function DeckTab({
   );
 }
 
-function GuidePane({ guide, ui, pane }: { readonly guide: DotnetBlockGuide; readonly ui: UiApi; readonly pane: 'guide' | 'practice' | 'cards' }) {
+function PracticeGuidePane({ guide, ui }: { readonly guide: DotnetBlockGuide; readonly ui: UiApi }) {
   const { data, set } = ui;
   const labIds = guide.labs.map((lab) => `${guide.blockId}:${lab.id}`);
   const completed = labIds.filter((id) => data.dotnetLabsDone[id]).length;
   const toggleLab = (id: string): void => set('dotnetLabsDone', (prev) => ({ ...prev, [id]: !prev[id] }));
-  if (guide.ready === false && pane === 'guide') return <section class="d-card"><CardTitle mark="書" text={guide.title} /><p class="d-muted-sm">Конспект этого блока ещё не загружен</p></section>;
   return (
-    <div class="d-stack">
-      {pane === 'guide' && guide.ready && guide.sections.length > 0 ? <section class="d-card"><CardTitle mark="書" text={guide.title} aside={`${guide.sections.length} разделов`} />{guide.sections.map((section) => <details class="d-guide-section" key={section.id}><summary><strong>{section.title}</strong><small>{section.summary}</small></summary><div class="d-guide-section__body">{section.body.map((paragraph, index) => <p key={`${section.id}-${index}`}>{paragraph}</p>)}{section.code && <div class="d-guide-code"><div class="d-row-between"><small>{section.code.caption ?? section.code.lang}</small><CopyButton text={section.code.snippet} /></div><pre><code>{section.code.snippet}</code></pre></div>}{section.keyTakeaways && <ul class="d-guide-takeaways">{section.keyTakeaways.map((item) => <li key={item}>{item}</li>)}</ul>}</div></details>)}</section> : null}
-      {pane === 'guide' && guide.ready && guide.traps.length > 0 ? <section class="d-card"><CardTitle mark="⚠" text="Ловушки тимлида" />{guide.traps.map((trap, index) => <details class="d-guide-trap" key={`${guide.blockId}-trap-${index}`}><summary>{trap.question}</summary><div class="d-guide-trap__answers"><div><strong>Слабый ответ</strong><p>{trap.badAnswer}</p></div><div><strong>Ответ мидла</strong><p>{trap.strongAnswer}</p></div></div></details>)}</section> : null}
-      {pane === 'practice' ? <section class="d-card"><CardTitle mark="⌘" text="Практика" aside={`${completed}/${labIds.length} лаб`} />{(!guide.ready || guide.labs.length === 0) ? <p class="d-muted-sm">Практические лабы этого блока ещё не загружены.</p> : null}{guide.labs.map((lab) => { const id = `${guide.blockId}:${lab.id}`; return <article class="d-guide-lab" key={id}><label><input type="checkbox" checked={Boolean(data.dotnetLabsDone[id])} onChange={() => toggleLab(id)} /><strong>{lab.title}</strong></label><p>{lab.goal}</p><ol>{lab.steps.map((step, index) => <li key={`${id}-${index}`}>{step}</li>)}</ol><p class="d-guide-lab__verify"><strong>Проверка:</strong> {lab.verify}</p></article>; })}</section> : null}
-      {pane === 'guide' && guide.ready && guide.sections.length === 0 && guide.traps.length === 0 ? <section class="d-card"><p class="d-muted-sm">В этом блоке пока нет разделов конспекта.</p></section> : null}
-    </div>
+    <section class="d-card">
+      <CardTitle mark="⌘" text="Практика" aside={`${completed}/${labIds.length} лаб`} />
+      {(!guide.ready || guide.labs.length === 0) ? (
+        <p class="d-muted-sm">Практические лабы этого блока ещё не загружены.</p>
+      ) : null}
+      {guide.labs.map((lab) => {
+        const id = `${guide.blockId}:${lab.id}`;
+        return (
+          <article class="d-guide-lab" key={id}>
+            <label>
+              <input
+                type="checkbox"
+                checked={Boolean(data.dotnetLabsDone[id])}
+                onChange={() => toggleLab(id)}
+              />
+              <strong>{lab.title}</strong>
+            </label>
+            <p>{lab.goal}</p>
+            <ol>
+              {lab.steps.map((step, index) => (
+                <li key={`${id}-${index}`}>{step}</li>
+              ))}
+            </ol>
+            <p class="d-guide-lab__verify"><strong>Проверка:</strong> {lab.verify}</p>
+          </article>
+        );
+      })}
+    </section>
   );
 }
 

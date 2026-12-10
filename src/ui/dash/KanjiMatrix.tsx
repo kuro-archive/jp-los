@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'preact/hooks';
 import {
+  countKanjiByLevel,
+  KANJI_COUNTS,
   KANJI_SEED,
   type KanjiEntry,
   type KanjiLevel,
@@ -14,6 +16,7 @@ export interface KanjiMatrixProps {
   readonly onSetStatus: (char: string, next: KanjiMark | null) => void;
   readonly onAddToDeck: (entry: KanjiEntry) => void;
   readonly onNotify: (msg: string) => void;
+  readonly onPracticeKanji?: (char: string) => void;
 }
 
 type LevelFilter = 'ALL' | KanjiLevel;
@@ -68,22 +71,26 @@ export function KanjiMatrix({
   onSetStatus,
   onAddToDeck,
   onNotify,
+  onPracticeKanji,
 }: KanjiMatrixProps) {
   const [level, setLevel] = useState<LevelFilter>('N5');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [selectedChar, setSelectedChar] = useState<string>(KANJI_SEED[0]?.char ?? '日');
   const [quiz, setQuiz] = useState<KanjiQuizState | null>(null);
 
+  const levelSummary = useMemo(() => countKanjiByLevel(statusMap), [statusMap]);
+
   const counts = useMemo(() => {
-    let known = 0;
     let learning = 0;
     for (const k of KANJI_SEED) {
-      const st = statusMap[k.char];
-      if (st === 'known') known++;
-      else if (st === 'learning') learning++;
+      if (statusMap[k.char] === 'learning') learning++;
     }
-    return { known, learning, total: KANJI_SEED.length };
-  }, [statusMap]);
+    return {
+      known: levelSummary.totalKnown,
+      learning,
+      total: KANJI_COUNTS.total,
+    };
+  }, [statusMap, levelSummary]);
 
   const visible = useMemo(
     () =>
@@ -220,14 +227,9 @@ export function KanjiMatrix({
           <div class="d-kanji-toolbar">
             <div class="d-subtabs" role="tablist" aria-label="Уровень JLPT">
               {(['ALL', 'N5', 'N4', 'N3'] as const).map((lv) => {
-                const totalInLv =
-                  lv === 'ALL'
-                    ? KANJI_SEED.length
-                    : KANJI_SEED.filter((k) => k.level === lv).length;
+                const totalInLv = lv === 'ALL' ? KANJI_COUNTS.total : KANJI_COUNTS[lv];
                 const knownInLv =
-                  lv === 'ALL'
-                    ? counts.known
-                    : KANJI_SEED.filter((k) => k.level === lv && statusMap[k.char] === 'known').length;
+                  lv === 'ALL' ? levelSummary.totalKnown : levelSummary.byLevel[lv].known;
                 return (
                   <button
                     type="button"
@@ -322,6 +324,16 @@ export function KanjiMatrix({
                 >
                   + В колоду
                 </button>
+                {onPracticeKanji ? (
+                  <button
+                    type="button"
+                    class="d-btn d-btn--sm"
+                    onClick={() => onPracticeKanji(selected.char)}
+                    title="Открыть в прописях"
+                  >
+                    Прописать 筆
+                  </button>
+                ) : null}
               </div>
             </div>
           ) : null}

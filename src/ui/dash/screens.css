@@ -1180,6 +1180,8 @@
 
   .d-subtabs {
     flex-wrap: nowrap;
+    max-width: 100%;
+    min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
     gap: 8px;
@@ -1191,6 +1193,8 @@
   }
   .d-subtabs::-webkit-scrollbar { display: none; }
   .d-subtab { flex: none; white-space: nowrap; min-height: 40px; }
+  .d-row-between { min-width: 0; max-width: 100%; }
+  .d-row-between > * { max-width: 100%; }
 
   .d-srs-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .d-srs-row .d-btn { padding: 0 6px; font-size: 12px; }
@@ -1213,6 +1217,11 @@
   .d-readiness__list li { align-items: flex-start; flex-direction: column; gap: 2px; }
   .d-readiness__list small { text-align: left; }
   .d-guide-trap__answers { grid-template-columns: 1fr; }
+  .d-grid-3 { grid-template-columns: 1fr; }
+  .d-chips--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .d-jp-add-form { flex-direction: column; }
+  .d-jp-add-form .d-input { flex: 1 1 auto; width: 100%; }
+  .d-jp-add-form .d-btn { width: 100%; }
 }
 
 @media (max-width: 430px) {
@@ -1433,4 +1442,201 @@
 .d-burn-strip strong {
   font-size: 13.5px;
   font-weight: 500;
+}
+
+/* ---------- Японский: компактный лог, форма колоды и прописи ---------- */
+.d-jp-log-card .d-heatmap {
+  width: 100%;
+  max-width: 560px;
+}
+.d-jp-add-form {
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.d-jp-add-form .d-input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.d-practice-card {
+  min-width: 0;
+}
+.d-practice-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.d-practice-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.d-practice-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.d-practice-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.d-practice-meta__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.d-practice-meta__char {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font: 400 32px/1 var(--serif);
+  color: var(--text);
+}
+.d-practice-meta__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.d-practice-meta__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.d-practice-pad {
+  position: relative;
+  width: min(100%, 340px);
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.d-practice-underlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  user-select: none;
+}
+.d-practice-grid-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.d-practice-grid-svg line {
+  stroke: color-mix(in srgb, var(--text-faint) 40%, transparent);
+  stroke-width: 0.6;
+  vector-effect: non-scaling-stroke;
+}
+.d-practice-grid-svg line.is-diag {
+  stroke: color-mix(in srgb, var(--text-faint) 22%, transparent);
+}
+.d-practice-guide {
+  position: relative;
+  z-index: 1;
+  font: 400 clamp(140px, 42vw, 210px)/1 var(--serif);
+  color: color-mix(in srgb, var(--text) 14%, transparent);
+  pointer-events: none;
+  user-select: none;
+}
+.d-practice-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+.d-practice-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 340px);
+}
+.d-practice-strokes-stat {
+  margin-left: auto;
+}
+.d-practice-picker-wrap {
+  min-width: 0;
+}
+.d-practice-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+  gap: 6px;
+  max-height: 460px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.d-practice-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 4px 2px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--t), border-color var(--t), background var(--t);
+}
+.d-practice-cell:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+}
+.d-practice-cell.is-selected {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.d-practice-cell__glyph {
+  font: 400 20px/1.1 var(--serif);
+}
+.d-practice-cell__sub {
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--text-faint);
+}
+
+@media (max-width: 900px) {
+  .d-practice-layout {
+    grid-template-columns: 1fr;
+  }
+  .d-practice-pad,
+  .d-practice-controls {
+    margin-inline: auto;
+  }
+  .d-practice-picker {
+    max-height: 280px;
+  }
 }

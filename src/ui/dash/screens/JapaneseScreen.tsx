@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { KANJI_SEED } from '../../../data/kanji';
+import { countKanjiByLevel, KANJI_COUNTS, KANJI_SEED } from '../../../data/kanji';
 import { notifyFocusTimerStarted } from '../ambientAudio';
 import { CardTitle } from '../CardTitle';
+import { KanaKanjiPractice, type PracticeRequest } from '../KanaKanjiPractice';
 import { KanjiMatrix } from '../KanjiMatrix';
 import { JapaneseImmersionChart } from '../charts';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
@@ -88,6 +89,10 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
   const [deckFilter, setDeckFilter] = useState('');
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [bulkText, setBulkText] = useState('');
+
+  // Матрица кандзи / Прописи 筆
+  const [kanjiMode, setKanjiMode] = useState<'matrix' | 'practice'>('matrix');
+  const [practiceRequest, setPracticeRequest] = useState<PracticeRequest | null>(null);
 
   useEffect(() => {
     const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
@@ -314,8 +319,8 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
       ? Math.round((stageDoneCount / currentStage.steps.length) * 100)
       : 0;
 
-  const kanjiKnownCount = useMemo(
-    () => KANJI_SEED.filter((k) => data.kanjiStatus[k.char] === 'known').length,
+  const kanjiSummary = useMemo(
+    () => countKanjiByLevel(data.kanjiStatus),
     [data.kanjiStatus],
   );
   const allJpStepsTotal = useMemo(
@@ -386,7 +391,7 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
           </div>
           <div class="d-kpi__val d-num">{data.jpVocab.kanji}</div>
           <div class="d-kpi__sub d-num">
-            в матрице: {kanjiKnownCount}/{KANJI_SEED.length} · N5 110 · N3 650
+            в матрице: {kanjiSummary.totalKnown}/{KANJI_COUNTS.total} · N5 {kanjiSummary.byLevel.N5.known}/{KANJI_COUNTS.N5} · N4 {kanjiSummary.byLevel.N4.known}/{KANJI_COUNTS.N4} · N3 {kanjiSummary.byLevel.N3.known}/{KANJI_COUNTS.N3}
           </div>
         </section>
       </div>
@@ -412,7 +417,7 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
           class={jpTab === 'kanji' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setJpTab('kanji')}
         >
-          Кандзи 漢 ({kanjiKnownCount}/{KANJI_SEED.length})
+          Кандзи 漢 ({kanjiSummary.totalKnown}/{KANJI_COUNTS.total})
         </button>
         <button
           type="button"
@@ -432,8 +437,8 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
             baseMinutes={data.jpVocab.baseMinutes}
             avgMinsPerDay14={pace14.avgMinsPerDay}
           />
-          <div class="d-stack">
-          <section class="d-card">
+          <div class="d-screen__grid">
+          <section class="d-card d-jp-log-card">
             <CardTitle
               mark="時"
               text="Записать занятие и таймер"
@@ -689,7 +694,9 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
       ) : null}
 
       {jpTab === 'deck' ? (
-        <section class="d-card" key="jp-deck">
+        <div class="d-screen__grid" key="jp-deck">
+          {/* Левая колонка: тренажёр SRS, аудио-квиз и быстрое добавление */}
+          <section class="d-card">
             <div class="d-row-between d-mb-12">
               <CardTitle
                 mark="詞"
@@ -816,7 +823,7 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
               </>
             ) : null}
 
-            <form class="d-form d-mt-12" onSubmit={submitCard}>
+            <form class="d-form d-jp-add-form d-mt-12" onSubmit={submitCard}>
               <input
                 class="d-input d-input--compact"
                 type="text"
@@ -835,28 +842,41 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
                 +
               </button>
             </form>
+          </section>
 
-            <div class="d-row-between d-mt-10">
-              <button
-                type="button"
-                class="d-link-btn"
-                aria-expanded={showAllDeck}
-                onClick={() => setShowAllDeck((v) => !v)}
-              >
-                {showAllDeck ? 'Скрыть всю колоду ▲' : `Показать всю колоду (${jpCards.length}) ▼`}
-              </button>
-              <button
-                type="button"
-                class="d-link-btn"
-                aria-expanded={showBulkImport}
-                onClick={() => setShowBulkImport((v) => !v)}
-              >
-                {showBulkImport ? 'Закрыть импорт' : 'Импорт Anki (.tsv / .txt) ＋'}
-              </button>
+          {/* Правая колонка: Колода и импорт Anki */}
+          <section class="d-card">
+            <div class="d-row-between d-mb-10">
+              <CardTitle
+                mark="籍"
+                text="Колода и импорт Anki"
+                aside={`${jpCards.length} шт.`}
+                extra="d-mb-0"
+              />
+              <div class="d-row-gap-6">
+                <button
+                  type="button"
+                  class={showBulkImport ? 'd-btn d-btn--sm is-on' : 'd-btn d-btn--sm'}
+                  aria-expanded={showBulkImport}
+                  onClick={() => setShowBulkImport((v) => !v)}
+                >
+                  {showBulkImport ? 'Закрыть импорт' : 'Импорт Anki'}
+                </button>
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm"
+                  aria-expanded={showAllDeck || deckFilter.trim() !== ''}
+                  onClick={() => setShowAllDeck((v) => !v)}
+                >
+                  {showAllDeck || deckFilter.trim() !== ''
+                    ? 'Скрыть список ▲'
+                    : `Список (${jpCards.length}) ▼`}
+                </button>
+              </div>
             </div>
 
             {showBulkImport ? (
-              <form class="d-form d-form--col d-mt-10" onSubmit={submitBulkImport}>
+              <form class="d-form d-form--col d-mb-12" onSubmit={submitBulkImport}>
                 <p class="d-muted-sm">
                   Загрузите текстовый экспорт из Anki (`.txt` / `.tsv`, разделитель `Tab` или `|`, комментарии `#separator:tab` и HTML очищаются автоматически) или вставьте строки вручную.
                 </p>
@@ -902,65 +922,78 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
               </form>
             ) : null}
 
-            {showAllDeck ? (
-              <div class="d-mt-8">
-                <input
-                  class="d-input d-input--compact d-mb-8"
-                  type="search"
-                  placeholder="Фильтр по колоде 日本語…"
-                  value={deckFilter}
-                  onInput={(e) => setDeckFilter(e.currentTarget.value)}
-                />
-                <ul class="d-list d-scroll-list">
-                  {jpCards
-                    .filter((c) => {
-                      const q = deckFilter.trim().toLowerCase();
-                      return (
-                        q === '' ||
-                        c.front.toLowerCase().includes(q) ||
-                        c.back.toLowerCase().includes(q)
-                      );
-                    })
-                    .map((c) => (
-                  <li key={c.id} class="d-list__row d-list__row--top">
-                    <label class="d-task__main">
-                      <input
-                        type="checkbox"
-                        class="d-checkbox"
-                        checked={c.known}
-                        onChange={() => toggleKnown(set, c.id)}
-                      />
-                      <span class="d-task__text">
-                        <span class="d-task__label">{c.front}</span>
-                        <span class="d-task__due">
-                          {c.back}
-                          {(c.nextReviewAt ?? c.due)
-                            ? ` · повтор ${formatShort((c.nextReviewAt ?? c.due)!)}`
-                            : ''}
+            <input
+              class="d-input d-input--compact d-mb-10"
+              type="search"
+              placeholder="Фильтр по колоде 日本語…"
+              value={deckFilter}
+              onInput={(e) => setDeckFilter(e.currentTarget.value)}
+            />
+
+            {showAllDeck || deckFilter.trim() !== '' ? (
+              <ul class="d-list d-scroll-list">
+                {jpCards
+                  .filter((c) => {
+                    const q = deckFilter.trim().toLowerCase();
+                    return (
+                      q === '' ||
+                      c.front.toLowerCase().includes(q) ||
+                      c.back.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((c) => (
+                    <li key={c.id} class="d-list__row d-list__row--top">
+                      <label class="d-task__main">
+                        <input
+                          type="checkbox"
+                          class="d-checkbox"
+                          checked={c.known}
+                          onChange={() => toggleKnown(set, c.id)}
+                        />
+                        <span class="d-task__text">
+                          <span class="d-task__label">{c.front}</span>
+                          <span class="d-task__due">
+                            {c.back}
+                            {(c.nextReviewAt ?? c.due)
+                              ? ` · повтор ${formatShort((c.nextReviewAt ?? c.due)!)}`
+                              : ''}
+                          </span>
                         </span>
-                      </span>
-                    </label>
-                    <div class="d-row-gap-6">
-                      <button
-                        type="button"
-                        class="d-icon-btn"
-                        aria-label={`Озвучить ${c.front}`}
-                        onClick={() => speakJapaneseCard(c.front, c.back)}
-                      >
-                        <IconSpeaker size={14} />
-                      </button>
-                      <ConfirmDeleteBtn
-                        iconOnly
-                        ariaLabel="Удалить карточку"
-                        onConfirm={() => removeCard(set, c.id)}
-                      />
-                    </div>
-                  </li>
-                ))}
-                </ul>
+                      </label>
+                      <div class="d-row-gap-6">
+                        <button
+                          type="button"
+                          class="d-icon-btn"
+                          aria-label={`Озвучить ${c.front}`}
+                          onClick={() => speakJapaneseCard(c.front, c.back)}
+                        >
+                          <IconSpeaker size={14} />
+                        </button>
+                        <ConfirmDeleteBtn
+                          iconOnly
+                          ariaLabel="Удалить карточку"
+                          onConfirm={() => removeCard(set, c.id)}
+                        />
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <div class="d-spoiler-guard">
+                <p class="d-empty">
+                  Список карточек свёрнут во время тренировки, чтобы не подглядывать чтение. Введите запрос в фильтр или раскройте всю колоду.
+                </p>
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm d-mt-10"
+                  onClick={() => setShowAllDeck(true)}
+                >
+                  Показать всю колоду ({jpCards.length})
+                </button>
               </div>
-            ) : null}
-        </section>
+            )}
+          </section>
+        </div>
       ) : null}
 
       {jpTab === 'plan' ? (
@@ -1214,33 +1247,73 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
       ) : null}
 
       {jpTab === 'kanji' ? (
-        <KanjiMatrix
-          key="jp-kanji"
-          statusMap={data.kanjiStatus}
-          onSetStatus={(ch, next) => {
-            set('kanjiStatus', (prev) => {
-              const copy = { ...prev };
-              if (next === null) delete copy[ch];
-              else copy[ch] = next;
-              return copy;
-            });
-          }}
-          onAddToDeck={(entry) => {
-            const exists = jpCards.some((c) => c.front.trim() === entry.char);
-            if (exists) {
-              onNotify(`Кандзи ${entry.char} уже есть в колоде`);
-              return;
-            }
-            addCard(
-              set,
-              'jp',
-              entry.char,
-              `${entry.on} / ${entry.kun} · ${entry.meaning} (${entry.example})`,
-            );
-            onNotify(`Кандзи ${entry.char} добавлен в колоду 日本語`);
-          }}
-          onNotify={onNotify}
-        />
+        <div class="d-stack" key="jp-kanji">
+          <div class="d-row-between">
+            <div class="d-seg" role="tablist" aria-label="Режим раздела кандзи и прописей">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={kanjiMode === 'matrix'}
+                class={kanjiMode === 'matrix' ? 'is-on' : ''}
+                onClick={() => setKanjiMode('matrix')}
+              >
+                Матрица кандзи
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={kanjiMode === 'practice'}
+                class={kanjiMode === 'practice' ? 'is-on' : ''}
+                onClick={() => setKanjiMode('practice')}
+              >
+                Прописи 筆
+              </button>
+            </div>
+          </div>
+
+          {kanjiMode === 'matrix' ? (
+            <KanjiMatrix
+              statusMap={data.kanjiStatus}
+              onSetStatus={(ch, next) => {
+                set('kanjiStatus', (prev) => {
+                  const copy = { ...prev };
+                  if (next === null) delete copy[ch];
+                  else copy[ch] = next;
+                  return copy;
+                });
+              }}
+              onAddToDeck={(entry) => {
+                const exists = jpCards.some((c) => c.front.trim() === entry.char);
+                if (exists) {
+                  onNotify(`Кандзи ${entry.char} уже есть в колоде`);
+                  return;
+                }
+                addCard(
+                  set,
+                  'jp',
+                  entry.char,
+                  `${entry.on} / ${entry.kun} · ${entry.meaning} (${entry.example})`,
+                );
+                onNotify(`Кандзи ${entry.char} добавлен в колоду 日本語`);
+              }}
+              onPracticeKanji={(ch) => {
+                const entry = KANJI_SEED.find((k) => k.char === ch);
+                setPracticeRequest((prev) => ({
+                  char: ch,
+                  level: entry?.level ?? 'ALL',
+                  nonce: (prev?.nonce ?? 0) + 1,
+                }));
+                setKanjiMode('practice');
+              }}
+              onNotify={onNotify}
+            />
+          ) : (
+            <KanaKanjiPractice
+              practiceRequest={practiceRequest}
+              onNotify={onNotify}
+            />
+          )}
+        </div>
       ) : null}
     </div>
   );
