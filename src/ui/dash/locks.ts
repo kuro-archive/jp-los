@@ -143,11 +143,31 @@ export function computeJpStageLocks(
       return;
     }
 
+    const threshold = 80;
+    if (st.code === '07') {
+      // Этап 07 (БЫТ · 生活) — предподготовка перед вылетом, не должна ждать пост-переездного Этапа 06.
+      const st03 = stages.find((s) => s.code === '03');
+      const st03Done = st03 ? st03.steps.filter((s) => s.done).length : 0;
+      const st03Total = st03 ? st03.steps.length : 1;
+      const st03Pct = stageStepPct(st03Done, st03Total);
+      const naturalOpen = m6Done || st03Pct >= threshold;
+      const isOpen = naturalOpen || manualOverride;
+      result[st.id] = {
+        key,
+        locked: !isOpen,
+        manualOverride,
+        progressPct: naturalOpen ? 100 : Math.min(100, Math.round((st03Pct / threshold) * 100)),
+        conditionTitle: 'Откроется после закрытия JLPT N4 · CoE (веха m6 или ≥ 80% Этапа 03).',
+        conditionProgressLabel: `Этап 03 (N4): ${st03Done}/${st03Total} шагов (${st03Pct}% из ${threshold}%)`,
+        unlockedReason: manualOverride && !naturalOpen ? 'Открыто досрочно вручную' : 'Рубеж пройден',
+      };
+      return;
+    }
+
     const prev = stages[idx - 1]!;
     const prevDone = prev.steps.filter((s) => s.done).length;
     const prevTotal = prev.steps.length;
     const prevPct = stageStepPct(prevDone, prevTotal);
-    const threshold = 80;
 
     let examPassed = false;
     let conditionTitle = `Откроется после завершения этапа «${prev.short}» на ≥ ${threshold}%.`;

@@ -107,8 +107,6 @@ export function FinanceTrajectoryChart({
           );
           const scale = startDebtRub / unpaidScheduleRub;
           debtAtMonth = i === 0 ? startDebtRub : Math.max(0, Math.round(remainingAfter * scale));
-          // К марту 2027 по плану долг полностью закрывается
-          if (slot.ym >= '2027-04') debtAtMonth = 0;
         } else {
           const decayMonths = Math.max(0, 3 - i);
           debtAtMonth = Math.round((startDebtRub * decayMonths) / 3);

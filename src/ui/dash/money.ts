@@ -51,7 +51,6 @@ import type {
 const MINUS = '\u2212';
 const DEFAULT_SHIFT_MINOR = 500_000;
 const DEFAULT_HOURS = 12;
-const AVG_SHIFTS = 5;
 const RECENT_COUNT = 12;
 
 export interface MoneyLive extends MoneyPort {
@@ -116,54 +115,52 @@ interface ShiftStat {
   readonly recordedCount: number;
 }
 
-/** Последняя смена, средняя ₽/смена и реальная ставка ₽/час на основе записанных смен и часов. */
+/** Последняя смена, средняя ₽/смена и реальная ставка ₽/час на основе живых Movement (с часами из events). */
 function shiftStat(state: AppState): ShiftStat {
-  const shifts = Object.values(state.events)
-    .filter((e) => e.type === 'shift')
-    .sort((a, b) => b.t.localeCompare(a.t));
-  const amounts = shifts
-    .slice(0, AVG_SHIFTS)
-    .map((e) => Number(e.data.amt))
-    .filter((n) => Number.isFinite(n) && n > 0);
-  const last = shifts[0];
-  const lastAmt = last === undefined ? 0 : Number(last.data.amt);
-  const lastHours = last === undefined ? 0 : Number(last.data.hours);
-  const safeLastAmt = Number.isFinite(lastAmt) && lastAmt > 0 ? lastAmt : DEFAULT_SHIFT_MINOR;
-  const safeLastHours = Number.isFinite(lastHours) && lastHours > 0 ? lastHours : DEFAULT_HOURS;
-
-  let sumAmt = 0;
-  let sumHours = 0;
-  let validShifts = 0;
-  let sumShiftAmtAll = 0;
-  for (const s of shifts) {
-    const a = Number(s.data.amt);
-    const h = Number(s.data.hours);
-    if (Number.isFinite(a) && a > 0) {
-      validShifts++;
-      sumShiftAmtAll += a;
-      if (Number.isFinite(h) && h > 0) {
-        sumAmt += a;
-        sumHours += h;
-      }
+  const hoursByMvId = new Map<string, number>();
+  for (const ev of Object.values(state.events)) {
+    if (ev.type !== 'shift') continue;
+    const mvId = typeof ev.data.movementId === 'string' ? ev.data.movementId : null;
+    const h = Number(ev.data.hours);
+    if (mvId !== null && Number.isFinite(h) && h > 0) {
+      hoursByMvId.set(mvId, h);
     }
   }
 
-  const avgAmtMinor =
-    validShifts > 0
-      ? Math.round(sumShiftAmtAll / validShifts)
-      : amounts.length === 0
-        ? DEFAULT_SHIFT_MINOR
-        : Math.round(amounts.reduce((sum, n) => sum + n, 0) / amounts.length);
+  const shiftMoves = Object.values(state.movements)
+    .filter((mv) => !mv.del && mv.kind === 'in' && mv.category === 'shift' && mv.baseAmt > 0)
+    .sort((a, b) => b.day.localeCompare(a.day) || b.u.localeCompare(a.u));
 
+  const lastMv = shiftMoves[0];
+  const lastAmt = lastMv ? lastMv.baseAmt : 0;
+  const lastHours = lastMv ? (hoursByMvId.get(lastMv.id) ?? DEFAULT_HOURS) : DEFAULT_HOURS;
+  const safeLastAmt = Number.isFinite(lastAmt) && lastAmt > 0 ? lastAmt : DEFAULT_SHIFT_MINOR;
+  const safeLastHours = Number.isFinite(lastHours) && lastHours > 0 ? lastHours : DEFAULT_HOURS;
+
+  let sumAmtWithHours = 0;
+  let sumHours = 0;
+  let sumShiftAmtAll = 0;
+  for (const mv of shiftMoves) {
+    sumShiftAmtAll += mv.baseAmt;
+    const h = hoursByMvId.get(mv.id);
+    if (h !== undefined && h > 0) {
+      sumAmtWithHours += mv.baseAmt;
+      sumHours += h;
+    }
+  }
+
+  const recordedCount = shiftMoves.length;
+  const avgAmtMinor =
+    recordedCount > 0 ? Math.round(sumShiftAmtAll / recordedCount) : DEFAULT_SHIFT_MINOR;
   const avgHourlyMinor =
-    sumHours > 0 ? Math.round(sumAmt / sumHours) : Math.round(safeLastAmt / safeLastHours);
+    sumHours > 0 ? Math.round(sumAmtWithHours / sumHours) : Math.round(safeLastAmt / safeLastHours);
 
   return {
     lastAmtMinor: safeLastAmt,
     lastHours: safeLastHours,
     avgAmtMinor,
     avgHourlyMinor,
-    recordedCount: validShifts,
+    recordedCount,
   };
 }
 
@@ -182,12 +179,16 @@ export function titleOfMovement(mv: Movement): string {
 
 function eventOf(mv: Movement): CalendarEvent | null {
   if (mv.kind === 'correction') return null;
-  const isShift = mv.kind === 'in';
-  const label =
-    mv.kind === 'in' && mv.category === 'shift'
-      ? `Смена ${signedMovement(mv)}`
-      : `${titleOfMovement(mv)} ${signedMovement(mv)}`;
-  return { id: mv.id, day: mv.day, kind: isShift ? 'shift' : 'expense', label };
+  if (mv.kind === 'in' && mv.category === 'shift') {
+    return { id: mv.id, day: mv.day, kind: 'shift', label: `Смена ${signedMovement(mv)}` };
+  }
+  if (mv.kind === 'in') {
+    return { id: mv.id, day: mv.day, kind: 'income', label: `${titleOfMovement(mv)} ${signedMovement(mv)}` };
+  }
+  if (mv.kind === 'transfer') {
+    return { id: mv.id, day: mv.day, kind: 'transfer', label: `${titleOfMovement(mv)} ${signedMovement(mv)}` };
+  }
+  return { id: mv.id, day: mv.day, kind: 'expense', label: `${titleOfMovement(mv)} ${signedMovement(mv)}` };
 }
 
 export function buildMoneyView(state: AppState, today: Ymd): MoneyView {

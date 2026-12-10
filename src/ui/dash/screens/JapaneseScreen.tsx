@@ -676,38 +676,42 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                     </span>
                   </button>
                 </div>
-                <div class="d-srs-row">
-                  <button
-                    type="button"
-                    class="d-btn d-btn--sm"
-                    onClick={() => {
-                      gradeCardSrs(set, activeCard.id, 'again', today, data.habitItems);
-                      setFlipped(false);
-                    }}
-                  >
-                    Повтор · сегодня
-                  </button>
-                  <button
-                    type="button"
-                    class="d-btn d-btn--sm d-btn--plus"
-                    onClick={() => {
-                      gradeCardSrs(set, activeCard.id, 'good', today, data.habitItems);
-                      setFlipped(false);
-                    }}
-                  >
-                    Хорошо · +3д
-                  </button>
-                  <button
-                    type="button"
-                    class="d-btn d-btn--sm d-btn--primary"
-                    onClick={() => {
-                      gradeCardSrs(set, activeCard.id, 'easy', today, data.habitItems);
-                      setFlipped(false);
-                    }}
-                  >
-                    Легко · +7д
-                  </button>
-                </div>
+                {flipped ? (
+                  <div class="d-srs-row">
+                    <button
+                      type="button"
+                      class="d-btn d-btn--sm"
+                      onClick={() => {
+                        gradeCardSrs(set, activeCard.id, 'again', today, data.habitItems);
+                        setFlipped(false);
+                      }}
+                    >
+                      Повтор · сегодня
+                    </button>
+                    <button
+                      type="button"
+                      class="d-btn d-btn--sm d-btn--plus"
+                      onClick={() => {
+                        gradeCardSrs(set, activeCard.id, 'good', today, data.habitItems);
+                        setFlipped(false);
+                      }}
+                    >
+                      Хорошо
+                    </button>
+                    <button
+                      type="button"
+                      class="d-btn d-btn--sm d-btn--primary"
+                      onClick={() => {
+                        gradeCardSrs(set, activeCard.id, 'easy', today, data.habitItems);
+                        setFlipped(false);
+                      }}
+                    >
+                      Легко
+                    </button>
+                  </div>
+                ) : (
+                  <p class="d-flash__tip">Нажми на карточку, чтобы открыть чтение и оценить ответ</p>
+                )}
               </>
             ) : null}
 
@@ -863,7 +867,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
           <section class="d-card">
             <CardTitle
               mark="道"
-              text="Маршрут 0 → N5 → N4 → N3 (4 этапа, 28 шагов)"
+              text={`Маршрут 0 → N5 → N4 → N3 (${data.jpStages.length} этапов, ${data.jpStages.reduce((acc, s) => acc + s.steps.length, 0)} шагов)`}
             />
             <div class="d-strip d-strip--wrap-desktop d-mb-12" role="tablist">
               {data.jpStages.map((st, idx) => {

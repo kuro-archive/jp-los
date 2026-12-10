@@ -53,11 +53,7 @@ export function KanjiMatrix({
     [level, statusFilter, statusMap],
   );
 
-  const selected =
-    visible.find((k) => k.char === selectedChar) ??
-    KANJI_SEED.find((k) => k.char === selectedChar) ??
-    visible[0] ??
-    null;
+  const selected = visible.find((k) => k.char === selectedChar) ?? visible[0] ?? null;
   const selectedStatus = selected ? (statusMap[selected.char] ?? null) : null;
 
   return (

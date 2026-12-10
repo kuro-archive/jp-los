@@ -98,11 +98,12 @@ interface SimRunState {
   readonly idx: number;
   readonly revealed: boolean;
   readonly passed: number;
-  readonly missed: readonly string[];
+  readonly missedDeck: readonly string[];
+  readonly missedOther: readonly string[];
   readonly remainingSec: number;
+  readonly endsAt: number | null;
   readonly running: boolean;
   readonly finished: boolean;
-  readonly gapsSaved: boolean;
 }
 
 export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProps) {
@@ -110,18 +111,21 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
   const [run, setRun] = useState<SimRunState | null>(null);
 
   useEffect(() => {
-    if (run === null || !run.running || run.finished) return undefined;
-    const id = window.setInterval(() => {
+    if (run === null || !run.running || run.finished || run.endsAt === null) return undefined;
+    const tick = (): void => {
       setRun((prev) => {
-        if (prev === null || !prev.running || prev.finished) return prev;
-        if (prev.remainingSec <= 1) {
-          return { ...prev, remainingSec: 0, running: false };
+        if (prev === null || !prev.running || prev.finished || prev.endsAt === null) return prev;
+        const left = Math.max(0, Math.ceil((prev.endsAt - Date.now()) / 1000));
+        if (left <= 0) {
+          return { ...prev, remainingSec: 0, endsAt: null, running: false };
         }
-        return { ...prev, remainingSec: prev.remainingSec - 1 };
+        return left === prev.remainingSec ? prev : { ...prev, remainingSec: left };
       });
-    }, 1000);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [run?.running, run?.finished]);
+  }, [run?.running, run?.finished, run?.endsAt]);
 
   const startNewRun = (): void => {
     const steps = buildInterviewSession(
@@ -140,11 +144,12 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
       idx: 0,
       revealed: false,
       passed: 0,
-      missed: [],
+      missedDeck: [],
+      missedOther: [],
       remainingSec: SESSION_SECONDS,
+      endsAt: Date.now() + SESSION_SECONDS * 1000,
       running: true,
       finished: false,
-      gapsSaved: false,
     });
   };
 
@@ -159,15 +164,20 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
     } else if (step.kind === 'why' && ok && !data.career.whyDone.includes(step.item.id)) {
       toggleCareerId(set, 'whyDone', step.item.id);
     } else if (step.kind === 'cr' && ok && !data.codeReviewDone.includes(step.cr.id)) {
-      toggleCodeReview(set, step.cr.id);
+      toggleCodeReview(set, step.cr.id, today, data.habitItems);
     }
 
-    const nextMissed = ok ? run.missed : [...run.missed, gapLabelForStep(step)];
+    const nextMissedDeck =
+      !ok && step.kind === 'card' ? [...run.missedDeck, gapLabelForStep(step)] : run.missedDeck;
+    const nextMissedOther =
+      !ok && step.kind !== 'card' ? [...run.missedOther, gapLabelForStep(step)] : run.missedOther;
+    const totalMissed = nextMissedDeck.length + nextMissedOther.length;
     const nextPassed = ok ? run.passed + 1 : run.passed;
     const isLast = run.idx + 1 >= run.steps.length;
 
-    if (isLast && nextMissed.length > 0) {
-      addTechGapsBatch(set, nextMissed);
+    if (isLast && totalMissed > 0) {
+      if (nextMissedDeck.length > 0) addTechGapsBatch(set, nextMissedDeck, true);
+      if (nextMissedOther.length > 0) addTechGapsBatch(set, nextMissedOther, false);
       onNotify(`Симулятор завершён: ${nextPassed}/${run.steps.length} · пробелы добавлены в список`);
     } else if (isLast) {
       onNotify(`Симулятор пройден чисто: ${nextPassed}/${run.steps.length} ✓`);
@@ -178,10 +188,11 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
       idx: isLast ? run.idx : run.idx + 1,
       revealed: false,
       passed: nextPassed,
-      missed: nextMissed,
+      missedDeck: nextMissedDeck,
+      missedOther: nextMissedOther,
       running: !isLast && run.running,
+      endsAt: isLast ? null : run.endsAt,
       finished: isLast,
-      gapsSaved: isLast && nextMissed.length > 0,
     });
   };
 
@@ -230,7 +241,23 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
             <button
               type="button"
               class="d-btn d-btn--sm"
-              onClick={() => setRun((prev) => (prev ? { ...prev, running: !prev.running } : prev))}
+              onClick={() =>
+                setRun((prev) => {
+                  if (!prev) return prev;
+                  if (prev.running) {
+                    const left =
+                      prev.endsAt !== null
+                        ? Math.max(0, Math.ceil((prev.endsAt - Date.now()) / 1000))
+                        : prev.remainingSec;
+                    return { ...prev, running: false, remainingSec: left, endsAt: null };
+                  }
+                  return {
+                    ...prev,
+                    running: true,
+                    endsAt: Date.now() + prev.remainingSec * 1000,
+                  };
+                })
+              }
             >
               {run.running ? 'Пауза' : 'Продолжить'}
             </button>
@@ -243,20 +270,27 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
 
       {run.finished ? (
         <div class="d-sim-result">
-          <p class={run.missed.length === 0 ? 'd-readiness__success' : 'd-muted-sm'}>
-            {run.missed.length === 0
-              ? `Чистый прогон ${run.passed}/${run.steps.length} за ${fmtMmSs(elapsedSec)} — все ответы засчитаны в готовность Go / No-Go.`
-              : `Результат: ${run.passed} из ${run.steps.length} за ${fmtMmSs(elapsedSec)}. Слабые темы (${run.missed.length}) уже добавлены в «CRM · Пробелы».`}
-          </p>
-          {run.missed.length > 0 ? (
-            <ul class="d-list d-mt-10">
-              {run.missed.map((gap) => (
-                <li key={gap} class="d-list__row">
-                  <span>• {gap}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          {(() => {
+            const allMissed = [...run.missedDeck, ...run.missedOther];
+            return (
+              <>
+                <p class={allMissed.length === 0 ? 'd-readiness__success' : 'd-muted-sm'}>
+                  {allMissed.length === 0
+                    ? `Чистый прогон ${run.passed}/${run.steps.length} за ${fmtMmSs(elapsedSec)} — все ответы засчитаны в готовность Go / No-Go.`
+                    : `Результат: ${run.passed} из ${run.steps.length} за ${fmtMmSs(elapsedSec)}. Слабые темы (${allMissed.length}) уже добавлены в «CRM · Пробелы».`}
+                </p>
+                {allMissed.length > 0 ? (
+                  <ul class="d-list d-mt-10">
+                    {allMissed.map((gap) => (
+                      <li key={gap} class="d-list__row">
+                        <span>• {gap}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </>
+            );
+          })()}
         </div>
       ) : current !== undefined ? (
         <div class="d-sim-step">

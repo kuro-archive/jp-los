@@ -28,7 +28,7 @@ export interface BalanceModel {
   readonly limitRatio: number;
 }
 
-export type CalendarEventKind = 'shift' | 'expense' | 'deadline' | 'task';
+export type CalendarEventKind = 'shift' | 'income' | 'transfer' | 'expense' | 'deadline' | 'task';
 
 export interface CalendarEvent {
   readonly id: string;

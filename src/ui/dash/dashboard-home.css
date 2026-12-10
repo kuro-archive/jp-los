@@ -668,10 +668,12 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.d-pill--shift { border-color: var(--positive); background: rgba(125, 168, 139, 0.14); color: #bed9c7; }
-.d-pill--expense { border-color: var(--negative); background: rgba(201, 122, 109, 0.11); color: #e2b8b0; }
-.d-pill--deadline { border-color: var(--warning); background: rgba(212, 168, 94, 0.14); color: #e6c992; }
-.d-pill--task { border-color: var(--accent); background: rgba(255, 255, 255, 0.055); color: var(--text); }
+.d-pill--shift { border-color: var(--positive); background: color-mix(in srgb, var(--positive) 14%, transparent); color: var(--positive); }
+.d-pill--income { border-color: var(--positive); background: color-mix(in srgb, var(--positive) 10%, transparent); color: var(--text); }
+.d-pill--transfer { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.d-pill--expense { border-color: var(--negative); background: color-mix(in srgb, var(--negative) 12%, transparent); color: var(--negative); }
+.d-pill--deadline { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--warning); }
+.d-pill--task { border-color: var(--accent); background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
 .d-pill--more { border-color: transparent; background: transparent; color: var(--text-muted); padding-left: 0; }
 
 /* ---------- Готовность к Японии (Pulse, токенизировано) ---------- */

@@ -67,7 +67,7 @@ const JP_TYPES: ReadonlyArray<{ readonly id: JpSessionType; readonly label: stri
 
 const AMOUNT_RE = /^\d+(?:[.,]\d{1,2})?$/;
 const HOURS_RE = /^\d+(?:[.,]\d)?$/;
-const squash = (v: string): string => v.replace(/[\s\u00a0]/g, '');
+const squash = (v: string): string => v.replace(/[\s\u00a0\u202f]/g, '');
 const parseNum = (v: string): number => Number(squash(v).replace(',', '.'));
 
 function mapInitialTab(kind: CaptureKind): HubTab {
@@ -120,8 +120,12 @@ export function QuickCapture({
   );
   const [hours, setHours] = useState(lastShift.hoursText);
   const [category, setCategory] = useState<CaptureCategory>('groceries');
-  const [incomeSub, setIncomeSub] = useState<'income' | 'transfer'>(
-    initialKind === 'transfer' ? 'transfer' : 'income',
+  const [incomeSub, setIncomeSub] = useState<'income' | 'transfer' | 'repayment'>(
+    initialKind === 'transfer'
+      ? 'transfer'
+      : initialKind === 'repayment'
+        ? 'repayment'
+        : 'income',
   );
   const [note, setNote] = useState('');
   const [day, setDay] = useState<Ymd>(initialDay > today ? today : initialDay);
@@ -375,6 +379,13 @@ export function QuickCapture({
             day,
             amountText,
             note: note.trim() || 'Доход',
+          });
+        } else if (incomeSub === 'repayment') {
+          res = await money.capture({
+            kind: 'repayment',
+            day,
+            amountText,
+            note: note.trim() || undefined,
           });
         } else {
           const jpyEst = liveJpy !== null && liveJpy > 0 ? String(liveJpy) : undefined;
@@ -769,6 +780,13 @@ export function QuickCapture({
                   onClick={() => setIncomeSub('transfer')}
                 >
                   → В копилку Японии (¥)
+                </button>
+                <button
+                  type="button"
+                  class={incomeSub === 'repayment' ? 'd-cat is-on' : 'd-cat'}
+                  onClick={() => setIncomeSub('repayment')}
+                >
+                  → Погашение долга
                 </button>
               </div>
               <label class="d-field">

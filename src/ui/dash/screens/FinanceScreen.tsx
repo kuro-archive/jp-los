@@ -508,13 +508,24 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
           <div class="d-kpi__top">
             <span class="d-kpi__label">Копилка Япония</span>
             <div class="d-kpi__btns">
-              <button
-                type="button"
-                class="d-link-btn d-num d-nowrap"
-                onClick={() => setRateOpen((v) => !v)}
-              >
-                {rateHuman} ₽/¥
-              </button>
+                <button
+                  type="button"
+                  class="d-link-btn d-link-btn--ico d-nowrap"
+                  onClick={() => {
+                    setReconcileOpen(reconcileOpen === 'savings' ? null : 'savings');
+                    setReconcileVal(String(Math.round(balance.savingsJpy)));
+                  }}
+                >
+                  <span>Сверить</span>
+                  <IconEdit size={12} />
+                </button>
+                <button
+                  type="button"
+                  class="d-link-btn d-num d-nowrap"
+                  onClick={() => setRateOpen((v) => !v)}
+                >
+                  {rateHuman} ₽/¥
+                </button>
               <button type="button" class="d-link-btn d-link-btn--mint d-nowrap" onClick={quickToSavings}>
                 → В копилку
               </button>

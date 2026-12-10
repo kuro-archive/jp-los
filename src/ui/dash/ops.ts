@@ -445,7 +445,7 @@ export function importJpCards(set: Setter, rawText: string): number {
 
 export type SrsGrade = 'again' | 'good' | 'easy';
 
-/** Оценка SRS с точным расписанием `nextReviewAt`: Повтор → сегодня (+0д), Хорошо → +3д, Легко → +7д. */
+/** Единая оценка SRS с прогрессивными интервалами `SRS_INTERVALS = [1, 2, 4, 7, 14, 30]`. */
 export function gradeCardSrs(
   set: Setter,
   id: string,
@@ -454,7 +454,6 @@ export function gradeCardSrs(
   habitItems?: readonly HabitItem[],
 ): void {
   let answeredDeck: DeckId | null = null;
-  const days = grade === 'again' ? 0 : grade === 'good' ? 3 : 7;
   const known = grade !== 'again';
   set('cards', (prev) =>
     prev.map((c) => {
@@ -462,7 +461,12 @@ export function gradeCardSrs(
       answeredDeck = c.deck;
       const prevBox = c.box ?? 0;
       const nextBox =
-        grade === 'again' ? 0 : grade === 'easy' ? Math.min(5, prevBox + 2) : Math.min(5, prevBox + 1);
+        grade === 'again'
+          ? 0
+          : grade === 'easy'
+            ? Math.min(5, prevBox + 2)
+            : Math.min(5, prevBox + 1);
+      const days = grade === 'again' ? 0 : (SRS_INTERVALS[nextBox] ?? 30);
       const nextDate = addDays(today, days);
       return {
         ...c,
@@ -597,10 +601,15 @@ export function patchSim(set: Setter, patch: Partial<SimSettings>): void {
 
 /* ---------- Middle .NET: Code Review, Штаб карьеры, CRM, Техпробелы ---------- */
 
-export function toggleCodeReview(set: Setter, caseId: string, today?: Ymd): void {
+export function toggleCodeReview(
+  set: Setter,
+  caseId: string,
+  today?: Ymd,
+  habitItems?: readonly HabitItem[],
+): void {
   set('codeReviewDone', (prev) => {
     const adding = !prev.includes(caseId);
-    if (adding && today !== undefined) markHabitDone(set, today, 'code');
+    if (adding && today !== undefined) markCoreHabitDone(set, today, 'code', habitItems);
     return adding ? [...prev, caseId] : prev.filter((x) => x !== caseId);
   });
 }
@@ -690,7 +699,11 @@ export function addTechGap(set: Setter, text: string): void {
   set('techGaps', (prev) => [...prev, { id: newId('gap'), text: clean, done: false }]);
 }
 
-export function addTechGapsBatch(set: Setter, questions: readonly string[]): number {
+export function addTechGapsBatch(
+  set: Setter,
+  questions: readonly string[],
+  inDeck = true,
+): number {
   const cleaned = questions.map((q) => q.trim()).filter((q) => q !== '');
   if (cleaned.length === 0) return 0;
   let added = 0;
@@ -698,7 +711,7 @@ export function addTechGapsBatch(set: Setter, questions: readonly string[]): num
     const existing = new Set(prev.map((g) => g.text.trim().toLowerCase()));
     const fresh = cleaned
       .filter((q) => !existing.has(q.toLowerCase()))
-      .map((q) => ({ id: newId('gap'), text: q, done: false, inDeck: true }));
+      .map((q) => ({ id: newId('gap'), text: q, done: false, inDeck }));
     added = fresh.length;
     return fresh.length === 0 ? prev : [...fresh, ...prev];
   });

@@ -838,7 +838,12 @@ function DeckTab({
           </div>
         </section>
       ) : deckPane === 'guide' ? (
-        <BookReader key={`guide-${blockFilter}`} block={blockFilter} ui={ui} />
+        <div class="d-stack" key={`guide-${blockFilter}`}>
+          {dotnetBlockGuides[String(blockFilter)] ? (
+            <GuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} pane="guide" />
+          ) : null}
+          <BookReader block={blockFilter} ui={ui} />
+        </div>
       ) : (
         <div class="d-stack" key={`practice-${blockFilter}`}>
           {dotnetBlockGuides[String(blockFilter)] ? <GuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} pane={deckPane} /> : null}
@@ -1037,14 +1042,14 @@ function CareerHqTab({
     const comp = tplCompany.trim();
     const role = tplRole.trim();
     if (rec !== '') {
-      out = out.replace(/\[Имя\]/g, rec);
+      out = out.replace(/\[Имя\]|\[Name\]/g, rec);
     }
     if (comp !== '') {
-      out = out.replace(/\[Компания\]/g, comp).replace(/\[Название\]/g, comp);
+      out = out.replace(/\[Компания\]|\[Название\]|\[Company\]/g, comp);
     }
     if (role !== '') {
       out = out
-        .replace(/\[Название роли\]/g, role)
+        .replace(/\[Название роли\]|\[Position\]/g, role)
         .replace(/\[интеграциям \/ API \/ WMS\]/g, role);
     }
     return out;
@@ -1209,7 +1214,7 @@ function CareerHqTab({
             <div class="d-row-between d-mb-10">
               <CardTitle
                 mark="変"
-                text="Автоподстановка переменных для всех 5 шаблонов"
+                text={`Автоподстановка переменных для всех ${CAREER_TEMPLATES.length} шаблонов`}
                 aside="в реальном времени"
                 extra="d-mb-0"
               />
