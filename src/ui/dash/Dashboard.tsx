@@ -217,6 +217,7 @@ export function Dashboard({
             <Rhythm
               today={today}
               mode={dayMode}
+              jpTodayMinutes={data.jpLog[today] ?? 0}
               onModeChange={changeDayMode}
               onOpenReview={() => setReviewOpen(true)}
               onNavigate={onNavigate}

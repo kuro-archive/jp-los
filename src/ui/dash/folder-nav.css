@@ -12,6 +12,10 @@
 .folder-utilities {position:fixed;z-index:24;top:16px;right:20px;display:flex;align-items:center;gap:2px;padding:4px;background:#171b19ed;border:1px solid #ffffff12;border-radius:30px}
 .folder-utilities button {background:transparent;color:#d5d8cf;border:0;padding:7px 10px;font:11px var(--mono);border-radius:20px}.folder-utilities button:hover {background:#ffffff12}.folder-utilities kbd {font:10px var(--mono);opacity:.65}
 .folder-sync {display:inline-block;width:6px;height:6px;border-radius:50%;background:#899184;vertical-align:middle}.folder-sync--error {background:#d17b74}.folder-sync--pending,.folder-sync--syncing {background:#d4a85e}.folder-sync--idle {background:#74b08a}
+.folder-timer-pill {color:#e5c294!important;font-variant-numeric:tabular-nums lining-nums}
+.folder-timer-dot {display:inline-block;width:6px;height:6px;border-radius:50%;background:#d4a36a;margin-right:3px;vertical-align:middle}
+.folder-ambient-pill {color:#a9c4b0!important}
+.folder-mobile-timer {font:700 11px var(--mono);font-variant-numeric:tabular-nums lining-nums;background:rgba(0,0,0,.18)!important;padding:3px 8px!important;border-radius:12px}
 .folder-mobile-edge,.folder-bottom,.folder-deck {display:none}
 .folder-overlay {--archive-ease:cubic-bezier(.22,1,.36,1);position:fixed;inset:0;z-index:70;background-color:#1d201c;background-image:linear-gradient(rgba(29,32,28,.6),rgba(29,32,28,.6)),var(--paper-tile,none);background-repeat:no-repeat,repeat;color:#e8e9e0;contain:layout paint;animation:archive-arrive 360ms var(--archive-ease) both}
 .folder-overlay.is-closing {animation:archive-leave 280ms ease both;pointer-events:none}@keyframes archive-arrive {from {opacity:0}to {opacity:1}}@keyframes archive-leave {from {opacity:1}to {opacity:0}}

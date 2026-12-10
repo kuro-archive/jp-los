@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { KANJI_SEED } from '../../../data/kanji';
+import { notifyFocusTimerStarted } from '../ambientAudio';
 import { CardTitle } from '../CardTitle';
 import { KanjiMatrix } from '../KanjiMatrix';
 import { JapaneseImmersionChart } from '../charts';
@@ -21,16 +23,19 @@ import {
   addJpMinutes,
   addJpStep,
   gradeCardSrs,
+  hasJapaneseVoice,
   importJpCards,
   patchJpVocab,
   patchNow,
   removeCard,
   setJpSessionType,
-  speakJapanese,
+  speakJapaneseCard,
   toggleJpStep,
   toggleKnown,
   toggleStageOverride,
 } from '../ops';
+
+type JpTab = 'log' | 'deck' | 'kanji' | 'plan';
 
 const SESSION_TYPES: ReadonlyArray<{ readonly id: JpSessionType; readonly label: string }> = [
   { id: 'anki', label: 'Anki' },
@@ -53,8 +58,9 @@ export interface JapaneseScreenProps {
   readonly onGoHomeTimer: () => void;
 }
 
-export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseScreenProps) {
+export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
   const { data, set } = ui;
+  const [jpTab, setJpTab] = useState<JpTab>('log');
   const [logDay, setLogDay] = useSyncToday(today);
   const [activeStageId, setActiveStageId] = useState<string>(
     data.jpStages[0]?.id ?? 'jpst_01',
@@ -87,6 +93,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
     const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
       if (!t || t.section !== 'japanese') return;
       if (t.kind === 'jp_card') {
+        setJpTab('deck');
         setShowAllDeck(true);
         setDeckFilter(t.queryText ?? '');
       }
@@ -176,8 +183,8 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
   const startJpTimer = (mins: number): void => {
     const totalMs = mins * 60_000;
     patchNow(set, { timer: { endsAt: Date.now() + totalMs, totalMs, mode: 'jp' } });
-    onNotify(`Таймер Японского на ${mins} мин запущен`);
-    onGoHomeTimer();
+    notifyFocusTimerStarted();
+    onNotify(`Таймер Японского на ${mins} мин запущен (виден в панели сверху)`);
   };
 
   const saveVocab = (e: Event): void => {
@@ -206,10 +213,51 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
   const activeCard = useMemo(() => pickCard(jpCards, today), [jpCards, today]);
 
   useEffect(() => {
-    if (audioQuiz && !flipped && activeCard !== null) {
-      speakJapanese(activeCard.front);
+    if (jpTab === 'deck' && audioQuiz && !flipped && activeCard !== null) {
+      speakJapaneseCard(activeCard.front, activeCard.back);
     }
-  }, [audioQuiz, flipped, activeCard?.id]);
+  }, [jpTab, audioQuiz, flipped, activeCard?.id]);
+
+  // Горячие клавиши на вкладке «Колода и Аудио»: Space — перевернуть, 1/2/3 — SRS, R — озвучить
+  useEffect(() => {
+    if (jpTab !== 'deck' || activeCard === null) return undefined;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]') !== null) return;
+      if (e.code === 'Space') {
+        if (target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement) return;
+        e.preventDefault();
+        setFlipped((v) => !v);
+      } else if (e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        speakJapaneseCard(activeCard.front, activeCard.back);
+      } else if (flipped && e.key === '1') {
+        e.preventDefault();
+        gradeCardSrs(set, activeCard.id, 'again', today, data.habitItems);
+        setFlipped(false);
+      } else if (flipped && e.key === '2') {
+        e.preventDefault();
+        gradeCardSrs(set, activeCard.id, 'good', today, data.habitItems);
+        setFlipped(false);
+      } else if (flipped && e.key === '3') {
+        e.preventDefault();
+        gradeCardSrs(set, activeCard.id, 'easy', today, data.habitItems);
+        setFlipped(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [jpTab, activeCard, flipped, today, data.habitItems, set]);
 
   const submitCard = (e: Event): void => {
     e.preventDefault();
@@ -265,6 +313,19 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
     currentStage && currentStage.steps.length > 0
       ? Math.round((stageDoneCount / currentStage.steps.length) * 100)
       : 0;
+
+  const kanjiKnownCount = useMemo(
+    () => KANJI_SEED.filter((k) => data.kanjiStatus[k.char] === 'known').length,
+    [data.kanjiStatus],
+  );
+  const allJpStepsTotal = useMemo(
+    () => data.jpStages.reduce((acc, s) => acc + s.steps.length, 0),
+    [data.jpStages],
+  );
+  const allJpStepsDone = useMemo(
+    () => data.jpStages.reduce((acc, s) => acc + s.steps.filter((st) => st.done).length, 0),
+    [data.jpStages],
+  );
 
   return (
     <div class="d-stack">
@@ -324,21 +385,54 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
             </button>
           </div>
           <div class="d-kpi__val d-num">{data.jpVocab.kanji}</div>
-          <div class="d-kpi__sub d-num">N5: 110 · N4: 320 · N3: 650</div>
+          <div class="d-kpi__sub d-num">
+            в матрице: {kanjiKnownCount}/{KANJI_SEED.length} · N5 110 · N3 650
+          </div>
         </section>
       </div>
 
-      {/* Полноширинная кривая погружения Факт vs План до 950 ч (JLPT N3) */}
-      <JapaneseImmersionChart
-        today={today}
-        jpLog={data.jpLog}
-        baseMinutes={data.jpVocab.baseMinutes}
-        avgMinsPerDay14={pace14.avgMinsPerDay}
-      />
+      {/* Компактные вкладки раздела вместо бесконечного скролла */}
+      <div class="d-subtabs" role="tablist" aria-label="Разделы Японского">
+        <button
+          type="button"
+          class={jpTab === 'log' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('log')}
+        >
+          Лог и Темп ({totalHrs} ч)
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'deck' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('deck')}
+        >
+          Колода и Аудио ({jpKnown}/{jpCards.length})
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'kanji' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('kanji')}
+        >
+          Кандзи 漢 ({kanjiKnownCount}/{KANJI_SEED.length})
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'plan' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('plan')}
+        >
+          Маршрут 道 ({allJpStepsDone}/{allJpStepsTotal})
+        </button>
+      </div>
 
-      <div class="d-screen__grid">
-        {/* Левая колонка: счётчик часов + шкалы N5/N4/N3 + Anki + мини-колода */}
-        <div class="d-stack">
+      {jpTab === 'log' ? (
+        <div class="d-stack" key="jp-log">
+          {/* Полноширинная кривая погружения Факт vs План до 950 ч (JLPT N3) */}
+          <JapaneseImmersionChart
+            today={today}
+            jpLog={data.jpLog}
+            baseMinutes={data.jpVocab.baseMinutes}
+            avgMinsPerDay14={pace14.avgMinsPerDay}
+          />
+          <div class="d-stack">
           <section class="d-card">
             <CardTitle
               mark="時"
@@ -590,13 +684,17 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
               </form>
             ) : null}
           </section>
+          </div>
+        </div>
+      ) : null}
 
-          <section class="d-card">
+      {jpTab === 'deck' ? (
+        <section class="d-card" key="jp-deck">
             <div class="d-row-between d-mb-12">
               <CardTitle
                 mark="詞"
                 text="Мини-колода 日本語"
-                aside={`${jpKnown}/${jpCards.length} выучено`}
+                aside={`${jpKnown}/${jpCards.length} выучено · Space · 1/2/3 · R`}
                 extra="d-mb-0"
               />
               {activeCard ? (
@@ -608,9 +706,12 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                     title="Услышь и угадай: скрывает написание до переворота карточки"
                     onClick={() => {
                       const next = !audioQuiz;
+                      if (next && !hasJapaneseVoice()) {
+                        onNotify('В браузере не найден голос ja-JP — проверьте системные языки озвучки');
+                      }
                       setAudioQuiz(next);
                       setFlipped(false);
-                      if (next) speakJapanese(activeCard.front);
+                      if (next) speakJapaneseCard(activeCard.front, activeCard.back);
                     }}
                   >
                     Аудио-квиз
@@ -619,9 +720,9 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                     type="button"
                     class="d-icon-btn"
                     aria-label="Озвучить по-японски"
-                    title="Озвучить слово (ja-JP)"
+                    title="Озвучить слово (ja-JP · клавиша R)"
                     onClick={() => {
-                      if (!speakJapanese(activeCard.front)) {
+                      if (!speakJapaneseCard(activeCard.front, activeCard.back)) {
                         onNotify('Синтез речи ja-JP недоступен в этом браузере');
                       }
                     }}
@@ -844,7 +945,7 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                         type="button"
                         class="d-icon-btn"
                         aria-label={`Озвучить ${c.front}`}
-                        onClick={() => speakJapanese(c.front)}
+                        onClick={() => speakJapaneseCard(c.front, c.back)}
                       >
                         <IconSpeaker size={14} />
                       </button>
@@ -859,11 +960,11 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
                 </ul>
               </div>
             ) : null}
-          </section>
-        </div>
+        </section>
+      ) : null}
 
-        {/* Правая колонка: 4-этапный маршрут 0 → N5 → N4 → N3 (28 шагов с гайдами и ссылками) */}
-        <div class="d-stack">
+      {jpTab === 'plan' ? (
+        <div class="d-stack" key="jp-plan">
           <section class="d-card">
             <CardTitle
               mark="道"
@@ -1110,34 +1211,37 @@ export function JapaneseScreen({ today, ui, onNotify, onGoHomeTimer }: JapaneseS
             ) : null}
           </section>
         </div>
-      </div>
+      ) : null}
 
-      <KanjiMatrix
-        statusMap={data.kanjiStatus}
-        onSetStatus={(ch, next) => {
-          set('kanjiStatus', (prev) => {
-            const copy = { ...prev };
-            if (next === null) delete copy[ch];
-            else copy[ch] = next;
-            return copy;
-          });
-        }}
-        onAddToDeck={(entry) => {
-          const exists = jpCards.some((c) => c.front.trim() === entry.char);
-          if (exists) {
-            onNotify(`Кандзи ${entry.char} уже есть в колоде`);
-            return;
-          }
-          addCard(
-            set,
-            'jp',
-            entry.char,
-            `${entry.on} / ${entry.kun} · ${entry.meaning} (${entry.example})`,
-          );
-          onNotify(`Кандзи ${entry.char} добавлен в колоду 日本語`);
-        }}
-        onNotify={onNotify}
-      />
+      {jpTab === 'kanji' ? (
+        <KanjiMatrix
+          key="jp-kanji"
+          statusMap={data.kanjiStatus}
+          onSetStatus={(ch, next) => {
+            set('kanjiStatus', (prev) => {
+              const copy = { ...prev };
+              if (next === null) delete copy[ch];
+              else copy[ch] = next;
+              return copy;
+            });
+          }}
+          onAddToDeck={(entry) => {
+            const exists = jpCards.some((c) => c.front.trim() === entry.char);
+            if (exists) {
+              onNotify(`Кандзи ${entry.char} уже есть в колоде`);
+              return;
+            }
+            addCard(
+              set,
+              'jp',
+              entry.char,
+              `${entry.on} / ${entry.kun} · ${entry.meaning} (${entry.example})`,
+            );
+            onNotify(`Кандзи ${entry.char} добавлен в колоду 日本語`);
+          }}
+          onNotify={onNotify}
+        />
+      ) : null}
     </div>
   );
 }

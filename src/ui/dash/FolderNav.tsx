@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { syncAgo, useSyncStatus } from '../../sync/auto';
+import {
+  AMBIENT_SCENES,
+  getAmbientSnapshot,
+  setAmbientSound,
+  subscribeAmbient,
+} from './ambientAudio';
 import { usePlainFolders, type CoversApi } from './covers';
+import type { TimerState } from './data';
+import { formatTimerMmSs, timerModeLabel } from './focusTimer';
 import type { FolderCoverId, PosterSlot, SectionId } from './model';
 import { hideBrokenImage } from './photos';
 import { initPaperTexture } from './paperTexture';
@@ -24,6 +32,7 @@ export const folderFor = (path: FolderPath): Folder => FOLDERS.find((folder) => 
 interface Props {
   active: FolderPath; open: boolean; counters: Readonly<Record<SectionId, string>>;
   homeMetric: string; covers: CoversApi; nowMs: number; snowEnabled: boolean;
+  timer?: TimerState | null;
   onToggleSnow: () => void; onNavigate: (path: string) => void; onOpenCapture: () => void;
   onOpen: () => void; onClose: () => void;
 }
@@ -55,6 +64,15 @@ export function FolderNav(props: Props) {
   const sync = useSyncStatus();
   const plainFolders = usePlainFolders();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [timerTick, setTimerTick] = useState(() => Date.now());
+  const [ambient, setAmbient] = useState(() => getAmbientSnapshot());
+  useEffect(() => subscribeAmbient(() => setAmbient(getAmbientSnapshot())), []);
+  useEffect(() => {
+    if (!props.timer) return undefined;
+    setTimerTick(Date.now());
+    const id = window.setInterval(() => setTimerTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [props.timer]);
   useEffect(() => { if (!props.open) setHoveredIdx(null); }, [props.open]);
   useEffect(() => { initPaperTexture(); }, []);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -100,6 +118,13 @@ export function FolderNav(props: Props) {
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('keydown', key); document.body.style.overflow = previousOverflow; previous?.focus({ preventScroll: true }); };
   }, [props.open, mounted]);
+  const timerBadge = props.timer
+    ? `${formatTimerMmSs(Math.max(0, props.timer.endsAt - timerTick))} · ${timerModeLabel(props.timer.mode)}`
+    : null;
+  const ambientLabel =
+    ambient.sound !== 'off'
+      ? (AMBIENT_SCENES.find((s) => s.id === ambient.sound)?.label ?? 'Звук')
+      : null;
   const syncTitle = sync.phase === 'error' ? `Ошибка синка: ${sync.message}` : sync.phase === 'off' ? 'Синхронизация не подключена' : sync.phase === 'syncing' ? 'Синхронизация…' : sync.phase === 'pending' ? 'Есть несохранённые изменения' : `Синк: ${syncAgo(sync.lastAt, props.nowMs)}`;
   return <>
     <nav class="folder-rack" aria-label="Разделы картотеки">
@@ -107,11 +132,40 @@ export function FolderNav(props: Props) {
       <div class="folder-rack__spines">{FOLDERS.map((folder, index) => <button type="button" key={folder.code} class={props.active === folder.path ? 'folder-spine paper-texture is-active' : 'folder-spine paper-texture'} style={folderStyle(folder, index)} onClick={() => props.onNavigate(folder.path)} aria-current={props.active === folder.path ? 'page' : undefined} aria-label={`${folder.title}: ${metric(folder, props)}`}><span>0{index} // {folder.short}</span><span class="folder-spine__tooltip">{folder.title}<small>{metric(folder, props)}</small></span></button>)}</div>
     </nav>
     <div class="folder-utilities" aria-label="Утилиты">
+      {timerBadge !== null ? (
+        <button
+          type="button"
+          class="folder-timer-pill"
+          title="Активный фокус-таймер · перейти к «Сейчас»"
+          onClick={() => props.onNavigate('')}
+        >
+          <i class="folder-timer-dot" aria-hidden="true" /> {timerBadge}
+        </button>
+      ) : null}
+      {ambientLabel !== null ? (
+        <button
+          type="button"
+          class="folder-ambient-pill"
+          title={`Эмбиент: ${ambientLabel} · нажми, чтобы выключить`}
+          onClick={() => setAmbientSound('off')}
+        >
+          ♪ {ambientLabel}
+        </button>
+      ) : null}
       <button type="button" title={syncTitle} onClick={() => props.onNavigate('settings')}><i class={`folder-sync folder-sync--${sync.phase}`} /> {sync.phase === 'off' ? 'локально' : sync.phase === 'error' ? 'ошибка' : sync.phase === 'syncing' ? 'синк…' : 'gist'}</button>
       <button type="button" aria-label="Переключить снег" aria-pressed={props.snowEnabled} onClick={props.onToggleSnow}>❄</button>
       <button type="button" onClick={props.onOpenCapture} aria-label="Быстрая запись или поиск">＋ <kbd>⌘K</kbd></button>
     </div>
-    <div class="folder-mobile-edge" style={`--paper:${folderFor(props.active).color};--ink:${folderFor(props.active).ink}`}><button type="button" onClick={props.onOpen}>↑ К папкам</button><span>JP28 // {folderFor(props.active).code}</span></div>
+    <div class="folder-mobile-edge" style={`--paper:${folderFor(props.active).color};--ink:${folderFor(props.active).ink}`}>
+      <button type="button" onClick={props.onOpen}>↑ К папкам</button>
+      {timerBadge !== null ? (
+        <button type="button" class="folder-mobile-timer" onClick={() => props.onNavigate('')}>
+          ● {timerBadge}
+        </button>
+      ) : (
+        <span>JP28 // {folderFor(props.active).code}</span>
+      )}
+    </div>
     <nav class="folder-bottom" aria-label="Нижняя навигация"><button type="button" onClick={props.onOpen}>▤ <span>Папки</span></button><button type="button" class="folder-bottom__plus" onClick={props.onOpenCapture} aria-label="Быстрая запись или поиск">＋</button><button type="button" onClick={() => props.onNavigate('')}>静 <span>Главная</span></button></nav>
     {mounted && <div ref={dialogRef} class={props.open ? "folder-overlay is-open" : "folder-overlay is-closing"} role="dialog" aria-modal="true" aria-label="Картотека" aria-hidden={!props.open}>
       <button ref={closeRef} type="button" class="folder-overlay__close" onClick={props.onClose} aria-label="Закрыть картотеку">× <span>Закрыть</span></button>

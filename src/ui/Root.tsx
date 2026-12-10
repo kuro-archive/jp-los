@@ -266,6 +266,7 @@ export function Root() {
         covers={covers}
         nowMs={nowMs}
         snowEnabled={snowEnabled}
+        timer={ui.data.now.timer}
         onToggleSnow={toggleSnow}
         onNavigate={(path) => { setArchiveOpen(false); navigate(path); }}
         onOpenCapture={() => { setArchiveOpen(false); openCapture('shift'); }}

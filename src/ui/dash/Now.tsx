@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { codeReviewCases } from '../../data/dotnet';
 import { lowEnergyActions } from '../../data/plan';
 import { notifyFocusTimerStarted, notifyFocusTimerStopped } from './ambientAudio';
 import { CardTitle } from './CardTitle';
@@ -55,6 +56,7 @@ export function Now({
   const timer = now.timer;
   const [tick, setTick] = useState(() => Date.now());
   const [mode, setMode] = useState<'focus' | 'jp' | 'net'>(() => timer?.mode ?? 'jp');
+  const [showDomainSuggests, setShowDomainSuggests] = useState(false);
   const [localLowEnergy, setLocalLowEnergy] = useState(false);
   const lowEnergy = onDayModeChange !== undefined ? dayMode === 'low' : localLowEnergy;
   const setLowEnergy = (next: boolean): void => {
@@ -94,13 +96,52 @@ export function Now({
   const budget = BUDGETS.find((b) => b.id === now.budget) ?? BUDGETS[1];
   const focusToday = data.focus[today] ?? 0;
 
-  // 1–2 конкретных ближайших шага из Учёбы / Японского / Дедлайнов, если открытых задач нет
+  // Контекстные шаги из всех доменов с учётом бюджета дня (30м / 1–2ч / 3ч+) и режима дня (Смена / Мало сил)
   const suggestions = useMemo<readonly FocusSuggestion[]>(() => {
-    if (main !== null) return [];
     const list: FocusSuggestion[] = [];
+    const compactOnly = now.budget === 'm30' || dayMode !== 'normal';
 
+    // 1. Ближайший шаг японского (в компактном режиме приоритет mobile / <= 30м)
+    for (const st of data.jpStages) {
+      const nextJp = compactOnly
+        ? st.steps.find((s) => !s.done && (s.mobile || s.mins <= 30))
+        : st.steps.find((s) => !s.done);
+      if (nextJp !== undefined) {
+        list.push({
+          key: `jp_${nextJp.id}`,
+          source: `Японский · ${st.short} (~${nextJp.mins}м)`,
+          text: nextJp.title,
+          due: null,
+          mode: 'jp',
+        });
+        break;
+      }
+    }
+
+    // 2. Ближайший неразобранный Live Code Review или открытый техпробел .NET
+    const openGap = data.techGaps.find((g) => !g.done);
+    const nextCr = codeReviewCases.find((c) => !data.codeReviewDone.includes(c.id));
+    if (compactOnly && openGap !== undefined) {
+      list.push({
+        key: `gap_${openGap.id}`,
+        source: '.NET · техпробел (~15м)',
+        text: openGap.text,
+        due: null,
+        mode: 'net',
+      });
+    } else if (nextCr !== undefined) {
+      list.push({
+        key: `cr_${nextCr.id}`,
+        source: '.NET · Live Code Review (~20м)',
+        text: nextCr.title,
+        due: null,
+        mode: 'net',
+      });
+    }
+
+    // 3. Учебная задача (в бюджете 1–2ч / 3ч+ или если мало предложений)
     const openStudy = openTasksSorted(data.study)[0];
-    if (openStudy !== undefined) {
+    if (openStudy !== undefined && (!compactOnly || list.length < 2)) {
       list.push({
         key: `st_${openStudy.id}`,
         source: openStudy.due ? `Учёба · до ${formatShort(openStudy.due)}` : 'Учёба',
@@ -110,17 +151,23 @@ export function Now({
       });
     }
 
-    for (const st of data.jpStages) {
-      const nextJp = st.steps.find((s) => !s.done);
-      if (nextJp !== undefined) {
-        list.push({
-          key: `jp_${nextJp.id}`,
-          source: `Японский · ${st.short}`,
-          text: nextJp.title,
-          due: null,
-          mode: 'jp',
-        });
-        break;
+    // 4. Ближайший открытый шаг мастер-плана JP28 (для 1–2ч / 3ч+)
+    if (!compactOnly) {
+      for (const proj of data.projects) {
+        if (proj.archived) continue;
+        const nextPlanStep = proj.stages
+          ? proj.stages.flatMap((st) => st.steps).find((s) => !s.done)
+          : proj.steps.find((s) => !s.done);
+        if (nextPlanStep !== undefined) {
+          list.push({
+            key: `pr_${nextPlanStep.id}`,
+            source: `План · ${proj.title}`,
+            text: nextPlanStep.text,
+            due: null,
+            mode: 'focus',
+          });
+          break;
+        }
       }
     }
 
@@ -139,8 +186,18 @@ export function Now({
       }
     }
 
-    return list.slice(0, 2);
-  }, [main, data.study, data.jpStages, deadlines, today]);
+    return list.slice(0, compactOnly ? 2 : 3);
+  }, [
+    now.budget,
+    dayMode,
+    data.study,
+    data.jpStages,
+    data.techGaps,
+    data.codeReviewDone,
+    data.projects,
+    deadlines,
+    today,
+  ]);
 
   const takeIntoFocus = (s: FocusSuggestion): void => {
     const id = addTaskReturningId(set, 'tasks', s.text, s.due);
@@ -286,9 +343,44 @@ export function Now({
         ))}
       </div>
 
-      <p class="d-now__note">
-        В фокусе сегодня: <span class="d-num is-acc">{focusToday}</span> мин · бюджет {budget?.text ?? ''}
-      </p>
+      <div class="d-row-between d-now__note">
+        <span>
+          В фокусе сегодня: <span class="d-num is-acc">{focusToday}</span> мин · бюджет {budget?.text ?? ''}
+        </span>
+        {main !== null && suggestions.length > 0 ? (
+          <button
+            type="button"
+            class="d-link-btn"
+            aria-expanded={showDomainSuggests}
+            onClick={() => setShowDomainSuggests((v) => !v)}
+          >
+            {showDomainSuggests ? 'Скрыть шаги ▲' : 'Шаги из разделов ▼'}
+          </button>
+        ) : null}
+      </div>
+
+      {main !== null && showDomainSuggests && suggestions.length > 0 ? (
+        <div class="d-now__suggests d-mb-8">
+          {suggestions.map((s) => (
+            <div key={s.key} class="d-now__suggest">
+              <div class="d-now__suggest-txt">
+                <span class="d-now__suggest-src">{s.source}</span>
+                {s.text}
+              </div>
+              <button
+                type="button"
+                class="d-btn d-btn--sm d-btn--plus"
+                onClick={() => {
+                  takeIntoFocus(s);
+                  setShowDomainSuggests(false);
+                }}
+              >
+                В фокус
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {main !== null ? (
         <button type="button" class="d-btn d-btn--plus d-now__done" onClick={finishMain}>

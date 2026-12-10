@@ -1373,3 +1373,40 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* ---------- Мини-квиз по кандзи ---------- */
+.d-kanji-quiz {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.d-kanji-quiz__glyph {
+  text-align: center;
+  font: 400 56px/1.15 var(--serif);
+  color: var(--text);
+  padding: 10px 0;
+}
+.d-kanji-quiz__choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.d-kanji-quiz__opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-height: 54px;
+  padding: 8px 12px;
+  text-align: left;
+}
+.d-kanji-quiz__opt.is-wrong {
+  border-color: var(--negative);
+  color: var(--negative);
+}
+@media (max-width: 600px) {
+  .d-kanji-quiz__choices { grid-template-columns: 1fr; }
+}

@@ -3,7 +3,7 @@ import { CardTitle } from './CardTitle';
 import { ConfirmDeleteBtn } from './ConfirmDeleteBtn';
 import { matchCoreHabit, type HabitItem, type HabitLog } from './data';
 import { addDays, formatHeaderDate } from './dates';
-import { DAY_MODES, type DayMode } from './dayMode';
+import { dailyJpGoalMinutes, DAY_MODES, type DayMode } from './dayMode';
 import { IconEdit } from './icons';
 import { ActivityHeatmap } from './widgets';
 import type { Ymd } from './model';
@@ -11,6 +11,7 @@ import type { Ymd } from './model';
 export interface RhythmProps {
   readonly today: Ymd;
   readonly mode: DayMode;
+  readonly jpTodayMinutes?: number;
   readonly onModeChange: (mode: DayMode) => void;
   readonly onOpenReview?: () => void;
   readonly onNavigate: (path: string) => void;
@@ -38,6 +39,7 @@ function calcStreak(today: Ymd, log: HabitLog, habitId: string): number {
 export function Rhythm({
   today,
   mode,
+  jpTodayMinutes = 0,
   onModeChange,
   onOpenReview,
   onNavigate,
@@ -142,13 +144,14 @@ export function Rhythm({
             const checked = doneToday.includes(habit.id);
             const streak = calcStreak(today, log, habit.id);
             const coreId = matchCoreHabit(habit);
+            const jpGoal = dailyJpGoalMinutes(mode);
             const coreById = {
               jp: {
                 hint: isLow
-                  ? '10 мин · 3 карточки или повторы без новых'
+                  ? `${jpTodayMinutes}/${jpGoal} мин · 3 карточки или повторы без новых`
                   : isShift
-                    ? '10–15 мин · только повторы Anki, 0 новых'
-                    : '45 мин · Anki + кана / учебник',
+                    ? `${jpTodayMinutes}/${jpGoal} мин · только повторы Anki, 0 новых`
+                    : `${jpTodayMinutes}/${jpGoal} мин · Anki + кана / учебник`,
                 path: 'japanese',
               },
               net: {

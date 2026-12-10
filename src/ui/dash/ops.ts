@@ -513,10 +513,22 @@ export function answerCard(set: Setter, id: string, known: boolean, today?: Ymd,
   }
 }
 
+/** Проверяет наличие системного голоса `ja-JP` (полезно перед режимом «Аудио-квиз» в офлайне). */
+export function hasJapaneseVoice(): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  try {
+    const voices = window.speechSynthesis.getVoices();
+    if (voices.length === 0) return true; // голоса подгружаются асинхронно — не блокируем заранее
+    return voices.some((v) => v.lang.toLowerCase().startsWith('ja'));
+  } catch {
+    return false;
+  }
+}
+
 /** Озвучка японского слова через Web Speech API (lang = 'ja-JP'). */
 export function speakJapanese(text: string): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
-  const clean = text.replace(/\[.*?\]|\(.*?\)/g, '').trim();
+  const clean = text.replace(/\[.*?\]|\(.*?\)|〜|～/g, '').trim();
   if (clean === '') return false;
   try {
     window.speechSynthesis.cancel();
@@ -531,6 +543,16 @@ export function speakJapanese(text: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Для грамматических шаблонов (`〜`) и одиночных кандзи старается озвучить чтение каной из `back`. */
+export function speakJapaneseCard(front: string, back: string): boolean {
+  const needsReading = /[〜～]/.test(front) || front.trim().length <= 1;
+  if (needsReading) {
+    const kanaMatch = back.match(/[\u3040-\u309f\u30a0-\u30ffー]+/);
+    if (kanaMatch?.[0]) return speakJapanese(kanaMatch[0]);
+  }
+  return speakJapanese(front);
 }
 
 /* ---------- Финансы: график долгов, замки, симулятор ---------- */
