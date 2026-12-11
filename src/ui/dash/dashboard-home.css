@@ -908,19 +908,19 @@
   .desk-right {
     display: contents;
   }
-  .d-main .d-qline { order: 1; }
-  .d-main .d-now { order: 2; }
-  .d-main .d-rhythm { order: 3; }
-  .d-main .d-tasks { order: 4; }
-  .d-main .d-balance { order: 5; }
-  .d-main .pulse { order: 6; }
-  .d-main .d-dates { order: 7; }
-  .d-main .d-flash { order: 8; }
-  .d-main .d-week { order: 9; }
-  .d-main .d-inbox { order: 10; }
-  .d-main .air { order: 11; width: 100%; }
-  .d-main .desk-orbit { order: 12; }
-  .desk-orbit__dial { max-width: 190px; }
+  .d-main .desk-orbit { order: 1; }
+  .d-main .d-qline { order: 2; }
+  .d-main .d-now { order: 3; }
+  .d-main .d-rhythm { order: 4; }
+  .d-main .d-tasks { order: 5; }
+  .d-main .d-balance { order: 6; }
+  .d-main .pulse { order: 7; }
+  .d-main .d-dates { order: 8; }
+  .d-main .d-flash { order: 9; }
+  .d-main .d-week { order: 10; }
+  .d-main .d-inbox { order: 11; }
+  .d-main .air { order: 12; width: 100%; }
+  .desk-orbit__dial { max-width: 170px; }
 
   .d-inbox__bar { flex-direction: column; align-items: stretch; gap: 10px; }
   .d-inbox__btns { width: 100%; justify-content: flex-end; }

@@ -1667,25 +1667,41 @@
   pointer-events: none;
   overflow: visible;
 }
+.d-practice-stencil-path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 7.4;
+  stroke: color-mix(in srgb, var(--text) 16%, transparent);
+  transition: stroke var(--t);
+}
+.d-practice-stencil-path.is-done {
+  stroke: color-mix(in srgb, var(--positive) 24%, transparent);
+}
+.d-practice-stencil-path.is-anim-dim {
+  stroke: color-mix(in srgb, var(--text) 10%, transparent);
+}
 .d-practice-guide-path {
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.5;
-  stroke: color-mix(in srgb, var(--text-muted) 40%, transparent);
+  stroke-width: 1.8;
+  stroke: color-mix(in srgb, var(--text-muted) 42%, transparent);
   transition: opacity var(--t), stroke var(--t);
 }
 .d-practice-guide-stroke.is-active .d-practice-guide-path {
   stroke: var(--accent);
-  stroke-width: 1.9;
+  stroke-width: 2.1;
   opacity: 0.92;
 }
-.d-practice-guide-stroke.is-done .d-practice-guide-path {
-  stroke: color-mix(in srgb, var(--positive) 45%, transparent);
-  opacity: 0.52;
+.d-practice-guide-stroke.is-active.is-anim .d-practice-guide-path {
+  stroke-width: 3.1;
+  opacity: 0.96;
 }
-.d-practice-guide-stroke.is-upcoming.is-anim-wait .d-practice-guide-path {
-  opacity: 0.14;
+.d-practice-guide-stroke.is-done .d-practice-guide-path {
+  stroke: color-mix(in srgb, var(--positive) 55%, transparent);
+  stroke-width: 2.6;
+  opacity: 0.72;
 }
 .d-practice-arrow {
   fill: color-mix(in srgb, var(--text-muted) 58%, transparent);
@@ -1699,11 +1715,11 @@
 .d-practice-guide-badge circle {
   fill: var(--surface);
   stroke: color-mix(in srgb, var(--text-muted) 52%, transparent);
-  stroke-width: 0.45;
+  stroke-width: 0.55;
 }
 .d-practice-guide-badge text {
   fill: var(--text-muted);
-  font: 600 2.7px/1 var(--mono);
+  font: 600 3.5px/1 var(--mono);
   pointer-events: none;
 }
 .d-practice-guide-stroke.is-active .d-practice-guide-badge circle {
@@ -1712,12 +1728,6 @@
 }
 .d-practice-guide-stroke.is-active .d-practice-guide-badge text {
   fill: var(--bg);
-}
-.d-practice-guide-stroke.is-done .d-practice-guide-badge {
-  opacity: 0.44;
-}
-.d-practice-guide-stroke.is-anim-wait .d-practice-guide-badge {
-  opacity: 0.24;
 }
 .d-practice-canvas {
   position: absolute;

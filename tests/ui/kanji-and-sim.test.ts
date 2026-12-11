@@ -162,7 +162,8 @@ describe('M3 Регрессия: прописи (тач, SVG-подложка, �
     expect(guideBlock).toContain('72cqw');
 
     expect(practiceTsx).toContain('class="d-practice-guide-svg"');
-    expect(practiceTsx).toContain('viewBox="0 0 100 100"');
+    expect(practiceTsx).toContain('viewBox="0 0 109 109"');
+    expect(practiceTsx).toContain('d-practice-stencil-path');
     expect(practiceTsx).toContain('<marker');
     expect(practiceTsx).toContain('d-practice-guide-badge');
     expect(practiceTsx).toContain('idx === strokes.length && strokes.length < expectedStrokes');
@@ -211,5 +212,11 @@ describe('M3 Регрессия: прописи (тач, SVG-подложка, �
 
     expect(screensCss).toContain('.d-lock-reqs');
     expect(screensCss).toContain('.d-career-track-bar');
+
+    const homeCss = readRepo('src', 'ui', 'dash', 'dashboard-home.css');
+    const mobileIdx = homeCss.indexOf('@media (max-width: 768px)');
+    expect(mobileIdx).toBeGreaterThan(-1);
+    const mobileBlock = homeCss.slice(mobileIdx);
+    expect(mobileBlock).toContain('.d-main .desk-orbit { order: 1; }');
   });
 });

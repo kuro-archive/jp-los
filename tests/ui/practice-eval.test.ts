@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { HIRAGANA_SEED, KATAKANA_SEED } from '../../src/data/kana';
 import { KANJI_SEED } from '../../src/data/kanji';
 import { getGlyphStrokeSpec, GLYPH_STROKES } from '../../src/data/strokes';
+import { getSvgPathStart, sampleSvgPath } from '../../src/data/svgPathSampler';
 import { isValidKnownDocData } from '../../src/store/docValidators';
 import { seedState } from '../../src/store/seed';
 import { defaultDebts } from '../../src/data/finance';
@@ -44,6 +45,11 @@ describe('M2 База начертаний GLYPH_STROKES (330 знаков)', ()
       const spec = getGlyphStrokeSpec(ch);
       expect(spec, `missing ${ch}`).toBeDefined();
       expect(spec!.char).toBe(ch);
+      expect(spec!.svgPaths.length, `svgPaths for ${ch}`).toBe(spec!.strokes.length);
+      for (const d of spec!.svgPaths) {
+        expect(/^[Mm]/.test(d.trim()), `svgPath start for ${ch}: ${d}`).toBe(true);
+        expect(getSvgPathStart(d), `svgPath start coords for ${ch}`).not.toBeNull();
+      }
       expect(spec!.strokes.length, `strokes for ${ch}`).toBeGreaterThanOrEqual(1);
       for (const stroke of spec!.strokes) {
         expect(stroke.length, `points in ${ch}`).toBeGreaterThanOrEqual(2);
@@ -336,5 +342,29 @@ describe('M2 Совместимость practiceStats и оверлеи стар
     expect(s1_2.guide).toBe(seedS1_2.guide);
     expect(s1_2.guide).toContain('28 086');
     expect(s1_3.guide).toBe('Мой личный конспект по Школе 21');
+  });
+});
+
+describe('SVG path sampler getSvgPathStart & sampleSvgPath (KanjiVG C/c/S/s)', () => {
+  it('извлекает стартовую точку M/m и сэмплирует кривые C/c/S/s в координаты [0..1]', () => {
+    const start = getSvgPathStart('M31.01,33c0.88,0.88,2.75,1.82,5.25,1.75');
+    expect(start).toEqual([31.01, 33]);
+
+    // Абсолютная M + относительная c + гладкое продолжение s + отрицательные компактные числа
+    const pts = sampleSvgPath('M20,20c10-5,20,5,30,0s20-10,30,10', 100, 6);
+    expect(pts.length).toBeGreaterThanOrEqual(13);
+    expect(pts[0]).toEqual([0.2, 0.2]);
+    expect(pts[pts.length - 1]).toEqual([0.8, 0.3]);
+    for (const [x, y] of pts) {
+      expect(Number.isFinite(x) && x >= 0 && x <= 1).toBe(true);
+      expect(Number.isFinite(y) && y >= 0 && y <= 1).toBe(true);
+    }
+
+    // Абсолютные C + S
+    const absPts = sampleSvgPath('M10,50 C30,10 60,10 80,50 S100,80 90,90', 100, 4);
+    expect(absPts[0]).toEqual([0.1, 0.5]);
+    expect(absPts[absPts.length - 1]).toEqual([0.9, 0.9]);
+    expect(getSvgPathStart('invalid')).toBeNull();
+    expect(sampleSvgPath('')).toEqual([]);
   });
 });

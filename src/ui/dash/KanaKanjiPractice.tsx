@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
 import { HIRAGANA_SEED, KATAKANA_SEED, type KanaEntry, type KanaVariant } from '../../data/kana';
 import { KANJI_COUNTS, KANJI_SEED, type KanjiLevel } from '../../data/kanji';
-import { getGlyphStrokeSpec, type StrokePath } from '../../data/strokes';
+import { getGlyphStrokeSpec } from '../../data/strokes';
+import { getSvgPathStart } from '../../data/svgPathSampler';
 import { CardTitle } from './CardTitle';
 import { IconSpeaker } from './icons';
 import { speakJapanese } from './ops';
@@ -203,17 +204,6 @@ function drawStrokePath(
   ctx.stroke();
 }
 
-function buildSvgStrokePath(stroke: StrokePath): string {
-  const first = stroke[0];
-  if (!first) return '';
-  const parts: string[] = [`M ${(first[0] * 100).toFixed(2)} ${(first[1] * 100).toFixed(2)}`];
-  for (let i = 1; i < stroke.length; i++) {
-    const pt = stroke[i]!;
-    parts.push(`L ${(pt[0] * 100).toFixed(2)} ${(pt[1] * 100).toFixed(2)}`);
-  }
-  return parts.join(' ');
-}
-
 function prefersReducedMotion(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -337,7 +327,9 @@ export function KanaKanjiPractice({
     [currentItem?.char],
   );
   const referenceStrokes = currentSpec?.strokes ?? [];
+  const referenceSvgPaths = currentSpec?.svgPaths ?? [];
   const expectedStrokes = referenceStrokes.length;
+  const hasVectorGuide = referenceSvgPaths.length > 0;
 
   useEffect(() => {
     if (currentItem && currentItem.char !== selectedChar) {
@@ -377,7 +369,7 @@ export function KanaKanjiPractice({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
 
-    const lineWidth = Math.max(4.5, Math.round(cssW * 0.028 * 10) / 10);
+    const lineWidth = Math.max(6, Math.round(cssW * 0.044 * 10) / 10);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = lineWidth;
@@ -692,8 +684,6 @@ export function KanaKanjiPractice({
       : '';
 
   const markerActiveId = `p-arrow-active-${uid}`;
-  const markerMutedId = `p-arrow-muted-${uid}`;
-  const markerDoneId = `p-arrow-done-${uid}`;
 
   return (
     <section class="d-card d-practice-card" aria-label="Прописи каны и кандзи">
@@ -875,14 +865,14 @@ export function KanaKanjiPractice({
                   <line x1="100" y1="0" x2="0" y2="100" stroke-dasharray="2 4" class="is-diag" />
                 </svg>
 
-                {isGuideVisible ? (
+                {isGuideVisible && !hasVectorGuide ? (
                   <span class="d-practice-guide">{currentItem.char}</span>
                 ) : null}
 
-                {isGuideVisible && referenceStrokes.length > 0 ? (
+                {isGuideVisible && hasVectorGuide ? (
                   <svg
                     class="d-practice-guide-svg"
-                    viewBox="0 0 100 100"
+                    viewBox="0 0 109 109"
                     preserveAspectRatio="xMidYMid meet"
                   >
                     <defs>
@@ -891,90 +881,94 @@ export function KanaKanjiPractice({
                         viewBox="0 0 8 8"
                         refX="6"
                         refY="4"
-                        markerWidth="4.2"
-                        markerHeight="4.2"
+                        markerWidth="4.4"
+                        markerHeight="4.4"
                         orient="auto-start-reverse"
                       >
                         <path d="M 1 1.5 L 7 4 L 1 6.5 z" class="d-practice-arrow is-active" />
                       </marker>
-                      <marker
-                        id={markerMutedId}
-                        viewBox="0 0 8 8"
-                        refX="6"
-                        refY="4"
-                        markerWidth="4.2"
-                        markerHeight="4.2"
-                        orient="auto-start-reverse"
-                      >
-                        <path d="M 1 1.5 L 7 4 L 1 6.5 z" class="d-practice-arrow" />
-                      </marker>
-                      <marker
-                        id={markerDoneId}
-                        viewBox="0 0 8 8"
-                        refX="6"
-                        refY="4"
-                        markerWidth="4.2"
-                        markerHeight="4.2"
-                        orient="auto-start-reverse"
-                      >
-                        <path d="M 1 1.5 L 7 4 L 1 6.5 z" class="d-practice-arrow is-done" />
-                      </marker>
                     </defs>
 
-                    {referenceStrokes.map((stroke, idx) => {
-                      const d = buildSvgStrokePath(stroke);
-                      const start = stroke[0];
-                      if (!d || !start) return null;
+                    <g class="d-practice-stencil">
+                      {referenceSvgPaths.map((d, idx) => {
+                        const stencilCls = animating
+                          ? 'd-practice-stencil-path is-anim-dim'
+                          : idx < strokes.length
+                            ? 'd-practice-stencil-path is-done'
+                            : 'd-practice-stencil-path';
+                        return <path key={idx} d={d} class={stencilCls} />;
+                      })}
+                    </g>
 
-                      let stateCls = 'is-upcoming';
-                      let markerEnd: string | undefined = `url(#${markerMutedId})`;
-                      let dashOffset = 0;
+                    <g class="d-practice-guide-strokes">
+                      {referenceSvgPaths.map((d, idx) => {
+                        const start = getSvgPathStart(d);
+                        if (!d || !start) return null;
 
-                      if (animating) {
-                        if (idx < animStrokeIdx) {
-                          stateCls = 'is-done';
-                          markerEnd = `url(#${markerDoneId})`;
-                        } else if (idx === animStrokeIdx) {
-                          stateCls = 'is-active';
-                          dashOffset = Math.max(0, 100 * (1 - animProgress));
-                          markerEnd = animProgress >= 0.96 ? `url(#${markerActiveId})` : undefined;
-                        } else {
-                          stateCls = 'is-upcoming is-anim-wait';
-                          markerEnd = undefined;
+                        if (animating) {
+                          if (idx > animStrokeIdx) return null;
+                          const isCurrent = idx === animStrokeIdx;
+                          const stateCls = isCurrent ? 'is-active is-anim' : 'is-done is-anim';
+                          const dashOffset = isCurrent ? Math.max(0, 100 * (1 - animProgress)) : 0;
+                          const markerEnd =
+                            isCurrent && animProgress >= 0.92 ? `url(#${markerActiveId})` : undefined;
+
+                          return (
+                            <g key={idx} class={`d-practice-guide-stroke ${stateCls}`}>
+                              <path
+                                d={d}
+                                pathLength={100}
+                                class="d-practice-guide-path"
+                                markerEnd={markerEnd}
+                                style={
+                                  isCurrent
+                                    ? { strokeDasharray: '100', strokeDashoffset: `${dashOffset}` }
+                                    : undefined
+                                }
+                              />
+                              {isCurrent ? (
+                                <g class="d-practice-guide-badge">
+                                  <circle cx={start[0]} cy={start[1]} r={3.4} />
+                                  <text
+                                    x={start[0]}
+                                    y={start[1]}
+                                    textAnchor="middle"
+                                    dominantBaseline="central"
+                                  >
+                                    {idx + 1}
+                                  </text>
+                                </g>
+                              ) : null}
+                            </g>
+                          );
                         }
-                      } else if (idx < strokes.length) {
-                        stateCls = 'is-done';
-                        markerEnd = `url(#${markerDoneId})`;
-                      } else if (idx === strokes.length && strokes.length < expectedStrokes) {
-                        stateCls = 'is-active';
-                        markerEnd = `url(#${markerActiveId})`;
-                      }
 
-                      const sx = start[0] * 100;
-                      const sy = start[1] * 100;
+                        const isActiveNext = idx === strokes.length && strokes.length < expectedStrokes;
+                        if (!isActiveNext) return null;
 
-                      return (
-                        <g key={idx} class={`d-practice-guide-stroke ${stateCls}`}>
-                          <path
-                            d={d}
-                            pathLength={100}
-                            class="d-practice-guide-path"
-                            markerEnd={markerEnd}
-                            style={
-                              animating && idx === animStrokeIdx
-                                ? { strokeDasharray: '100', strokeDashoffset: `${dashOffset}` }
-                                : undefined
-                            }
-                          />
-                          <g class="d-practice-guide-badge">
-                            <circle cx={sx} cy={sy} r={2.35} />
-                            <text x={sx} y={sy} textAnchor="middle" dominantBaseline="central">
-                              {idx + 1}
-                            </text>
+                        return (
+                          <g key={idx} class="d-practice-guide-stroke is-active">
+                            <path
+                              d={d}
+                              pathLength={100}
+                              class="d-practice-guide-path"
+                              markerEnd={`url(#${markerActiveId})`}
+                            />
+                            <g class="d-practice-guide-badge">
+                              <circle cx={start[0]} cy={start[1]} r={3.4} />
+                              <text
+                                x={start[0]}
+                                y={start[1]}
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                              >
+                                {idx + 1}
+                              </text>
+                            </g>
                           </g>
-                        </g>
-                      );
-                    })}
+                        );
+                      })}
+                    </g>
                   </svg>
                 ) : null}
               </div>
