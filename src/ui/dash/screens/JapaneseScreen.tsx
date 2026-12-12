@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { countKanjiByLevel, KANJI_COUNTS, KANJI_SEED } from '../../../data/kanji';
+import { JP_LESSONS } from '../../../data/jp-curriculum';
 import { notifyFocusTimerStarted } from '../ambientAudio';
 import { JapaneseAiSensei } from '../AiCoachPanel';
 import { CardTitle } from '../CardTitle';
+import { JlptExamSimulator, JpCourseView } from '../JpAcademy';
 import { KanaKanjiPractice, type PracticeRequest } from '../KanaKanjiPractice';
 import { KanjiMatrix } from '../KanjiMatrix';
 import { JapaneseImmersionChart } from '../charts';
@@ -45,7 +47,7 @@ import {
   toggleStageOverride,
 } from '../ops';
 
-type JpTab = 'log' | 'deck' | 'kanji' | 'plan' | 'ai';
+type JpTab = 'log' | 'deck' | 'kanji' | 'plan' | 'course' | 'exam' | 'ai';
 
 const SESSION_TYPES: ReadonlyArray<{ readonly id: JpSessionType; readonly label: string }> = [
   { id: 'anki', label: 'Anki' },
@@ -107,11 +109,23 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
   useEffect(() => {
     const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
       if (!t || t.section !== 'japanese') return;
-      if (t.subtab === 'log' || t.subtab === 'deck' || t.subtab === 'kanji' || t.subtab === 'plan' || t.subtab === 'ai') {
+      if (
+        t.subtab === 'log' ||
+        t.subtab === 'course' ||
+        t.subtab === 'exam' ||
+        t.subtab === 'deck' ||
+        t.subtab === 'kanji' ||
+        t.subtab === 'plan' ||
+        t.subtab === 'ai'
+      ) {
         setJpTab(t.subtab);
       }
       if (t.id === 'jp_plan') {
         setJpTab('plan');
+      } else if (t.id === 'jp_course') {
+        setJpTab('course');
+      } else if (t.id === 'jp_exam') {
+        setJpTab('exam');
       } else if (t.id === 'jp_deck') {
         setJpTab('deck');
       } else if (t.id === 'jp_ai') {
@@ -370,6 +384,10 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
     () => data.jpStages.reduce((acc, s) => acc + s.steps.filter((st) => st.done).length, 0),
     [data.jpStages],
   );
+  const jpLessonsDone = useMemo(
+    () => JP_LESSONS.filter((l) => Boolean(data.lessonProgress[l.id])).length,
+    [data.lessonProgress],
+  );
 
   return (
     <div class="d-stack">
@@ -446,6 +464,20 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
         </button>
         <button
           type="button"
+          class={jpTab === 'course' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('course')}
+        >
+          Курс N5–N3 教 ({jpLessonsDone}/{JP_LESSONS.length})
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'exam' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('exam')}
+        >
+          Экзамен JLPT 試
+        </button>
+        <button
+          type="button"
           class={jpTab === 'deck' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setJpTab('deck')}
         >
@@ -470,7 +502,7 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
           class={jpTab === 'ai' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setJpTab('ai')}
         >
-          AI-сэнсэй 話
+          Сэнсэй 話
         </button>
       </div>
 
@@ -1436,6 +1468,14 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
             />
           )}
         </div>
+      ) : null}
+
+      {jpTab === 'course' ? (
+        <JpCourseView key="jp-course" today={today} ui={ui} onNotify={onNotify} />
+      ) : null}
+
+      {jpTab === 'exam' ? (
+        <JlptExamSimulator key="jp-exam" today={today} ui={ui} onNotify={onNotify} />
       ) : null}
 
       {jpTab === 'ai' ? (

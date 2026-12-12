@@ -272,6 +272,22 @@ export interface JpVocabState {
   readonly baseMinutes: number;
 }
 
+export interface LessonProgressEntry {
+  readonly doneAt: Ymd;
+  readonly quizScore?: number;
+}
+
+export type ExamTrackId = 'jlpt_n5' | 'jlpt_n4' | 'jlpt_n3' | 'itpec_fe' | 'dotnet_check';
+
+export interface ExamAttempt {
+  readonly id: string;
+  readonly track: ExamTrackId;
+  readonly day: Ymd;
+  readonly score: number;
+  readonly total: number;
+  readonly passed: boolean;
+}
+
 export function rhythmModeForDay(
   today: Ymd,
   overrides: Readonly<Record<Ymd, boolean>>,
@@ -316,6 +332,9 @@ export interface UiData {
   readonly practiceStats: Readonly<Record<string, PracticeCharStat>>;
   readonly flashLog: FlashDoneLog;
   readonly docChecklist: readonly DocCheckItem[];
+  readonly lessonProgress: Readonly<Record<string, LessonProgressEntry>>;
+  readonly examHistory: readonly ExamAttempt[];
+  readonly careerChecklist: Readonly<Record<string, boolean>>;
 }
 
 export type Setter = <K extends keyof UiData>(
@@ -504,6 +523,9 @@ export const EMPTY_DATA: UiData = {
   practiceStats: {},
   flashLog: {},
   docChecklist: [...DOC_CHECKLIST_SEED],
+  lessonProgress: {},
+  examHistory: [],
+  careerChecklist: {},
 };
 
 /* ---------- Guard-функции для чтения из AppState.docs ---------- */
@@ -705,6 +727,24 @@ const isPracticeCharStat: Guard<PracticeCharStat> = (v): v is PracticeCharStat =
   isBool(v['hard']) &&
   isNum(v['updatedAt']);
 
+const isLessonProgressEntry: Guard<LessonProgressEntry> = (v): v is LessonProgressEntry =>
+  isObj(v) &&
+  isStr(v['doneAt']) &&
+  (v['quizScore'] === undefined || (isNum(v['quizScore']) && v['quizScore'] >= 0 && v['quizScore'] <= 100));
+
+const isExamTrackId = (v: unknown): v is ExamTrackId =>
+  v === 'jlpt_n5' || v === 'jlpt_n4' || v === 'jlpt_n3' || v === 'itpec_fe' || v === 'dotnet_check';
+
+const isExamAttempt: Guard<ExamAttempt> = (v): v is ExamAttempt =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isExamTrackId(v['track']) &&
+  isStr(v['day']) &&
+  isNum(v['score']) &&
+  isNum(v['total']) &&
+  v['total'] > 0 &&
+  isBool(v['passed']);
+
 /* ---------- Чтение UiData из единого AppState ---------- */
 
 /* ---------- Наложение актуальных текстов seed на сохранённый прогресс ----------
@@ -849,6 +889,9 @@ export function readUiData(state: AppState): UiData {
     practiceStats: readMap(state, 'practiceStats', isPracticeCharStat),
     flashLog: readMap(state, 'flashLog', isNum),
     docChecklist: readList(state, 'docChecklist', isDocCheckItem),
+    lessonProgress: readMap(state, 'lessonProgress', isLessonProgressEntry),
+    examHistory: readList(state, 'examHistory', isExamAttempt),
+    careerChecklist: readMap(state, 'careerChecklist', isBool),
   };
 }
 
@@ -929,6 +972,12 @@ export function computeUiDiff<K extends keyof UiData>(
       return diffMap(state, 'flashLog', value as UiData['flashLog'], by);
     case 'docChecklist':
       return diffList(state, 'docChecklist', value as UiData['docChecklist'], by);
+    case 'lessonProgress':
+      return diffMap(state, 'lessonProgress', value as UiData['lessonProgress'], by);
+    case 'examHistory':
+      return diffList(state, 'examHistory', value as UiData['examHistory'], by);
+    case 'careerChecklist':
+      return diffMap(state, 'careerChecklist', value as UiData['careerChecklist'], by);
   }
 }
 

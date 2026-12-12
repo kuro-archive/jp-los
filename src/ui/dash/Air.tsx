@@ -58,6 +58,9 @@ export function Air() {
     Object.fromEntries(CITIES.map((c) => [c.id, readWeather(c.id)])),
   );
   const [ambient, setAmbient] = useState(() => getAmbientSnapshot());
+  const [soundOpen, setSoundOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 768 : true,
+  );
 
   useEffect(() => subscribeAmbient(() => setAmbient(getAmbientSnapshot())), []);
 
@@ -117,70 +120,87 @@ export function Air() {
     };
   }, []);
 
+  const activeSceneLabel =
+    AMBIENT_SCENES.find((item) => item.id === ambient.sound)?.label ?? 'Тишина';
+
   return (
     <section class="d-card air d-tier-analytical" aria-label="Эфир Владивосток и Токио">
-      <CardTitle mark="空" text="Эфир · ВЛД ↔ ТЙО" />
-      {CITIES.map((city) => {
-        const current = weather[city.id];
-        const stale = current && now - current.at >= TTL;
-        return (
-          <div class="air__city" key={city.id}>
-            <span>
-              {city.name}
-              <small>
-                {current
-                  ? `${Math.round(current.temp)}° · ${weatherText(current.code)}${stale ? ' · кэш' : ''}`
-                  : 'погода недоступна'}
-              </small>
-            </span>
-            <time>
-              {new Intl.DateTimeFormat('ru-RU', {
-                timeZone: city.zone,
-                hour: '2-digit',
-                minute: '2-digit',
-              }).format(now)}
-            </time>
-          </div>
-        );
-      })}
-      <div class="air__sound">
-        <div class="air__sound-head">
-          <span>АМБИЕНТ / OFFLINE</span>
-          <label>
-            Громкость{' '}
-            <input
-              type="range"
-              min="0"
-              max="100"
-              value={Math.round(ambient.volume * 100)}
-              aria-label="Громкость эмбиента"
-              onInput={(e) => setAmbientVolume(Number(e.currentTarget.value) / 100)}
-            />
-          </label>
-        </div>
-        <div class="air__modes" role="group" aria-label="Звук фона">
-          {AMBIENT_SCENES.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              class={ambient.sound === item.id ? 'is-on' : ''}
-              aria-pressed={ambient.sound === item.id}
-              onClick={() => setAmbientSound(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <label class="air__auto">
-          <input
-            type="checkbox"
-            checked={ambient.autoWithTimer}
-            onChange={(e) => setAmbientAutoWithTimer(e.currentTarget.checked)}
-          />
-          <span>Авто с таймером «Сейчас»</span>
-        </label>
-        {ambient.error && <small role="status">Звук недоступен в этом браузере.</small>}
+      <div class="air__head">
+        <CardTitle mark="空" text="Эфир · ВЛД ↔ ТЙО" />
+        <button
+          type="button"
+          class={ambient.sound !== 'off' ? 'air__sound-toggle is-active' : 'air__sound-toggle'}
+          aria-expanded={soundOpen}
+          onClick={() => setSoundOpen((v) => !v)}
+        >
+          {ambient.sound !== 'off' ? `Фон: ${activeSceneLabel}` : 'Фон'} {soundOpen ? '▴' : '▾'}
+        </button>
       </div>
+      <div class="air__cities">
+        {CITIES.map((city) => {
+          const current = weather[city.id];
+          const stale = current && now - current.at >= TTL;
+          return (
+            <div class="air__city" key={city.id}>
+              <span>
+                {city.name}
+                <small>
+                  {current
+                    ? `${Math.round(current.temp)}° · ${weatherText(current.code)}${stale ? ' · кэш' : ''}`
+                    : 'нет сети'}
+                </small>
+              </span>
+              <time class="d-num">
+                {new Intl.DateTimeFormat('ru-RU', {
+                  timeZone: city.zone,
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }).format(now)}
+              </time>
+            </div>
+          );
+        })}
+      </div>
+      {soundOpen ? (
+        <div class="air__sound">
+          <div class="air__sound-head">
+            <span>Эмбиент офлайн</span>
+            <label>
+              Громкость{' '}
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={Math.round(ambient.volume * 100)}
+                aria-label="Громкость эмбиента"
+                onInput={(e) => setAmbientVolume(Number(e.currentTarget.value) / 100)}
+              />
+            </label>
+          </div>
+          <div class="air__modes" role="group" aria-label="Звук фона">
+            {AMBIENT_SCENES.map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                class={ambient.sound === item.id ? 'is-on' : ''}
+                aria-pressed={ambient.sound === item.id}
+                onClick={() => setAmbientSound(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <label class="air__auto">
+            <input
+              type="checkbox"
+              checked={ambient.autoWithTimer}
+              onChange={(e) => setAmbientAutoWithTimer(e.currentTarget.checked)}
+            />
+            <span>Авто с таймером «Сейчас»</span>
+          </label>
+          {ambient.error && <small role="status">Звук недоступен в этом браузере.</small>}
+        </div>
+      ) : null}
     </section>
   );
 }

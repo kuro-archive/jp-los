@@ -1,7 +1,10 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// КЛИЕНТ ОПЦИОНАЛЬНОГО СЕРВЕРНОГО AI-ТРЕНЕРА И ЖИВОГО КУРСА JPY/RUB
-// При офлайне или статическом деплое (GitHub Pages) все вызовы мягко возвращают
-// понятное сообщение, а офлайн-ядро Life OS продолжает работать на 100%.
+// ГИБРИДНЫЙ КЛИЕНТ AI-ТРЕНЕРА И ЖИВОГО КУРСА JPY/RUB
+// • Поддерживает как локальный сервер, так и опциональный удалённый AI-прокси
+//   (для работы живого Gemini AI даже при хостинге фронта на GitHub Pages —
+//   без хранения API-ключей в браузере!).
+// • При отсутствии сервера тихо и без красных ошибок отдаёт флаг offline,
+//   чтобы UI бесшовно использовал встроенный офлайн-тренер.
 // ══════════════════════════════════════════════════════════════════════════════
 
 export interface DotnetCoachRequest {
@@ -78,8 +81,101 @@ export type ApiResult<T> =
   | { readonly ok: true; readonly data: T }
   | { readonly ok: false; readonly error: string; readonly offline?: boolean };
 
+const AI_BASE_STORAGE_KEY = 'jp-los:ai-api-base';
+
+export function validateAiApiBase(raw: string): {
+  readonly ok: boolean;
+  readonly normalized: string;
+  readonly error?: string;
+} {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (trimmed === '') {
+    return { ok: true, normalized: '' };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) {
+      return {
+        ok: false,
+        normalized: '',
+        error: 'Не указывайте логин или пароль в URL AI-сервера.',
+      };
+    }
+    const isLocal =
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === '[::1]';
+    if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLocal)) {
+      return { ok: true, normalized: `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}` };
+    }
+    return {
+      ok: false,
+      normalized: '',
+      error: 'Разрешён только защищённый адрес https:// (или http://localhost для локального сервера).',
+    };
+  } catch {
+    return {
+      ok: false,
+      normalized: '',
+      error: 'Некорректный URL. Пример: https://your-proxy.run.app',
+    };
+  }
+}
+
+export function getAiApiBase(): string {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem(AI_BASE_STORAGE_KEY);
+      if (saved && saved.trim() !== '') {
+        const checked = validateAiApiBase(saved);
+        if (checked.ok && checked.normalized !== '') return checked.normalized;
+      }
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  const envBase =
+    typeof import.meta !== 'undefined' &&
+    import.meta.env &&
+    typeof import.meta.env.VITE_API_BASE === 'string'
+      ? import.meta.env.VITE_API_BASE
+      : '';
+  const checkedEnv = validateAiApiBase(envBase);
+  return checkedEnv.ok ? checkedEnv.normalized : '';
+}
+
+let cachedStatus: { base: string; at: number; available: boolean; offline: boolean } | null = null;
+const STATUS_TTL_MS = 60_000;
+
+export function setAiApiBase(raw: string): {
+  readonly ok: boolean;
+  readonly normalized: string;
+  readonly error?: string;
+} {
+  const checked = validateAiApiBase(raw);
+  if (!checked.ok) return checked;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (checked.normalized === '') {
+        localStorage.removeItem(AI_BASE_STORAGE_KEY);
+      } else {
+        localStorage.setItem(AI_BASE_STORAGE_KEY, checked.normalized);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  cachedStatus = null;
+  return checked;
+}
+
+function apiUrl(path: string): string {
+  const base = getAiApiBase();
+  return base ? `${base}${path}` : path;
+}
+
 async function callJsonApi<T>(
-  url: string,
+  path: string,
   init?: RequestInit,
   timeoutMs = 25000,
 ): Promise<ApiResult<T>> {
@@ -87,7 +183,7 @@ async function callJsonApi<T>(
     return {
       ok: false,
       offline: true,
-      error: 'Сейчас нет сети. Все офлайн-тренажёры и база данных работают локально.',
+      error: 'Нет сети — используется встроенный офлайн-режим.',
     };
   }
 
@@ -95,7 +191,7 @@ async function callJsonApi<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(url, {
+    const res = await fetch(apiUrl(path), {
       ...init,
       signal: controller.signal,
       headers: {
@@ -108,7 +204,7 @@ async function callJsonApi<T>(
       return {
         ok: false,
         offline: true,
-        error: 'Сервер AI-тренера недоступен в статической сборке. Работает офлайн-режим.',
+        error: 'Статическая сборка: используется встроенный офлайн-режим.',
       };
     }
     const payload = (await res.json()) as T & { error?: string };
@@ -126,17 +222,28 @@ async function callJsonApi<T>(
       offline: !aborted,
       error: aborted
         ? 'Сервер AI-тренера отвечал слишком долго. Попробуйте ещё раз.'
-        : 'Нет связи с сервером AI-тренера. Офлайн-тренажёры продолжают работать.',
+        : 'Нет связи с сервером AI-тренера — работает встроенный офлайн-режим.',
     };
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function checkCoachStatus(): Promise<{ available: boolean; offline: boolean }> {
-  const res = await callJsonApi<{ available: boolean }>('/api/coach/status', { method: 'GET' }, 4000);
-  if (!res.ok) return { available: false, offline: Boolean(res.offline) };
-  return { available: Boolean(res.data.available), offline: false };
+export async function checkCoachStatus(force = false): Promise<{
+  readonly available: boolean;
+  readonly offline: boolean;
+  readonly base: string;
+}> {
+  const base = getAiApiBase();
+  if (!force && cachedStatus && cachedStatus.base === base && Date.now() - cachedStatus.at < STATUS_TTL_MS) {
+    return { available: cachedStatus.available, offline: cachedStatus.offline, base };
+  }
+  const res = await callJsonApi<{ available: boolean }>('/api/coach/status', { method: 'GET' }, 3500);
+  const next = !res.ok
+    ? { base, at: Date.now(), available: false, offline: Boolean(res.offline) }
+    : { base, at: Date.now(), available: Boolean(res.data.available), offline: false };
+  cachedStatus = next;
+  return { available: next.available, offline: next.offline, base };
 }
 
 export function requestDotnetCoach(req: DotnetCoachRequest): Promise<ApiResult<DotnetCoachResponse>> {

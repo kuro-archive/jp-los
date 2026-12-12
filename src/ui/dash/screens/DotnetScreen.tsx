@@ -17,6 +17,8 @@ import {
 } from '../../../data/dotnet';
 import { DotnetAiCoach } from '../AiCoachPanel';
 import { CardTitle } from '../CardTitle';
+import { DOTNET_BLOCK_MODULES } from '../../../data/dotnet-academy';
+import { DotnetAcademyTab, DotnetCareerHub } from '../DotnetAcademy';
 import { dotnetBlockGuides } from '../../../data/dotnet-guides';
 import { BookReader } from '../BookReader';
 import type { DotnetBlockGuide } from '../../../data/dotnet-guides';
@@ -63,7 +65,7 @@ import {
   updateCrmRow,
 } from '../ops';
 
-type DotnetTab = 'deck' | 'cr' | 'sim' | 'hq' | 'crm';
+type DotnetTab = 'deck' | 'academy' | 'cr' | 'sim' | 'hq' | 'career' | 'crm';
 type HqSubTab = 'plan' | 'channels' | 'templates' | 'hr' | 'traps' | 'why' | 'legend';
 
 const BLOCK_IDS: readonly FlashcardBlockId[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -116,7 +118,15 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
   useEffect(() => {
     const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
       if (!t || t.section !== 'dotnet') return;
-      if (t.subtab === 'crm' || t.subtab === 'sim' || t.subtab === 'cr' || t.subtab === 'deck' || t.subtab === 'hq') {
+      if (
+        t.subtab === 'crm' ||
+        t.subtab === 'sim' ||
+        t.subtab === 'cr' ||
+        t.subtab === 'deck' ||
+        t.subtab === 'hq' ||
+        t.subtab === 'academy' ||
+        t.subtab === 'career'
+      ) {
         setTabRaw(t.subtab);
       }
       if (t.kind === 'code_review') {
@@ -150,6 +160,7 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
   const crDone = countSeedDone(data.codeReviewDone, codeReviewCases);
   const whyDone = countSeedDone(data.career.whyDone, CAREER_WHY_10);
   const launchDone = countSeedDone(data.career.launchDone, CAREER_LAUNCH_STEPS);
+  const acadBlocksDone = DOTNET_BLOCK_MODULES.filter((m) => Boolean(data.lessonProgress[m.lessonId])).length;
   const readiness = [
     { label: 'Инженерные карточки', done: netCards.length > 0 && netKnown / netCards.length >= 0.85, progress: `${netKnown}/${netCards.length} · цель 85%`, next: 'довести освоение инженерных карточек до 85%' },
     { label: 'Live Code Review', done: codeReviewCases.length > 0 && crDone >= codeReviewCases.length, progress: `${crDone}/${codeReviewCases.length} кейсов`, next: 'разобрать оставшиеся кейсы Live Code Review' },
@@ -182,6 +193,13 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
         </button>
         <button
           type="button"
+          class={tab === 'academy' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setTab('academy')}
+        >
+          Академия 9 бл. 学 ({acadBlocksDone}/{DOTNET_BLOCK_MODULES.length})
+        </button>
+        <button
+          type="button"
           class={tab === 'cr' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setTab('cr')}
         >
@@ -203,6 +221,13 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
         </button>
         <button
           type="button"
+          class={tab === 'career' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setTab('career')}
+        >
+          Карьера и Оффер 職
+        </button>
+        <button
+          type="button"
           class={tab === 'crm' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setTab('crm')}
         >
@@ -220,6 +245,7 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
             focusLeechesNonce={focusLeechesNonce}
           />
         ) : null}
+        {tab === 'academy' ? <DotnetAcademyTab today={today} ui={ui} onNotify={onNotify} /> : null}
         {tab === 'cr' ? (
           <CodeReviewTab today={today} ui={ui} onNotify={onNotify} focusCaseId={focusCrId} />
         ) : null}
@@ -227,6 +253,7 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
           <InterviewSim today={today} ui={ui} netCards={netCards} onNotify={onNotify} />
         ) : null}
         {tab === 'hq' ? <CareerHqTab today={today} ui={ui} onNotify={onNotify} /> : null}
+        {tab === 'career' ? <DotnetCareerHub today={today} ui={ui} onNotify={onNotify} /> : null}
         {tab === 'crm' ? <CrmGapsTaxTab today={today} ui={ui} onNotify={onNotify} /> : null}
       </div>
     </div>

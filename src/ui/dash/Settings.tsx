@@ -16,6 +16,11 @@ import {
   type PrePullSnapshot,
 } from '../../sync/snapshots';
 import { SyncPanel } from '../SyncPanel';
+import {
+  checkCoachStatus,
+  getAiApiBase,
+  setAiApiBase,
+} from './aiClient';
 import { CardTitle } from './CardTitle';
 import { setPlainFolder, usePlainFolders, type CoversApi } from './covers';
 import { FOLDERS, folderCoverId, folderPosterSlot } from './FolderNav';
@@ -79,7 +84,35 @@ export function SettingsScreen({
     readonly text: string;
   } | null>(null);
   const [confirmSanitize, setConfirmSanitize] = useState(false);
+  const [aiBaseInput, setAiBaseInput] = useState(() => getAiApiBase());
+  const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
+  const [aiChecking, setAiChecking] = useState(false);
   const state = money.state;
+
+  const saveAndTestAiBase = async (): Promise<void> => {
+    const saved = setAiApiBase(aiBaseInput);
+    if (!saved.ok) {
+      setAiStatusMsg(saved.error ?? 'Некорректный URL');
+      return;
+    }
+    setAiBaseInput(saved.normalized);
+    setAiChecking(true);
+    setAiStatusMsg('Проверяю связь с сервером…');
+    const st = await checkCoachStatus(true);
+    setAiChecking(false);
+    if (st.available) {
+      setAiStatusMsg('Сервер AI-коуча подключён и готов к работе (Gemini активен).');
+      onNotify?.('Сервер AI-коуча подключён');
+    } else if (!st.offline) {
+      setAiStatusMsg('Сервер отвечает, но на нём не задан GEMINI_API_KEY. Работает офлайн-тренер.');
+    } else {
+      setAiStatusMsg(
+        saved.normalized === ''
+          ? 'Работает автономный офлайн-режим (встроенный разбор без сервера).'
+          : 'Не удалось достучаться до указанного URL (проверьте HTTPS и ALLOWED_ORIGINS на сервере).',
+      );
+    }
+  };
 
   useEffect(() => {
     const refresh = (): void => {
@@ -618,6 +651,35 @@ export function SettingsScreen({
                 </div>
               ) : null}
             </div>
+          </section>
+
+          <section class="d-card" aria-label="Сервер AI-коуча для GitHub Pages">
+            <CardTitle mark="智" text="Сервер AI-коуча (опционально для GitHub Pages)" />
+            <p class="d-muted-sm d-mb-10">
+              Без сервера все тренажёры и разборы работают <strong>полностью офлайн</strong>. Если вы
+              развернёте бесплатный прокси (`server.ts` на Cloud Run / Render / VPS с вашим серверным
+              ключом <code class="d-kbd-inline">GEMINI_API_KEY</code> и{' '}
+              <code class="d-kbd-inline">ALLOWED_ORIGINS</code>), укажите его HTTPS-адрес ниже —
+              живой Gemini AI заработает прямо на GitHub Pages. Ключи в браузере не вводятся и не хранятся.
+            </p>
+            <div class="d-form">
+              <input
+                type="url"
+                class="d-input d-input--compact"
+                placeholder="https://your-ai-proxy.run.app (пусто = локально / офлайн)"
+                value={aiBaseInput}
+                onInput={(e) => setAiBaseInput(e.currentTarget.value)}
+              />
+              <button
+                type="button"
+                class="d-btn d-btn--sm d-btn--acc"
+                disabled={aiChecking}
+                onClick={() => void saveAndTestAiBase()}
+              >
+                {aiChecking ? 'Проверка…' : 'Сохранить и проверить'}
+              </button>
+            </div>
+            {aiStatusMsg ? <p class="d-muted-sm d-mt-8">{aiStatusMsg}</p> : null}
           </section>
         </div>
       </div>

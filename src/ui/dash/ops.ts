@@ -10,6 +10,7 @@ import type {
   DeckId,
   DocGroupId,
   DocStatus,
+  ExamTrackId,
   HabitItem,
   CoreHabit,
   JpSessionType,
@@ -442,6 +443,46 @@ export function addCard(
   };
   set('cards', (prev) => [...prev, card]);
   return id;
+}
+
+/** Пакетная вставка карточек в FSRS с дедупликацией по лицевой стороне в пределах колоды. */
+export function upsertFsrsCardsBatch(
+  set: Setter,
+  deck: DeckId,
+  items: readonly { readonly front: string; readonly back: string; readonly block?: FlashcardBlockId }[],
+  today: Ymd,
+): number {
+  const clean = items
+    .map((it) => ({ front: it.front.trim(), back: it.back.trim(), block: it.block }))
+    .filter((it) => it.front !== '' && it.back !== '');
+  if (clean.length === 0) return 0;
+  let added = 0;
+  set('cards', (prev) => {
+    const existing = new Set(
+      prev.filter((c) => c.deck === deck).map((c) => c.front.trim().toLowerCase()),
+    );
+    const fresh: Card[] = [];
+    for (const it of clean) {
+      const key = it.front.toLowerCase();
+      if (existing.has(key)) continue;
+      existing.add(key);
+      fresh.push({
+        id: newId('card'),
+        deck,
+        ...(it.block !== undefined ? { block: it.block } : {}),
+        front: it.front,
+        back: it.back,
+        known: false,
+        seen: 0,
+        box: 0,
+        due: today,
+        nextReviewAt: today,
+      });
+    }
+    added = fresh.length;
+    return fresh.length === 0 ? prev : [...prev, ...fresh];
+  });
+  return added;
 }
 
 /** Импорт пачки строк или Anki `.tsv`/`.txt` (`\t` или `|`, `Блок(1..9) | Вопрос | Ответ` или `Вопрос | Ответ`). */
@@ -916,6 +957,70 @@ export function addDocItem(
 
 export function removeDocItem(set: Setter, id: string): void {
   set('docChecklist', (prev) => prev.filter((d) => d.id !== id));
+}
+
+/* ---------- Единый прогресс офлайн-академии (Японский / .NET / ITPEC / Карьера) ---------- */
+
+export function markLessonDone(
+  set: Setter,
+  lessonId: string,
+  today: Ymd,
+  quizScore?: number,
+): void {
+  if (!lessonId.trim()) return;
+  set('lessonProgress', (prev) => {
+    const existing = prev[lessonId];
+    const bestScore =
+      quizScore !== undefined
+        ? Math.max(existing?.quizScore ?? 0, Math.min(100, Math.max(0, Math.round(quizScore))))
+        : existing?.quizScore;
+    return {
+      ...prev,
+      [lessonId]: {
+        doneAt: today,
+        ...(bestScore !== undefined ? { quizScore: bestScore } : {}),
+      },
+    };
+  });
+}
+
+export function toggleLessonDone(set: Setter, lessonId: string, today: Ymd): void {
+  set('lessonProgress', (prev) => {
+    if (prev[lessonId]) {
+      const next = { ...prev };
+      delete next[lessonId];
+      return next;
+    }
+    return { ...prev, [lessonId]: { doneAt: today } };
+  });
+}
+
+export function recordExamAttempt(
+  set: Setter,
+  attempt: {
+    readonly track: ExamTrackId;
+    readonly day: Ymd;
+    readonly score: number;
+    readonly total: number;
+    readonly passed: boolean;
+  },
+): void {
+  if (attempt.total <= 0) return;
+  set('examHistory', (prev) => [
+    {
+      id: newId('exam'),
+      track: attempt.track,
+      day: attempt.day,
+      score: Math.max(0, Math.min(attempt.total, Math.round(attempt.score))),
+      total: Math.round(attempt.total),
+      passed: attempt.passed,
+    },
+    ...prev.slice(0, 49),
+  ]);
+}
+
+export function toggleCareerCheck(set: Setter, id: string): void {
+  set('careerChecklist', (prev) => ({ ...prev, [id]: !prev[id] }));
 }
 
 /* ---------- Проекты, этапы, шаги и вехи ---------- */

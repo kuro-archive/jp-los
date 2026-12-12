@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { formatMoney } from '../../domain/money';
-import { requestWeeklyCoach, type WeeklyCoachResponse } from './aiClient';
+import {
+  checkCoachStatus,
+  requestWeeklyCoach,
+  type WeeklyCoachRequest,
+  type WeeklyCoachResponse,
+} from './aiClient';
 import type { UiApi } from './data';
 import { formatHeaderDate } from './dates';
 import type { MoneyPort, Ymd } from './model';
+import { ModalPortal } from './ModalPortal';
+import { analyzeWeeklyOffline } from './offlineCoach';
 import { addNote, addTaskReturningId } from './ops';
 import { computeWeeklyAuditMetrics, type RiskAlert } from './riskRadar';
 
@@ -38,16 +45,25 @@ export function WeeklyReview({
 
   const [priorities, setPriorities] = useState<[string, string, string]>(['', '', '']);
   const [reflection, setReflection] = useState('');
+  const [aiAvailable, setAiAvailable] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiSource, setAiSource] = useState<'offline' | 'gemini'>('offline');
   const [aiResult, setAiResult] = useState<WeeklyCoachResponse | null>(null);
 
   useEffect(() => {
+    let alive = true;
+    void checkCoachStatus().then((st) => {
+      if (alive) setAiAvailable(st.available);
+    });
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      alive = false;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [onClose]);
 
   const setPriorityAt = (idx: 0 | 1 | 2, val: string): void => {
@@ -58,30 +74,43 @@ export function WeeklyReview({
     });
   };
 
+  const buildPayload = (): WeeklyCoachRequest => ({
+    daysToFlight: metrics.daysToFlight,
+    coePct: metrics.coePct,
+    debtPaidPct: metrics.debtPaidPct,
+    jpWeekHours: metrics.jpWeekHours,
+    jpTargetWeekHours: metrics.jpTargetWeekHours,
+    jpTotalHours: metrics.jpTotalHours,
+    dotnetReviewed7d: metrics.flashReviewed7d,
+    openTechGaps: metrics.openTechGaps,
+    crmActive: metrics.crmActive,
+    crmStale: metrics.crmStale,
+    habitAvgPct7d: metrics.habitAvgPct7d,
+    focusMinutes7d: metrics.focusMinutes7d,
+    docsReadyPct: metrics.docsReadyPct,
+    activeRisksCount: metrics.activeRisksCount,
+  });
+
+  const runOfflineAudit = (): void => {
+    setAiError(null);
+    setAiSource('offline');
+    setAiResult(analyzeWeeklyOffline(buildPayload()));
+  };
+
   const askAiAudit = async (): Promise<void> => {
     setAiBusy(true);
     setAiError(null);
-    const res = await requestWeeklyCoach({
-      daysToFlight: metrics.daysToFlight,
-      coePct: metrics.coePct,
-      debtPaidPct: metrics.debtPaidPct,
-      jpWeekHours: metrics.jpWeekHours,
-      jpTargetWeekHours: metrics.jpTargetWeekHours,
-      jpTotalHours: metrics.jpTotalHours,
-      dotnetReviewed7d: metrics.flashReviewed7d,
-      openTechGaps: metrics.openTechGaps,
-      crmActive: metrics.crmActive,
-      crmStale: metrics.crmStale,
-      habitAvgPct7d: metrics.habitAvgPct7d,
-      focusMinutes7d: metrics.focusMinutes7d,
-      docsReadyPct: metrics.docsReadyPct,
-      activeRisksCount: metrics.activeRisksCount,
-    });
+    const payload = buildPayload();
+    const res = await requestWeeklyCoach(payload);
     setAiBusy(false);
     if (!res.ok) {
-      setAiError(res.error);
+      // Мягкий авто-фоллбэк на встроенный офлайн-анализ без красного баннера
+      setAiSource('offline');
+      setAiResult(analyzeWeeklyOffline(payload));
+      if (!res.offline) setAiError(res.error);
       return;
     }
+    setAiSource('gemini');
     setAiResult(res.data);
   };
 
@@ -92,7 +121,7 @@ export function WeeklyReview({
       aiResult.nextWeekActions[1] ?? '',
       aiResult.nextWeekActions[2] ?? '',
     ]);
-    onNotify('3 шага от AI подставлены в приоритеты недели');
+    onNotify('3 шага подставлены в приоритеты недели');
   };
 
   const saveAudit = (): void => {
@@ -113,7 +142,13 @@ export function WeeklyReview({
     ];
 
     if (aiResult) {
-      lines.push('', '## AI-разбор траектории', aiResult.diagnosis, '', `> ${aiResult.protocolHint}`);
+      lines.push(
+        '',
+        aiSource === 'gemini' ? '## AI-разбор траектории' : '## Офлайн-разбор траектории',
+        aiResult.diagnosis,
+        '',
+        `> ${aiResult.protocolHint}`,
+      );
     }
     if (reflection.trim() !== '') {
       lines.push('', '## Личный вывод недели', reflection.trim());
@@ -137,140 +172,160 @@ export function WeeklyReview({
   };
 
   return (
-    <div
-      class="d-modal-bg"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Недельный аудит JP28"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div class="d-modal d-wk">
-        <div class="d-modal__head">
-          <div>
-            <h2 class="d-modal__title">Недельный аудит JP28</h2>
-            <p class="d-muted d-wk__sub">
-              {formatHeaderDate(today)} · до вылета {metrics.daysToFlight} дн.
-            </p>
-          </div>
-          <button type="button" class="d-sheet__x" onClick={onClose} aria-label="Закрыть">
-            ✕
-          </button>
-        </div>
-
-        <div class="d-wk__grid">
-          <div class="d-wk__cell">
-            <span class="d-wk__lbl">Финансы · CoE / Долг</span>
-            <strong class="d-num">
-              {metrics.coePct}% CoE · {metrics.debtPaidPct}% долга
-            </strong>
-            <span class="d-wk__hint">
-              ¥{metrics.coeJpy.toLocaleString('ru-RU')} · остаток {formatMoney(metrics.debtMinor, 'RUB')}
-            </span>
-          </div>
-
-          <div class="d-wk__cell">
-            <span class="d-wk__lbl">Японский за 7 дней</span>
-            <strong class={`d-num ${metrics.jpWeekHours >= metrics.jpTargetWeekHours ? 'is-pos' : 'is-acc'}`}>
-              {metrics.jpWeekHours} / {metrics.jpTargetWeekHours} ч
-            </strong>
-            <span class="d-wk__hint">
-              {metrics.jpDaysActive7d}/7 дней · всего {metrics.jpTotalHours}/950 ч
-            </span>
-          </div>
-
-          <div class="d-wk__cell">
-            <span class="d-wk__lbl">.NET · FSRS · CRM</span>
-            <strong class="d-num">{metrics.flashReviewed7d} повторов</strong>
-            <span class="d-wk__hint">
-              пробелов {metrics.openTechGaps} · хрупких {metrics.leechCardsCount} · CRM {metrics.crmActive}
-            </span>
-          </div>
-
-          <div class="d-wk__cell">
-            <span class="d-wk__lbl">Ритм · Фокус · Документы</span>
-            <strong class="d-num">
-              {metrics.habitAvgPct7d}% · {metrics.focusMinutes7d} мин
-            </strong>
-            <span class="d-wk__hint">
-              документы CoE {metrics.docsReady}/{metrics.docsTotal} · рисков {metrics.activeRisksCount}
-            </span>
-          </div>
-        </div>
-
-        <div class="d-wk__ai">
-          <div class="d-wk__ai-bar">
-            <span class="d-muted">Опциональный AI-трекер (отправляются только обезличенные цифры)</span>
-            <button
-              type="button"
-              class="d-btn d-btn--sm"
-              disabled={aiBusy}
-              onClick={() => void askAiAudit()}
-            >
-              {aiBusy ? 'Анализирую…' : 'Сверить траекторию с AI'}
+    <ModalPortal>
+      <div
+        class="d-modal-bg"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Недельный аудит JP28"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div class="d-modal d-wk">
+          <div class="d-modal__grip" aria-hidden="true" />
+          <div class="d-modal__head">
+            <div>
+              <h2 class="d-modal__title">Недельный аудит JP28</h2>
+              <p class="d-muted d-wk__sub">
+                {formatHeaderDate(today)} · до вылета {metrics.daysToFlight} дн.
+              </p>
+            </div>
+            <button type="button" class="d-sheet__x" onClick={onClose} aria-label="Закрыть">
+              ✕
             </button>
           </div>
-          {aiError ? <p class="d-wk__err">{aiError}</p> : null}
-          {aiResult ? (
-            <div class="d-wk__ai-box">
-              <div class="d-wk__ai-top">
-                <strong class={`is-${aiResult.riskLevel === 'high' ? 'neg' : aiResult.riskLevel === 'medium' ? 'acc' : 'pos'}`}>
-                  Уровень риска: {aiResult.riskLevel === 'high' ? 'высокий' : aiResult.riskLevel === 'medium' ? 'средний' : 'низкий'}
+
+          <div class="d-modal__body">
+            <div class="d-wk__grid">
+              <div class="d-wk__cell">
+                <span class="d-wk__lbl">Финансы · CoE</span>
+                <strong class="d-num">
+                  {metrics.coePct}% · долг {metrics.debtPaidPct}%
                 </strong>
-                <button type="button" class="d-btn d-btn--sm" onClick={applyAiActions}>
-                  Подставить 3 шага ↓
-                </button>
+                <span class="d-wk__hint">
+                  ¥{metrics.coeJpy.toLocaleString('ru-RU')} · {formatMoney(metrics.debtMinor, 'RUB')}
+                </span>
               </div>
-              <p class="d-wk__ai-text">{aiResult.diagnosis}</p>
-              <p class="d-wk__ai-hint">{aiResult.protocolHint}</p>
+
+              <div class="d-wk__cell">
+                <span class="d-wk__lbl">Японский (7д)</span>
+                <strong class={`d-num ${metrics.jpWeekHours >= metrics.jpTargetWeekHours ? 'is-pos' : 'is-acc'}`}>
+                  {metrics.jpWeekHours} / {metrics.jpTargetWeekHours} ч
+                </strong>
+                <span class="d-wk__hint">
+                  {metrics.jpDaysActive7d}/7 дн. · {metrics.jpTotalHours}/950 ч
+                </span>
+              </div>
+
+              <div class="d-wk__cell">
+                <span class="d-wk__lbl">.NET · FSRS · CRM</span>
+                <strong class="d-num">{metrics.flashReviewed7d} повт.</strong>
+                <span class="d-wk__hint">
+                  пробелов {metrics.openTechGaps} · CRM {metrics.crmActive}
+                </span>
+              </div>
+
+              <div class="d-wk__cell">
+                <span class="d-wk__lbl">Ритм · CoE док.</span>
+                <strong class="d-num">
+                  {metrics.habitAvgPct7d}% · {metrics.focusMinutes7d}м
+                </strong>
+                <span class="d-wk__hint">
+                  CoE {metrics.docsReady}/{metrics.docsTotal} · рисков {metrics.activeRisksCount}
+                </span>
+              </div>
             </div>
-          ) : null}
-        </div>
 
-        <div class="d-wk__form">
-          <label class="d-wk__field-lbl">3 главных приоритета на следующую неделю (уйдут в Задачи)</label>
-          <input
-            type="text"
-            class="d-in"
-            placeholder="1. Например: закрыть платёж Т-Банка и 2 кейса Live Code Review"
-            value={priorities[0]}
-            onInput={(e) => setPriorityAt(0, e.currentTarget.value)}
-          />
-          <input
-            type="text"
-            class="d-in"
-            placeholder="2. Например: 7 часов японского (7/7 дней без пропуска)"
-            value={priorities[1]}
-            onInput={(e) => setPriorityAt(1, e.currentTarget.value)}
-          />
-          <input
-            type="text"
-            class="d-in"
-            placeholder="3. Например: отправить 10 точечных откликов Middle .NET"
-            value={priorities[2]}
-            onInput={(e) => setPriorityAt(2, e.currentTarget.value)}
-          />
+            <div class="d-wk__ai">
+              <div class="d-wk__ai-bar">
+                <span class="d-muted">
+                  Разбор траектории ({aiAvailable ? 'офлайн + Gemini AI' : 'встроенный офлайн-трекер'})
+                </span>
+                <div class="d-row-gap-6">
+                  <button
+                    type="button"
+                    class="d-btn d-btn--sm"
+                    onClick={runOfflineAudit}
+                  >
+                    Разобрать офлайн
+                  </button>
+                  {aiAvailable ? (
+                    <button
+                      type="button"
+                      class="d-btn d-btn--sm d-btn--acc"
+                      disabled={aiBusy}
+                      onClick={() => void askAiAudit()}
+                    >
+                      {aiBusy ? 'Анализирую…' : 'Сверить с AI'}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {aiError ? <p class="d-wk__err">{aiError}</p> : null}
+              {aiResult ? (
+                <div class="d-wk__ai-box">
+                  <div class="d-wk__ai-top">
+                    <strong class={`is-${aiResult.riskLevel === 'high' ? 'neg' : aiResult.riskLevel === 'medium' ? 'acc' : 'pos'}`}>
+                      Риск: {aiResult.riskLevel === 'high' ? 'высокий' : aiResult.riskLevel === 'medium' ? 'средний' : 'низкий'}
+                      {' · '}
+                      {aiSource === 'gemini' ? 'Gemini AI' : 'Офлайн'}
+                    </strong>
+                    <button type="button" class="d-btn d-btn--sm" onClick={applyAiActions}>
+                      Подставить 3 шага ↓
+                    </button>
+                  </div>
+                  <p class="d-wk__ai-text">{aiResult.diagnosis}</p>
+                  <p class="d-wk__ai-hint">{aiResult.protocolHint}</p>
+                </div>
+              ) : null}
+            </div>
 
-          <label class="d-wk__field-lbl">Короткий вывод недели (сохранится в Архив → «Недельный аудит»)</label>
-          <textarea
-            class="d-ta"
-            rows={2}
-            placeholder="Что сработало лучше всего, а где просел темп?"
-            value={reflection}
-            onInput={(e) => setReflection(e.currentTarget.value)}
-          />
-        </div>
+            <div class="d-wk__form">
+              <label class="d-wk__field-lbl">3 главных приоритета на следующую неделю (уйдут в Задачи)</label>
+              <input
+                type="text"
+                class="d-in"
+                placeholder="1. Закрыть платёж Т-Банка и 1 блок-квиз .NET"
+                value={priorities[0]}
+                onInput={(e) => setPriorityAt(0, e.currentTarget.value)}
+              />
+              <input
+                type="text"
+                class="d-in"
+                placeholder="2. Пройти 3 урока курса японского N5–N3"
+                value={priorities[1]}
+                onInput={(e) => setPriorityAt(1, e.currentTarget.value)}
+              />
+              <input
+                type="text"
+                class="d-in"
+                placeholder="3. Отправить 10 откликов Middle .NET / решить блок ITPEC"
+                value={priorities[2]}
+                onInput={(e) => setPriorityAt(2, e.currentTarget.value)}
+              />
 
-        <div class="d-modal__foot">
-          <button type="button" class="d-btn" onClick={onClose}>
-            Отмена
-          </button>
-          <button type="button" class="d-btn d-btn--acc" onClick={saveAudit}>
-            Сохранить аудит и создать задачи
-          </button>
+              <label class="d-wk__field-lbl">Короткий вывод недели (Архив → «Недельный аудит»)</label>
+              <textarea
+                class="d-ta"
+                rows={2}
+                placeholder="Что сработало лучше всего, а где просел темп?"
+                value={reflection}
+                onInput={(e) => setReflection(e.currentTarget.value)}
+              />
+            </div>
+          </div>
+
+          <div class="d-modal__foot">
+            <button type="button" class="d-btn" onClick={onClose}>
+              Отмена
+            </button>
+            <button type="button" class="d-btn d-btn--acc" onClick={saveAudit}>
+              Сохранить аудит
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

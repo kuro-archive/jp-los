@@ -193,6 +193,39 @@ const isPracticeCharStat = (v: unknown): boolean =>
   isBool(v['hard']) &&
   isNum(v['updatedAt']);
 
+const isDocCheckItem = (v: unknown): boolean =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['group']) &&
+  isStr(v['title']) &&
+  (v['status'] === 'todo' ||
+    v['status'] === 'in_progress' ||
+    v['status'] === 'ready' ||
+    v['status'] === 'submitted') &&
+  isStr(v['windowHint']) &&
+  isStr(v['validityHint']) &&
+  (v['worldRule'] === 'both' || v['worldRule'] === 'world_b') &&
+  isStr(v['note']);
+
+const isLessonProgressEntry = (v: unknown): boolean =>
+  isObj(v) &&
+  isStr(v['doneAt']) &&
+  (v['quizScore'] === undefined || (isNum(v['quizScore']) && v['quizScore'] >= 0 && v['quizScore'] <= 100));
+
+const isExamAttempt = (v: unknown): boolean =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  (v['track'] === 'jlpt_n5' ||
+    v['track'] === 'jlpt_n4' ||
+    v['track'] === 'jlpt_n3' ||
+    v['track'] === 'itpec_fe' ||
+    v['track'] === 'dotnet_check') &&
+  isStr(v['day']) &&
+  isNum(v['score']) &&
+  isNum(v['total']) &&
+  v['total'] > 0 &&
+  isBool(v['passed']);
+
 export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boolean>> = {
   tasks: isTask,
   study: isTask,
@@ -228,6 +261,10 @@ export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boole
   kanjiStatus: isKanjiMark,
   practiceStats: isPracticeCharStat,
   flashLog: isNum,
+  docChecklist: isDocCheckItem,
+  lessonProgress: isLessonProgressEntry,
+  examHistory: isExamAttempt,
+  careerChecklist: isBool,
 };
 
 /** Проверяет payload документа. Для неизвестных коллекций всегда возвращает true (lossless forward-compat). */

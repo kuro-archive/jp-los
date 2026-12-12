@@ -217,6 +217,6 @@ describe('M3 Регрессия: прописи (тач, SVG-подложка, �
     const mobileIdx = homeCss.indexOf('@media (max-width: 768px)');
     expect(mobileIdx).toBeGreaterThan(-1);
     const mobileBlock = homeCss.slice(mobileIdx);
-    expect(mobileBlock).toContain('.d-main .desk-orbit { order: 1; }');
+    expect(mobileBlock).toContain('.d-main .air { order: 1; width: 100%; }');
   });
 });

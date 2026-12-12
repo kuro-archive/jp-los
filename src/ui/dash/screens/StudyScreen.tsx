@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { ITPEC_DOMAINS } from '../../../data/itpec-course';
 import { CardTitle } from '../CardTitle';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { DateField } from '../DateField';
+import { ItpecFeView, SpoPracticeHub } from '../ItpecStudyHub';
 import type { UiApi } from '../data';
 import { formatShort } from '../dates';
 import {
@@ -20,6 +22,8 @@ import {
   updateTask,
 } from '../ops';
 
+type StudyTab = 'tasks' | 'itpec' | 'practice';
+
 export interface StudyScreenProps {
   readonly today: Ymd;
   readonly ui: UiApi;
@@ -28,6 +32,7 @@ export interface StudyScreenProps {
 
 export function StudyScreen({ today, ui, onNotify }: StudyScreenProps) {
   const { data, set } = ui;
+  const [studyTab, setStudyTab] = useState<StudyTab>('tasks');
   const [selectedSubj, setSelectedSubj] = useState<string>('all');
   const [showNewSubj, setShowNewSubj] = useState(false);
   const [subjTitle, setSubjTitle] = useState('');
@@ -55,6 +60,9 @@ export function StudyScreen({ today, ui, onNotify }: StudyScreenProps) {
   useEffect(() => {
     const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
       if (!t || t.section !== 'study') return;
+      if (t.subtab === 'itpec' || t.subtab === 'practice' || t.subtab === 'tasks') {
+        setStudyTab(t.subtab);
+      }
       const found = data.study.find((item) => item.id === t.id);
       if (found?.subjectId) setSelectedSubj(found.subjectId);
       else setSelectedSubj('all');
@@ -134,8 +142,43 @@ export function StudyScreen({ today, ui, onNotify }: StudyScreenProps) {
 
   const openTotal = data.study.filter((t) => !t.done).length;
   const doneTotal = data.study.length - openTotal;
+  const itpecDone = ITPEC_DOMAINS.filter((d) => Boolean(data.lessonProgress[d.id])).length;
 
   return (
+    <div class="d-stack">
+      <div class="d-subtabs" role="tablist" aria-label="Разделы Учёбы и ITPEC">
+        <button
+          type="button"
+          class={studyTab === 'tasks' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setStudyTab('tasks')}
+        >
+          Задачи СПО ({openTotal} в работе)
+        </button>
+        <button
+          type="button"
+          class={studyTab === 'itpec' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setStudyTab('itpec')}
+        >
+          ITPEC FE 証 ({itpecDone}/{ITPEC_DOMAINS.length})
+        </button>
+        <button
+          type="button"
+          class={studyTab === 'practice' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setStudyTab('practice')}
+        >
+          Практикум CRUD / Школа 21
+        </button>
+      </div>
+
+      {studyTab === 'itpec' ? (
+        <ItpecFeView today={today} ui={ui} onNotify={onNotify} />
+      ) : null}
+
+      {studyTab === 'practice' ? (
+        <SpoPracticeHub today={today} ui={ui} onNotify={onNotify} />
+      ) : null}
+
+      {studyTab === 'tasks' ? (
     <div class="d-master-detail">
       {/* Левая колонка: Предметы / курсы колледжа и практики */}
       <div class="d-stack">
@@ -451,6 +494,8 @@ export function StudyScreen({ today, ui, onNotify }: StudyScreenProps) {
           </ul>
         )}
       </section>
+    </div>
+      ) : null}
     </div>
   );
 }

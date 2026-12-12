@@ -23,10 +23,14 @@ export function AutopilotStrip({
   onJump,
   onOpenWeekly,
 }: AutopilotStripProps) {
+  const [risksExpanded, setRisksExpanded] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 768 : true,
+  );
   const [showAllRisks, setShowAllRisks] = useState(false);
 
   const visibleRisks = showAllRisks ? risks : risks.slice(0, 2);
   const hiddenCount = Math.max(0, risks.length - visibleRisks.length);
+  const criticalCount = risks.filter((r) => r.severity === 'critical').length;
 
   const jump = (target: SearchDeepTarget): void => {
     dispatchSearchTarget(target);
@@ -41,7 +45,7 @@ export function AutopilotStrip({
             <span class="d-auto__mark" lang="ja">
               導
             </span>
-            <span>АВТОПИЛОТ · СЛЕДУЮЩИЙ ШАГ</span>
+            <span>Автопилот · следующий шаг</span>
             <span class="d-auto__sep">·</span>
             <span class="d-num">{action.durationMin} мин</span>
           </div>
@@ -79,34 +83,55 @@ export function AutopilotStrip({
 
       {risks.length > 0 ? (
         <div class="d-auto__risks" aria-label="Радар рисков">
-          {visibleRisks.map((risk) => (
-            <div key={risk.id} class={`d-auto__risk is-${risk.severity}`}>
-              <span class={`d-auto__sev is-${risk.severity}`}>{SEVERITY_LABEL[risk.severity]}</span>
-              <span class="d-auto__area">{risk.area}</span>
-              <span class="d-auto__risk-text">
-                <strong>{risk.title}</strong>
-                <span class="d-auto__risk-detail"> — {risk.detail}</span>
+          <div class="d-auto__risks-bar">
+            <button
+              type="button"
+              class="d-auto__risks-toggle"
+              aria-expanded={risksExpanded}
+              onClick={() => setRisksExpanded((v) => !v)}
+            >
+              <span>
+                Радар рисков: <strong class="d-num">{risks.length}</strong>
+                {criticalCount > 0 ? (
+                  <span class="is-neg"> · критичных {criticalCount}</span>
+                ) : null}
               </span>
-              <button
-                type="button"
-                class="d-auto__jump"
-                onClick={() => jump(risk.target)}
-              >
-                {risk.actionLabel} ↗
-              </button>
-            </div>
-          ))}
+              <span>{risksExpanded ? 'Свернуть ▴' : 'Показать ▾'}</span>
+            </button>
+          </div>
 
-          {hiddenCount > 0 || showAllRisks ? (
-            <div class="d-auto__more">
-              <button
-                type="button"
-                class="d-auto__jump"
-                onClick={() => setShowAllRisks((v) => !v)}
-              >
-                {showAllRisks ? 'Свернуть риски' : `Показать ещё ${hiddenCount}`}
-              </button>
-            </div>
+          {risksExpanded ? (
+            <>
+              {visibleRisks.map((risk) => (
+                <div key={risk.id} class={`d-auto__risk is-${risk.severity}`}>
+                  <span class={`d-auto__sev is-${risk.severity}`}>{SEVERITY_LABEL[risk.severity]}</span>
+                  <span class="d-auto__area">{risk.area}</span>
+                  <span class="d-auto__risk-text">
+                    <strong>{risk.title}</strong>
+                    <span class="d-auto__risk-detail"> — {risk.detail}</span>
+                  </span>
+                  <button
+                    type="button"
+                    class="d-auto__jump"
+                    onClick={() => jump(risk.target)}
+                  >
+                    {risk.actionLabel} ↗
+                  </button>
+                </div>
+              ))}
+
+              {hiddenCount > 0 || showAllRisks ? (
+                <div class="d-auto__more">
+                  <button
+                    type="button"
+                    class="d-auto__jump"
+                    onClick={() => setShowAllRisks((v) => !v)}
+                  >
+                    {showAllRisks ? 'Свернуть лишние' : `Показать ещё ${hiddenCount}`}
+                  </button>
+                </div>
+              ) : null}
+            </>
           ) : null}
         </div>
       ) : null}

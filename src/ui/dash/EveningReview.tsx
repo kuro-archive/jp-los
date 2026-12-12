@@ -7,6 +7,7 @@ import {
   type DayMode,
 } from './dayMode';
 import type { Ymd } from './model';
+import { ModalPortal } from './ModalPortal';
 import { addNote, addTaskReturningId, patchNow, updateNote } from './ops';
 
 export interface EveningReviewProps {
@@ -104,17 +105,19 @@ export function EveningReview({
   };
 
   return (
-    <div
-      class="d-modal-bg"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Вечерний итог дня"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <form class="d-review-modal" onSubmit={submit}>
-        <div class="d-review-modal__head">
+    <ModalPortal>
+      <div
+        class="d-modal-bg"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Вечерний итог дня"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <form class="d-review-modal d-modal" onSubmit={submit}>
+          <div class="d-modal__grip" aria-hidden="true" />
+          <div class="d-review-modal__head d-modal__head">
           <div>
             <span class="d-review-modal__mark" aria-hidden="true">反省</span>
             <strong>Итог дня · {dateLabel}</strong>
@@ -195,15 +198,16 @@ export function EveningReview({
           />
         </div>
 
-        <div class="d-review-modal__foot">
-          <button type="button" class="d-btn" onClick={onClose}>
-            Позже
-          </button>
-          <button type="submit" class="d-btn d-btn--accent">
-            Сохранить в Архив → Ревью
-          </button>
-        </div>
-      </form>
-    </div>
+          <div class="d-review-modal__foot d-modal__foot">
+            <button type="button" class="d-btn" onClick={onClose}>
+              Позже
+            </button>
+            <button type="submit" class="d-btn d-btn--acc">
+              Сохранить в Архив → Ревью
+            </button>
+          </div>
+        </form>
+      </div>
+    </ModalPortal>
   );
 }

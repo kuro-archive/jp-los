@@ -14,10 +14,38 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
 
-// Базовые заголовки безопасности для API
-app.use((_req: Request, res: Response, next: NextFunction) => {
+// Базовые заголовки безопасности и allowlist CORS (для работы AI-прокси с GitHub Pages)
+const DEFAULT_CORS_ORIGINS = [
+  'https://kuro-archive.github.io',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5173',
+];
+const ALLOWED_CORS_ORIGINS = new Set(
+  [
+    ...DEFAULT_CORS_ORIGINS,
+    ...(process.env.ALLOWED_ORIGINS ?? '')
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+  ],
+);
+
+app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  const origin = req.headers.origin;
+  if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '3600');
+  }
+  if (req.method === 'OPTIONS' && req.path.startsWith('/api/')) {
+    res.status(204).end();
+    return;
+  }
   next();
 });
 

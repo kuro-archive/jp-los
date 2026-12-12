@@ -7,9 +7,10 @@ import {
   type JapaneseCoachHistoryItem,
   type JapaneseCoachResponse,
 } from './aiClient';
+import { evaluateDotnetOffline, replyJapaneseOffline } from './offlineCoach';
 import { speakJapanese } from './ops';
 
-/* ── 1. AI-тимлид .NET (для Code Review, Симулятора и карточек) ── */
+/* ── 1. Гибридный коуч .NET (Gemini AI при наличии сервера + Офлайн-рубрикатор всегда) ── */
 
 export interface DotnetAiCoachProps {
   readonly mode: 'cr' | 'why' | 'card';
@@ -30,10 +31,22 @@ export function DotnetAiCoach({
   compact = false,
   onAddGap,
 }: DotnetAiCoachProps) {
+  const [aiAvailable, setAiAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [source, setSource] = useState<'offline' | 'gemini'>('offline');
   const [result, setResult] = useState<DotnetCoachResponse | null>(null);
   const [addedGaps, setAddedGaps] = useState<readonly string[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    void checkCoachStatus().then((st) => {
+      if (alive) setAiAvailable(st.available);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     setResult(null);
@@ -41,40 +54,57 @@ export function DotnetAiCoach({
     setAddedGaps([]);
   }, [prompt]);
 
-  const handleReview = async (): Promise<void> => {
+  const handleReview = async (preferAi: boolean): Promise<void> => {
     if (!userAnswer.trim()) {
       setError('Сначала напишите свой разбор или ответ выше.');
       return;
     }
-    setBusy(true);
     setError(null);
-    const res = await requestDotnetCoach({
-      mode,
-      topic,
-      prompt,
-      reference,
-      userAnswer,
-    });
-    setBusy(false);
-    if (!res.ok) {
-      setError(res.error);
+    const req = { mode, topic, prompt, reference, userAnswer };
+    if (!preferAi || !aiAvailable) {
+      setSource('offline');
+      setResult(evaluateDotnetOffline(req));
       return;
     }
+    setBusy(true);
+    const res = await requestDotnetCoach(req);
+    setBusy(false);
+    if (!res.ok) {
+      setSource('offline');
+      setResult(evaluateDotnetOffline(req));
+      if (!res.offline) setError(res.error);
+      return;
+    }
+    setSource('gemini');
     setResult(res.data);
   };
 
   return (
     <div class={compact ? 'd-ai d-ai--compact' : 'd-ai'}>
       <div class="d-ai__bar">
-        <span class="d-ai__label">AI-тимлид .NET (опционально)</span>
-        <button
-          type="button"
-          class="d-btn d-btn--sm d-btn--acc"
-          disabled={busy}
-          onClick={() => void handleReview()}
-        >
-          {busy ? 'Проверяю ответ…' : 'Проверить с AI'}
-        </button>
+        <span class="d-ai__label">
+          {aiAvailable ? 'Разбор тимлида (.NET · AI + офлайн)' : 'Офлайн-разбор ответа (.NET)'}
+        </span>
+        <div class="d-row-gap-6">
+          <button
+            type="button"
+            class={aiAvailable ? 'd-btn d-btn--sm' : 'd-btn d-btn--sm d-btn--acc'}
+            disabled={busy}
+            onClick={() => void handleReview(false)}
+          >
+            Проверить офлайн
+          </button>
+          {aiAvailable ? (
+            <button
+              type="button"
+              class="d-btn d-btn--sm d-btn--acc"
+              disabled={busy}
+              onClick={() => void handleReview(true)}
+            >
+              {busy ? 'Проверяю…' : 'Сверить с AI'}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {error ? <p class="d-ai__err">{error}</p> : null}
@@ -85,7 +115,7 @@ export function DotnetAiCoach({
             <strong
               class={`d-num ${result.score >= 7 ? 'is-pos' : result.score >= 4 ? 'is-acc' : 'is-neg'}`}
             >
-              Оценка: {result.score}/10
+              Оценка: {result.score}/10 · {source === 'gemini' ? 'Gemini AI' : 'Офлайн'}
             </strong>
             <span class="d-ai__verdict">{result.verdict}</span>
           </div>
@@ -149,7 +179,7 @@ export function DotnetAiCoach({
   );
 }
 
-/* ── 2. AI-сэнсэй японского (N5–N3 проверка фраз и ролевые диалоги) ── */
+/* ── 2. Гибридный сэнсэй японского (Gemini AI + Офлайн-тренажёр ролевых диалогов) ── */
 
 export interface JapaneseAiSenseiProps {
   readonly onSaveVocab: (front: string, back: string) => void;
@@ -172,56 +202,68 @@ export function JapaneseAiSensei({ onSaveVocab, onNotify }: JapaneseAiSenseiProp
   const [scenario, setScenario] = useState<ScenarioId>('konbini');
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [aiAvailable, setAiAvailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [statusNote, setStatusNote] = useState<string | null>(null);
   const [history, setHistory] = useState<
     ReadonlyArray<{
       readonly id: string;
       readonly user: string;
+      readonly source: 'offline' | 'gemini';
       readonly res: JapaneseCoachResponse;
     }>
   >([]);
   const [savedKeys, setSavedKeys] = useState<readonly string[]>([]);
 
   useEffect(() => {
+    let alive = true;
     void checkCoachStatus().then((st) => {
-      if (st.offline) {
-        setStatusNote('Офлайн или статическая сборка: AI-сэнсэй требует запущенный сервер. Все остальные тренажёры работают локально.');
-      } else if (!st.available) {
-        setStatusNote('На сервере не задан GEMINI_API_KEY — офлайн-тренажёры японского, FSRS и кандзи работают полностью автономно.');
-      }
+      if (alive) setAiAvailable(st.available);
     });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const submitMessage = async (e: Event): Promise<void> => {
     e.preventDefault();
     const msg = input.trim();
     if (!msg || busy) return;
-    setBusy(true);
     setError(null);
 
     const apiHistory: JapaneseCoachHistoryItem[] = history.flatMap((h) => [
       { role: 'user' as const, text: h.user },
       { role: 'sensei' as const, text: h.res.replyJa },
     ]);
+    const req = { mode, level, scenario, userMessage: msg, history: apiHistory };
 
-    const res = await requestJapaneseCoach({
-      mode,
-      level,
-      scenario,
-      userMessage: msg,
-      history: apiHistory,
-    });
+    if (!aiAvailable) {
+      const offlineRes = replyJapaneseOffline(req);
+      setHistory((prev) => [
+        ...prev,
+        { id: `${Date.now()}`, user: msg, source: 'offline', res: offlineRes },
+      ]);
+      setInput('');
+      return;
+    }
+
+    setBusy(true);
+    const res = await requestJapaneseCoach(req);
     setBusy(false);
 
     if (!res.ok) {
-      setError(res.error);
+      const offlineRes = replyJapaneseOffline(req);
+      setHistory((prev) => [
+        ...prev,
+        { id: `${Date.now()}`, user: msg, source: 'offline', res: offlineRes },
+      ]);
+      setInput('');
+      if (!res.offline) setError(res.error);
       return;
     }
 
     setHistory((prev) => [
       ...prev,
-      { id: `${Date.now()}`, user: msg, res: res.data },
+      { id: `${Date.now()}`, user: msg, source: 'gemini', res: res.data },
     ]);
     setInput('');
   };
@@ -229,12 +271,16 @@ export function JapaneseAiSensei({ onSaveVocab, onNotify }: JapaneseAiSenseiProp
   const curScenario = SCENARIOS.find((s) => s.id === scenario) ?? SCENARIOS[0];
 
   return (
-    <section class="d-card d-ai-jp" aria-label="AI-сэнсэй японского">
+    <section class="d-card d-ai-jp" aria-label="Сэнсэй и диалоги японского">
       <div class="d-ai__bar">
         <div>
-          <strong class="d-ai__title">AI-сэнсэй японского (N5–N3)</strong>
+          <strong class="d-ai__title">
+            {aiAvailable ? 'AI-сэнсэй японского (Gemini · N5–N3)' : 'Сэнсэй-тренажёр диалогов (Офлайн · N5–N3)'}
+          </strong>
           <p class="d-muted-sm">
-            Живая проверка фраз и бытовые диалоги перед переездом · сохранение лексики в FSRS-колоду
+            {aiAvailable
+              ? 'Живая проверка фраз и ролевые диалоги перед переездом · сохранение слов в FSRS'
+              : 'Офлайн-сценарии (конбини, мэрия, школа, IT-собес) с проверкой вежливости и озвучкой · живой Gemini подключается в Настройках → URL AI-сервера'}
           </p>
         </div>
         {history.length > 0 ? (
@@ -243,8 +289,6 @@ export function JapaneseAiSensei({ onSaveVocab, onNotify }: JapaneseAiSenseiProp
           </button>
         ) : null}
       </div>
-
-      {statusNote ? <p class="d-ai__note">{statusNote}</p> : null}
 
       <div class="d-ai-jp__controls">
         <div class="d-seg d-seg--sm" role="group" aria-label="Режим сэнсэя">
@@ -295,7 +339,7 @@ export function JapaneseAiSensei({ onSaveVocab, onNotify }: JapaneseAiSenseiProp
         <textarea
           class="d-ta"
           rows={2}
-          placeholder={`Напишите на японском (или рус+яп), например: ${curScenario.starter}`}
+          placeholder={`Напишите на японском, например: ${curScenario.starter}`}
           value={input}
           onInput={(e) => setInput(e.currentTarget.value)}
         />
@@ -320,7 +364,10 @@ export function JapaneseAiSensei({ onSaveVocab, onNotify }: JapaneseAiSenseiProp
           {[...history].reverse().map((turn) => (
             <article key={turn.id} class="d-ai-jp__turn">
               <div class="d-ai-jp__user">
-                <span class="d-ai__sec-lbl">Вы:</span> {turn.user}
+                <span class="d-ai__sec-lbl">
+                  Вы ({turn.source === 'gemini' ? 'Gemini AI' : 'Офлайн'}):
+                </span>{' '}
+                {turn.user}
               </div>
 
               <div class="d-ai-jp__reply">

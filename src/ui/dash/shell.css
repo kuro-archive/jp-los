@@ -64,7 +64,7 @@
   position: relative;
   z-index: 2;
   width: 100%;
-  animation: viewIn 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: viewIn 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes viewIn {
