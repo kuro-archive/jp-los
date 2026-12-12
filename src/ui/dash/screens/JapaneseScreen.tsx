@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { countKanjiByLevel, KANJI_COUNTS, KANJI_SEED } from '../../../data/kanji';
 import { notifyFocusTimerStarted } from '../ambientAudio';
+import { JapaneseAiSensei } from '../AiCoachPanel';
 import { CardTitle } from '../CardTitle';
 import { KanaKanjiPractice, type PracticeRequest } from '../KanaKanjiPractice';
 import { KanjiMatrix } from '../KanjiMatrix';
@@ -9,6 +10,13 @@ import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { DateField } from '../DateField';
 import { pickCard, totalJpHours, type JpSessionType, type UiApi } from '../data';
 import { addDays, formatShort } from '../dates';
+import {
+  computeReviewForecast7d,
+  isLeechCard,
+  previewFsrsIntervals,
+  resolveFsrsState,
+  type FsrsGrade,
+} from '../fsrs';
 import { useSyncToday } from '../hooks';
 import {
   consumePendingSearchTarget,
@@ -37,7 +45,7 @@ import {
   toggleStageOverride,
 } from '../ops';
 
-type JpTab = 'log' | 'deck' | 'kanji' | 'plan';
+type JpTab = 'log' | 'deck' | 'kanji' | 'plan' | 'ai';
 
 const SESSION_TYPES: ReadonlyArray<{ readonly id: JpSessionType; readonly label: string }> = [
   { id: 'anki', label: 'Anki' },
@@ -86,6 +94,7 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
   // Мини-колода японского
   const [flipped, setFlipped] = useState(false);
   const [audioQuiz, setAudioQuiz] = useState(false);
+  const [leechesOnly, setLeechesOnly] = useState(false);
   const [showAllDeck, setShowAllDeck] = useState(false);
   const [deckFilter, setDeckFilter] = useState('');
   const [showBulkImport, setShowBulkImport] = useState(false);
@@ -98,10 +107,21 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
   useEffect(() => {
     const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
       if (!t || t.section !== 'japanese') return;
-      if (t.kind === 'jp_card') {
+      if (t.subtab === 'log' || t.subtab === 'deck' || t.subtab === 'kanji' || t.subtab === 'plan' || t.subtab === 'ai') {
+        setJpTab(t.subtab);
+      }
+      if (t.id === 'jp_plan') {
+        setJpTab('plan');
+      } else if (t.id === 'jp_deck') {
         setJpTab('deck');
-        setShowAllDeck(true);
-        setDeckFilter(t.queryText ?? '');
+      } else if (t.id === 'jp_ai') {
+        setJpTab('ai');
+      } else if (t.kind === 'jp_card') {
+        setJpTab('deck');
+        if (t.queryText) {
+          setShowAllDeck(true);
+          setDeckFilter(t.queryText);
+        }
       }
     };
     applyTarget(consumePendingSearchTarget('japanese'));
@@ -216,7 +236,21 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
 
   const jpCards = useMemo(() => data.cards.filter((c) => c.deck === 'jp'), [data.cards]);
   const jpKnown = jpCards.filter((c) => c.known).length;
-  const activeCard = useMemo(() => pickCard(jpCards, today), [jpCards, today]);
+  const jpLeechCount = useMemo(() => jpCards.filter((c) => isLeechCard(c)).length, [jpCards]);
+  const jpForecast7d = useMemo(() => computeReviewForecast7d(jpCards, today), [jpCards, today]);
+  const jpDeckPool = useMemo(
+    () => (leechesOnly ? jpCards.filter((c) => isLeechCard(c)) : jpCards),
+    [jpCards, leechesOnly],
+  );
+  const activeCard = useMemo(() => pickCard(jpDeckPool, today), [jpDeckPool, today]);
+  const activeIntervals = useMemo(
+    () => (activeCard ? previewFsrsIntervals(activeCard, today) : null),
+    [activeCard, today],
+  );
+  const activeFsrs = useMemo(
+    () => (activeCard ? resolveFsrsState(activeCard, today) : null),
+    [activeCard, today],
+  );
 
   useEffect(() => {
     if (jpTab === 'deck' && audioQuiz && !flipped && activeCard !== null) {
@@ -224,9 +258,13 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
     }
   }, [jpTab, audioQuiz, flipped, activeCard?.id]);
 
-  // Горячие клавиши на вкладке «Колода и Аудио»: Space — перевернуть, 1/2/3 — SRS, R — озвучить
+  // Горячие клавиши на вкладке «Колода и Аудио»: Space — перевернуть, 1/2/3/4 — FSRS, R — озвучить
   useEffect(() => {
     if (jpTab !== 'deck' || activeCard === null) return undefined;
+    const grade = (g: FsrsGrade): void => {
+      gradeCardSrs(set, activeCard.id, g, today, data.habitItems);
+      setFlipped(false);
+    };
     const onKey = (e: KeyboardEvent): void => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target;
@@ -249,16 +287,16 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
         speakJapaneseCard(activeCard.front, activeCard.back);
       } else if (flipped && e.key === '1') {
         e.preventDefault();
-        gradeCardSrs(set, activeCard.id, 'again', today, data.habitItems);
-        setFlipped(false);
+        grade('again');
       } else if (flipped && e.key === '2') {
         e.preventDefault();
-        gradeCardSrs(set, activeCard.id, 'good', today, data.habitItems);
-        setFlipped(false);
+        grade('hard');
       } else if (flipped && e.key === '3') {
         e.preventDefault();
-        gradeCardSrs(set, activeCard.id, 'easy', today, data.habitItems);
-        setFlipped(false);
+        grade('good');
+      } else if (flipped && e.key === '4') {
+        e.preventDefault();
+        grade('easy');
       }
     };
     window.addEventListener('keydown', onKey);
@@ -426,6 +464,13 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
           onClick={() => setJpTab('plan')}
         >
           Маршрут 道 ({allJpStepsDone}/{allJpStepsTotal})
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'ai' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('ai')}
+        >
+          AI-сэнсэй 話
         </button>
       </div>
 
@@ -701,44 +746,58 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
             <div class="d-row-between d-mb-12">
               <CardTitle
                 mark="詞"
-                text="Мини-колода 日本語"
-                aside={`${jpKnown}/${jpCards.length} выучено · Space · 1/2/3 · R`}
+                text="Мини-колода 日本語 (FSRS)"
+                aside={`${jpKnown}/${jpCards.length} выучено · Space · 1–4 · R`}
                 extra="d-mb-0"
               />
-              {activeCard ? (
-                <div class="d-row-gap-6">
-                  <button
-                    type="button"
-                    class={audioQuiz ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
-                    aria-pressed={audioQuiz}
-                    title="Услышь и угадай: скрывает написание до переворота карточки"
-                    onClick={() => {
-                      const next = !audioQuiz;
-                      if (next && !hasJapaneseVoice()) {
-                        onNotify('В браузере не найден голос ja-JP — проверьте системные языки озвучки');
-                      }
-                      setAudioQuiz(next);
-                      setFlipped(false);
-                      if (next) speakJapaneseCard(activeCard.front, activeCard.back);
-                    }}
-                  >
-                    Аудио-квиз
-                  </button>
-                  <button
-                    type="button"
-                    class="d-icon-btn"
-                    aria-label="Озвучить по-японски"
-                    title="Озвучить слово (ja-JP · клавиша R)"
-                    onClick={() => {
-                      if (!speakJapaneseCard(activeCard.front, activeCard.back)) {
-                        onNotify('Синтез речи ja-JP недоступен в этом браузере');
-                      }
-                    }}
-                  >
-                    <IconSpeaker size={15} />
-                  </button>
-                </div>
-              ) : null}
+              <div class="d-row-gap-6">
+                <button
+                  type="button"
+                  class={leechesOnly ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
+                  aria-pressed={leechesOnly}
+                  title="Только хрупкие карточки с частыми ошибками"
+                  onClick={() => {
+                    setLeechesOnly((v) => !v);
+                    setFlipped(false);
+                  }}
+                >
+                  Хрупкие ({jpLeechCount})
+                </button>
+                {activeCard ? (
+                  <>
+                    <button
+                      type="button"
+                      class={audioQuiz ? 'd-chip d-chip--sm is-on' : 'd-chip d-chip--sm'}
+                      aria-pressed={audioQuiz}
+                      title="Услышь и угадай: скрывает написание до переворота карточки"
+                      onClick={() => {
+                        const next = !audioQuiz;
+                        if (next && !hasJapaneseVoice()) {
+                          onNotify('В браузере не найден голос ja-JP — проверьте системные языки озвучки');
+                        }
+                        setAudioQuiz(next);
+                        setFlipped(false);
+                        if (next) speakJapaneseCard(activeCard.front, activeCard.back);
+                      }}
+                    >
+                      Аудио-квиз
+                    </button>
+                    <button
+                      type="button"
+                      class="d-icon-btn"
+                      aria-label="Озвучить по-японски"
+                      title="Озвучить слово (ja-JP · клавиша R)"
+                      onClick={() => {
+                        if (!speakJapaneseCard(activeCard.front, activeCard.back)) {
+                          onNotify('Синтез речи ja-JP недоступен в этом браузере');
+                        }
+                      }}
+                    >
+                      <IconSpeaker size={15} />
+                    </button>
+                  </>
+                ) : null}
+              </div>
             </div>
             {activeCard ? (
               <>
@@ -751,6 +810,11 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
                     <span class="d-flip-face d-flip-face--front">
                       <span class="d-trainer-card__side">
                         {audioQuiz ? 'УСЛЫШЬ И УГАДАЙ' : 'ЗНАК / СЛОВО'}
+                        {activeFsrs ? (
+                          <span class="d-num">
+                            {' '}· S={activeFsrs.stability.toFixed(1)}д
+                          </span>
+                        ) : null}
                         {(activeCard.nextReviewAt ?? activeCard.due) ? (
                           <span class="d-num">
                             {' '}· след. {formatShort((activeCard.nextReviewAt ?? activeCard.due)!)}
@@ -785,44 +849,63 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
                     </span>
                   </button>
                 </div>
-                {flipped ? (
-                  <div class="d-srs-row">
-                    <button
-                      type="button"
-                      class="d-btn d-btn--sm"
-                      onClick={() => {
-                        gradeCardSrs(set, activeCard.id, 'again', today, data.habitItems);
-                        setFlipped(false);
-                      }}
-                    >
-                      Повтор · сегодня
-                    </button>
-                    <button
-                      type="button"
-                      class="d-btn d-btn--sm d-btn--plus"
-                      onClick={() => {
-                        gradeCardSrs(set, activeCard.id, 'good', today, data.habitItems);
-                        setFlipped(false);
-                      }}
-                    >
-                      Хорошо
-                    </button>
-                    <button
-                      type="button"
-                      class="d-btn d-btn--sm d-btn--primary"
-                      onClick={() => {
-                        gradeCardSrs(set, activeCard.id, 'easy', today, data.habitItems);
-                        setFlipped(false);
-                      }}
-                    >
-                      Легко
-                    </button>
+                {flipped && activeIntervals ? (
+                  <div class="d-fsrs-bar d-mt-10" role="group" aria-label="Оценка FSRS">
+                    {activeIntervals.map((btn) => (
+                      <button
+                        key={btn.grade}
+                        type="button"
+                        class={`d-btn d-btn--sm d-fsrs-btn is-${btn.grade}`}
+                        onClick={() => {
+                          gradeCardSrs(set, activeCard.id, btn.grade, today, data.habitItems);
+                          setFlipped(false);
+                        }}
+                      >
+                        <span>
+                          {btn.keyHint} · {btn.label}
+                        </span>
+                        <small class="d-num">{btn.intervalLabel}</small>
+                      </button>
+                    ))}
                   </div>
                 ) : (
-                  <p class="d-flash__tip">Нажми на карточку, чтобы открыть чтение и оценить ответ</p>
+                  <p class="d-flash__tip">Нажми на карточку (или Space), чтобы открыть чтение и оценить по FSRS (1–4)</p>
                 )}
+
+                <div class="d-fsrs-forecast d-mt-12" aria-label="Прогноз повторений FSRS на 7 дней">
+                  <span class="d-fsrs-forecast__lbl">Прогноз повторений (7д):</span>
+                  <div class="d-fsrs-forecast__bars">
+                    {jpForecast7d.map((pt) => (
+                      <div
+                        key={pt.iso}
+                        class={pt.offset === 0 ? 'd-fsrs-forecast__cell is-today' : 'd-fsrs-forecast__cell'}
+                        title={`${formatShort(pt.iso)}: ${pt.count} карт`}
+                      >
+                        <strong class="d-num">{pt.count}</strong>
+                        <span class="d-num">{pt.offset === 0 ? 'сег' : pt.iso.slice(8)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </>
-            ) : null}
+            ) : (
+              <div class="d-empty-state">
+                <p class="d-empty">
+                  {leechesOnly
+                    ? 'Хрупких карточек 日本語 нет — отличная стабильность!'
+                    : 'Колода пока пуста. Добавь первое слово ниже.'}
+                </p>
+                {leechesOnly ? (
+                  <button
+                    type="button"
+                    class="d-btn d-btn--sm d-mt-10"
+                    onClick={() => setLeechesOnly(false)}
+                  >
+                    Вернуться ко всей колоде
+                  </button>
+                ) : null}
+              </div>
+            )}
 
             <form class="d-form d-jp-add-form d-mt-12" onSubmit={submitCard}>
               <input
@@ -1352,6 +1435,15 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
               onNotify={onNotify}
             />
           )}
+        </div>
+      ) : null}
+
+      {jpTab === 'ai' ? (
+        <div class="d-stack" key="jp-ai">
+          <JapaneseAiSensei
+            onSaveVocab={(f, b) => addCard(set, 'jp', f, b, undefined, today)}
+            onNotify={onNotify}
+          />
         </div>
       ) : null}
     </div>

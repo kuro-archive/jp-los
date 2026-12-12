@@ -8,6 +8,8 @@ import type {
   CrmRow,
   CrmStage,
   DeckId,
+  DocGroupId,
+  DocStatus,
   HabitItem,
   CoreHabit,
   JpSessionType,
@@ -20,7 +22,8 @@ import type {
   StudySubject,
   Task,
 } from './data';
-import { addDays, toYmd } from './dates';
+import { toYmd, addDays } from './dates';
+import { scheduleFsrs, type FsrsGrade } from './fsrs';
 import type { Ymd } from './model';
 
 export type TaskList = 'tasks' | 'study';
@@ -154,7 +157,7 @@ export function removeWish(set: Setter, id: string): void {
 
 /* ---------- ритм дня, фокус и часы японского ---------- */
 
-const KEEP_DAYS = 180;
+const KEEP_DAYS = 1095;
 
 export function addHabitItem(set: Setter, label: string): string {
   const clean = label.trim();
@@ -411,9 +414,7 @@ export function startNowTimer(
   patchNow(set, { timer: { endsAt: Date.now() + totalMs, totalMs, mode } });
 }
 
-/* ---------- карточки и SRS ---------- */
-
-const SRS_INTERVALS = [1, 2, 4, 7, 14, 30] as const;
+/* ---------- карточки и FSRS-lite ---------- */
 
 export function addCard(
   set: Setter,
@@ -421,12 +422,14 @@ export function addCard(
   front: string,
   back: string,
   block?: FlashcardBlockId,
-): void {
+  due: Ymd | null = null,
+): string {
   const f = front.trim();
   const b = back.trim();
-  if (f === '' || b === '') return;
+  if (f === '' || b === '') return '';
+  const id = newId('card');
   const card: Card = {
-    id: newId('card'),
+    id,
     deck,
     ...(block !== undefined ? { block } : {}),
     front: f,
@@ -434,9 +437,11 @@ export function addCard(
     known: false,
     seen: 0,
     box: 0,
-    due: null,
+    due,
+    nextReviewAt: due,
   };
   set('cards', (prev) => [...prev, card]);
+  return id;
 }
 
 /** Импорт пачки строк или Anki `.tsv`/`.txt` (`\t` или `|`, `Блок(1..9) | Вопрос | Ответ` или `Вопрос | Ответ`). */
@@ -517,9 +522,9 @@ export function importJpCards(set: Setter, rawText: string): number {
   return added;
 }
 
-export type SrsGrade = 'again' | 'good' | 'easy';
+export type SrsGrade = FsrsGrade;
 
-/** Единая оценка SRS с прогрессивными интервалами `SRS_INTERVALS = [1, 2, 4, 7, 14, 30]`. */
+/** Единая адаптивная оценка FSRS-lite (4 кнопки: Снова / Трудно / Хорошо / Легко) + авто-трекинг TechGap. */
 export function gradeCardSrs(
   set: Setter,
   id: string,
@@ -533,58 +538,83 @@ export function gradeCardSrs(
     prev.map((c) => {
       if (c.id !== id) return c;
       answeredDeck = c.deck;
-      const prevBox = c.box ?? 0;
-      const nextBox =
-        grade === 'again'
-          ? 0
-          : grade === 'easy'
-            ? Math.min(5, prevBox + 2)
-            : Math.min(5, prevBox + 1);
-      const days = grade === 'again' ? 0 : (SRS_INTERVALS[nextBox] ?? 30);
-      const nextDate = addDays(today, days);
+      const res = scheduleFsrs(
+        {
+          box: c.box ?? 0,
+          seen: c.seen,
+          known: c.known,
+          due: c.nextReviewAt ?? c.due ?? undefined,
+          fsrs: c.fsrs,
+        },
+        grade,
+        today,
+      );
       return {
         ...c,
-        known,
+        known: res.known,
         seen: c.seen + 1,
-        box: nextBox,
-        due: nextDate,
-        nextReviewAt: nextDate,
+        box: res.box,
+        due: res.due,
+        nextReviewAt: res.due,
+        fsrs: res.fsrs,
       };
     }),
   );
   set('flashLog', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + 1 }));
+  if (known) {
+    set('techGaps', (prev) => {
+      let touched = false;
+      const next = prev.map((g) => {
+        if (g.linkedCardId !== id) return g;
+        touched = true;
+        return { ...g, successReviews: (g.successReviews ?? 0) + 1 };
+      });
+      return touched ? next : prev;
+    });
+  }
   if (answeredDeck !== null) {
     markCoreHabitDone(set, today, answeredDeck === 'net' ? 'net' : 'jp', habitItems);
   }
 }
 
-/** «Знаю» продвигает SRS-коробку и помечает выученной, «Повтор» возвращает в коробку 0. Автоматически отмечает чекбокс Ритма дня! */
-export function answerCard(set: Setter, id: string, known: boolean, today?: Ymd, habitItems?: readonly HabitItem[]): void {
-  let answeredDeck: DeckId | null = null;
+/** Бинарная обёртка (Знаю = good / Повтор = again) поверх FSRS-lite. */
+export function answerCard(
+  set: Setter,
+  id: string,
+  known: boolean,
+  today?: Ymd,
+  habitItems?: readonly HabitItem[],
+): void {
+  const effectiveToday = today ?? toYmd(new Date());
+  if (today !== undefined) {
+    gradeCardSrs(set, id, known ? 'good' : 'again', today, habitItems);
+    return;
+  }
   set('cards', (prev) =>
     prev.map((c) => {
       if (c.id !== id) return c;
-      answeredDeck = c.deck;
-      const prevBox = c.box ?? 0;
-      const nextBox = known ? Math.min(5, prevBox + 1) : 0;
-      const interval = SRS_INTERVALS[nextBox] ?? 1;
-      const nextDue = today !== undefined ? addDays(today, known ? interval : 0) : (c.due ?? null);
+      const res = scheduleFsrs(
+        {
+          box: c.box ?? 0,
+          seen: c.seen,
+          known: c.known,
+          due: c.nextReviewAt ?? c.due ?? undefined,
+          fsrs: c.fsrs,
+        },
+        known ? 'good' : 'again',
+        effectiveToday,
+      );
       return {
         ...c,
-        known,
+        known: res.known,
         seen: c.seen + 1,
-        box: nextBox,
-        due: nextDue,
-        nextReviewAt: nextDue,
+        box: res.box,
+        due: c.due ?? null,
+        nextReviewAt: c.nextReviewAt ?? null,
+        fsrs: res.fsrs,
       };
     }),
   );
-  if (today !== undefined) {
-    set('flashLog', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + 1 }));
-    if (answeredDeck !== null) {
-      markCoreHabitDone(set, today, answeredDeck === 'net' ? 'net' : 'jp', habitItems);
-    }
-  }
 }
 
 /** Проверяет наличие системного голоса `ja-JP` (полезно перед режимом «Аудио-квиз» в офлайне). */
@@ -828,11 +858,64 @@ export function sendGapToDeck(
   question: string,
   answer: string,
   block: FlashcardBlockId = 1,
+  today?: Ymd,
 ): void {
-  addCard(set, 'net', question, answer, block);
+  const cardId = addCard(set, 'net', question, answer, block, today ?? toYmd(new Date()));
   set('techGaps', (prev) =>
-    prev.map((g) => (g.id === gapId ? { ...g, inDeck: true } : g)),
+    prev.map((g) =>
+      g.id === gapId
+        ? {
+            ...g,
+            inDeck: true,
+            sourceBlock: block,
+            ...(cardId ? { linkedCardId: cardId } : {}),
+            successReviews: g.successReviews ?? 0,
+          }
+        : g,
+    ),
   );
+}
+
+/* ---------- Пакет документов CoE / Виза ---------- */
+
+export function setDocStatus(set: Setter, id: string, status: DocStatus): void {
+  set('docChecklist', (prev) => prev.map((d) => (d.id === id ? { ...d, status } : d)));
+}
+
+export function updateDocNote(set: Setter, id: string, note: string): void {
+  set('docChecklist', (prev) => prev.map((d) => (d.id === id ? { ...d, note } : d)));
+}
+
+export function addDocItem(
+  set: Setter,
+  item: {
+    group: DocGroupId;
+    title: string;
+    windowHint?: string;
+    validityHint?: string;
+    worldRule?: 'both' | 'world_b';
+    note?: string;
+  },
+): void {
+  const clean = item.title.trim();
+  if (clean === '') return;
+  set('docChecklist', (prev) => [
+    ...prev,
+    {
+      id: newId('doc'),
+      group: item.group,
+      title: clean,
+      status: 'todo',
+      windowHint: item.windowHint?.trim() || 'До вылета JP28',
+      validityHint: item.validityHint?.trim() || 'Проверить срок действия',
+      worldRule: item.worldRule ?? 'both',
+      note: item.note?.trim() || '',
+    },
+  ]);
+}
+
+export function removeDocItem(set: Setter, id: string): void {
+  set('docChecklist', (prev) => prev.filter((d) => d.id !== id));
 }
 
 /* ---------- Проекты, этапы, шаги и вехи ---------- */

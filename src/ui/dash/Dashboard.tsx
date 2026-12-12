@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'preact/hooks';
 import { shortWindows } from '../../data/plan';
 import { quoteFor } from '../quotes';
+import { AutopilotStrip } from './AutopilotStrip';
 import { Balance } from './Balance';
 import type { CoversApi } from './covers';
 import { matchCoreHabit, type UiApi } from './data';
@@ -31,19 +32,24 @@ import {
   addWish,
   answerCard,
   appendInbox,
+  gradeCardSrs,
   moveHabitItem,
+  patchNow,
   removeHabitItem,
   removeTask,
   removeWish,
   renameHabitItem,
+  startNowTimer,
   toggleHabit,
   toggleTask,
 } from './ops';
 import { QuickLine } from './QuickLineBar';
 import type { QuickParse } from './quickline';
 import { Rhythm } from './Rhythm';
+import { computeNextBestAction, computeRiskRadar, type NextBestAction } from './riskRadar';
 import { Tasks } from './Tasks';
 import { Week } from './Week';
+import { WeeklyReview } from './WeeklyReview';
 
 export interface DashboardProps {
   readonly today: Ymd;
@@ -70,6 +76,7 @@ export function Dashboard({
 }: DashboardProps) {
   const { data, set } = ui;
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [weeklyOpen, setWeeklyOpen] = useState(false);
 
   const shiftsToday = useMemo(
     () => money.view.events.filter((ev) => ev.day === today && ev.kind === 'shift').length,
@@ -194,6 +201,26 @@ export function Dashboard({
 
   const dailyQuote = useMemo(() => quoteFor(daysBetween('2026-01-01', today)), [today]);
 
+  const risks = useMemo(
+    () => computeRiskRadar({ today, nowMs, data, money, dayMode }),
+    [today, nowMs, data, money, dayMode],
+  );
+  const nextAction = useMemo(
+    () => computeNextBestAction({ today, data, money, dayMode, risks }),
+    [today, data, money, dayMode, risks],
+  );
+
+  const handleStartAutopilotFocus = useCallback(
+    (act: NextBestAction): void => {
+      if (act.target.kind === 'task' && act.target.section === '' && act.target.id) {
+        patchNow(set, { pinned: act.target.id });
+      }
+      startNowTimer(set, act.durationMin, act.timerMode);
+      onNotify(`Таймер запущен: ${act.durationMin} мин (${act.timerMode === 'jp' ? 'Японский' : act.timerMode === 'net' ? '.NET' : 'Фокус'})`);
+    },
+    [set, onNotify],
+  );
+
   return (
     <>
       <Banner covers={covers} />
@@ -209,6 +236,16 @@ export function Dashboard({
             <span class="d-num is-acc">{daysBetween(today, departure)} дн. до вылета</span>
           </div>
         </header>
+
+        <AutopilotStrip
+          action={nextAction}
+          risks={risks}
+          onStartFocus={handleStartAutopilotFocus}
+          onJump={(target) => {
+            if (target.section !== '') onNavigate(target.section);
+          }}
+          onOpenWeekly={() => setWeeklyOpen(true)}
+        />
 
         <main class="d-main" id="d-top">
           <div class="d-col desk-left">
@@ -276,6 +313,7 @@ export function Dashboard({
               dailyGoal={dailyFlashGoal(dayMode)}
               cards={data.cards}
               onAnswer={(id, known) => answerCard(set, id, known, today, data.habitItems)}
+              onGrade={(id, grade) => gradeCardSrs(set, id, grade, today, data.habitItems)}
               onOpenDeck={(deck) => onNavigate(deck === 'jp' ? 'japanese' : 'dotnet')}
             />
             <Inbox
@@ -303,6 +341,17 @@ export function Dashboard({
           shiftsToday={shiftsToday}
           ui={ui}
           onClose={() => setReviewOpen(false)}
+          onNotify={(m) => onNotify(m)}
+        />
+      ) : null}
+
+      {weeklyOpen ? (
+        <WeeklyReview
+          today={today}
+          ui={ui}
+          money={money}
+          risks={risks}
+          onClose={() => setWeeklyOpen(false)}
           onNotify={(m) => onNotify(m)}
         />
       ) : null}

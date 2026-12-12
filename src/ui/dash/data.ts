@@ -13,6 +13,12 @@ import {
 import { extraFlashcards } from '../../data/dotnet-extra';
 import { seniorFlashcards } from '../../data/dotnet-extra-senior';
 import {
+  DOC_CHECKLIST_SEED,
+  type DocCheckItemSeed,
+  type DocGroupId,
+  type DocStatus,
+} from '../../data/documents';
+import {
   defaultDebts,
   type DebtScheduleItem,
 } from '../../data/finance';
@@ -52,6 +58,7 @@ import {
 } from '../../store/live';
 import type { KanjiMark } from '../../data/kanji';
 import type { DayMode } from './dayMode';
+import type { FsrsState } from './fsrs';
 import type { SectionId, Ymd } from './model';
 import type { PracticeCharStat } from './practiceEval';
 import { kvGet } from './store';
@@ -138,10 +145,11 @@ export interface Card {
   readonly back: string;
   readonly known: boolean;
   readonly seen: number;
-  /** SRS-коробка 0..5 и дата следующего показа. */
+  /** SRS-коробка 0..5, дата следующего показа и адаптивное состояние FSRS-lite. */
   readonly box?: number;
   readonly due?: Ymd | null;
   readonly nextReviewAt?: Ymd | null;
+  readonly fsrs?: FsrsState;
 }
 
 export interface HabitItem {
@@ -218,7 +226,13 @@ export interface TechGap {
   readonly text: string;
   readonly done: boolean;
   readonly inDeck?: boolean;
+  readonly sourceBlock?: FlashcardBlockId;
+  readonly linkedCardId?: string;
+  readonly successReviews?: number;
 }
+
+export type DocCheckItem = DocCheckItemSeed;
+export type { DocGroupId, DocStatus };
 
 export interface CareerState {
   readonly launchDone: readonly string[];
@@ -301,6 +315,7 @@ export interface UiData {
   readonly kanjiStatus: Readonly<Record<string, KanjiMark>>;
   readonly practiceStats: Readonly<Record<string, PracticeCharStat>>;
   readonly flashLog: FlashDoneLog;
+  readonly docChecklist: readonly DocCheckItem[];
 }
 
 export type Setter = <K extends keyof UiData>(
@@ -488,6 +503,7 @@ export const EMPTY_DATA: UiData = {
   kanjiStatus: {},
   practiceStats: {},
   flashLog: {},
+  docChecklist: [...DOC_CHECKLIST_SEED],
 };
 
 /* ---------- Guard-функции для чтения из AppState.docs ---------- */
@@ -605,6 +621,20 @@ const isCrmRow: Guard<CrmRow> = (v): v is CrmRow =>
 
 const isTechGap: Guard<TechGap> = (v): v is TechGap =>
   isObj(v) && isStr(v['id']) && isStr(v['text']) && isBool(v['done']);
+
+const isDocCheckItem: Guard<DocCheckItem> = (v): v is DocCheckItem =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['group']) &&
+  isStr(v['title']) &&
+  (v['status'] === 'todo' ||
+    v['status'] === 'in_progress' ||
+    v['status'] === 'ready' ||
+    v['status'] === 'submitted') &&
+  isStr(v['windowHint']) &&
+  isStr(v['validityHint']) &&
+  (v['worldRule'] === 'both' || v['worldRule'] === 'world_b') &&
+  isStr(v['note']);
 
 const isLegend: Guard<LegendPassport> = (v): v is LegendPassport =>
   isObj(v) &&
@@ -818,6 +848,7 @@ export function readUiData(state: AppState): UiData {
     kanjiStatus: readMap(state, 'kanjiStatus', isKanjiMark),
     practiceStats: readMap(state, 'practiceStats', isPracticeCharStat),
     flashLog: readMap(state, 'flashLog', isNum),
+    docChecklist: readList(state, 'docChecklist', isDocCheckItem),
   };
 }
 
@@ -896,6 +927,8 @@ export function computeUiDiff<K extends keyof UiData>(
       return diffMap(state, 'practiceStats', value as UiData['practiceStats'], by);
     case 'flashLog':
       return diffMap(state, 'flashLog', value as UiData['flashLog'], by);
+    case 'docChecklist':
+      return diffList(state, 'docChecklist', value as UiData['docChecklist'], by);
   }
 }
 
@@ -975,6 +1008,7 @@ const seedAllCollections: Migration = async (state) => {
     ...seedList(state, 'lists', DEFAULT_LISTS, by),
     ...seedList(state, 'techGaps', defaultTechGaps, by),
     ...seedList(state, 'jpStages', DEFAULT_JP_STAGES, by),
+    ...seedList(state, 'docChecklist', DOC_CHECKLIST_SEED, by),
     ...seedOne(state, 'legend', defaultLegendPassport, by),
     ...seedOne(state, 'career', DEFAULT_CAREER, by),
     ...seedOne(state, 'sim', DEFAULT_SIM, by),

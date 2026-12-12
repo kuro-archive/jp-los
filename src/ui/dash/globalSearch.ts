@@ -10,7 +10,8 @@ export type SearchResultKind =
   | 'task'
   | 'study_task'
   | 'list'
-  | 'milestone';
+  | 'milestone'
+  | 'doc';
 
 export interface SearchDeepTarget {
   readonly kind: SearchResultKind;
@@ -278,6 +279,27 @@ export function searchEverything(
           section: 'archive',
           subtab: list.archived ? 'diff' : 'lists',
           id: list.id,
+        },
+      });
+    }
+  }
+
+  // 7. Документы CoE / Виза / Щит
+  for (const doc of data.docChecklist) {
+    const sc = matchScore(doc.title, `${doc.windowHint} ${doc.validityHint} ${doc.note}`, tokens, fullLower);
+    if (sc > 0) {
+      results.push({
+        uid: `doc_${doc.id}`,
+        kind: 'doc',
+        badge: doc.worldRule === 'world_b' ? 'CoE · Мир Б' : 'Документ CoE',
+        title: doc.title,
+        snippet: makeSnippet(`${doc.windowHint} · ${doc.note}`, tokens[0]!),
+        score: sc + 3,
+        target: {
+          kind: 'doc',
+          section: 'projects',
+          subtab: 'docs',
+          id: doc.id,
         },
       });
     }

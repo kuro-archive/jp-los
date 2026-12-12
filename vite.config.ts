@@ -3,19 +3,26 @@ import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
 
-const BASE = '/jp-los/';
+const IS_GH_PAGES =
+  Boolean(
+    (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+      ?.GITHUB_ACTIONS,
+  );
+const BASE = IS_GH_PAGES ? '/jp-los/' : '/';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'VITE_');
-  const devHost = env.VITE_DEV_HOST?.trim() || '127.0.0.1';
+  const devHost = env.VITE_DEV_HOST?.trim() || '0.0.0.0';
 
   return {
     base: BASE,
     server: {
       host: devHost,
+      port: 3000,
     },
     preview: {
       host: devHost,
+      port: 3000,
     },
   plugins: [
     preact(),
@@ -32,7 +39,7 @@ export default defineConfig(({ mode }) => {
       manifest: {
         name: '静 · Life OS (JP28)',
         short_name: 'Life OS',
-        description: 'Личная система: деньги, дела, японский, .NET, хроника',
+        description: 'Автономная личная система для переезда в Японию: деньги, дела, японский, .NET, хроника',
         lang: 'ru',
         start_url: BASE,
         scope: BASE,
@@ -66,6 +73,7 @@ export default defineConfig(({ mode }) => {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // Тяжёлый Noto Serif JP и декоративные кадры не входят в precache.
         globIgnores: ['bg/**', 'fonts/noto-serif-jp/**'],
+        navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
             urlPattern: ({ url }) =>

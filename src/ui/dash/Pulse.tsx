@@ -248,6 +248,10 @@ export function Pulse({
   readonly onNavigate: (id: SectionId) => void;
 }) {
   const readiness = computeJapanReadiness(data, money);
+  const docsTotal = data.docChecklist.length;
+  const docsReady = data.docChecklist.filter(
+    (d) => d.status === 'ready' || d.status === 'submitted',
+  ).length;
 
   return (
     <section class="d-card pulse d-tier-analytical" aria-label="Готовность к Японии">
@@ -274,6 +278,21 @@ export function Pulse({
           </span>
         </button>
       ))}
+      {docsTotal > 0 ? (
+        <button
+          type="button"
+          class="pulse__doc-link"
+          onClick={() => {
+            dispatchSearchTarget({ kind: 'doc', section: 'projects', subtab: 'docs', id: 'docs' });
+            onNavigate('projects');
+          }}
+        >
+          <span>Пакет документов CoE и визы</span>
+          <span class="d-num">
+            {docsReady}/{docsTotal} ↗
+          </span>
+        </button>
+      ) : null}
     </section>
   );
 }

@@ -7,9 +7,11 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "tsx server.ts",
+    "start": "node server.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
@@ -20,10 +22,14 @@
     "@fontsource/inter": "^5.3.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "@fontsource/shippori-mincho": "^5.3.0",
+    "@google/genai": "^3.9.0",
+    "@types/express": "^5.0.6",
+    "express": "^5.3.0",
     "idb": "^8.0.1",
     "preact": "^10.25.0",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",

@@ -1,0 +1,8 @@
+{
+  "name": "静 · Life OS (JP28)",
+  "description": "Автономная личная система для переезда в Японию: деньги, кассовый радар, .NET, японский N5–N3, FSRS, документы CoE и хроника",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

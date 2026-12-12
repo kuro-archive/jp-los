@@ -1920,3 +1920,370 @@
     padding-bottom: 8px;
   }
 }
+
+/* ---------- Финансовый радар: Кассовый разрыв 30/60д и сверка долга ---------- */
+.d-cf {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.d-cf__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.d-cf__acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.d-cf__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.d-cf__cell {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.d-cf__lbl {
+  font: 500 10px/1.2 var(--mono);
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.d-cf__val {
+  font-size: 16px;
+  font-weight: 600;
+}
+.d-cf__sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.d-cf__drift {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface-2));
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+/* ---------- AI-тимлид .NET и AI-сэнсэй японского ---------- */
+.d-ai {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 72%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.d-ai--compact {
+  padding: 8px 10px;
+}
+.d-ai__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.d-ai__label {
+  font: 500 11px/1.2 var(--mono);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.d-ai__title {
+  font: 500 16px/1.3 var(--serif);
+  color: var(--text);
+}
+.d-ai__note {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent-2);
+  background: var(--surface-2);
+  border-radius: 4px;
+}
+.d-ai__err {
+  font-size: 12.5px;
+  color: var(--negative);
+}
+.d-ai__card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.d-ai__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+}
+.d-ai__verdict {
+  font-size: 13px;
+  color: var(--text);
+}
+.d-ai__sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.d-ai__sec-lbl {
+  font: 600 10.5px/1.2 var(--mono);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.d-ai__ul {
+  list-style: disc;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.d-ai__followup {
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent);
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.d-ai__gaps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.d-ai__gap-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.d-ai-jp {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.d-ai-jp__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.d-ai-jp__feed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.d-ai-jp__turn {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.d-ai-jp__user {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.d-ai-jp__reply {
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.d-ai-jp__ja {
+  font: 500 16px/1.45 var(--serif);
+  color: var(--text);
+}
+.d-ai-jp__furi {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.d-ai-jp__ru {
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* ---------- Прогноз повторений FSRS (7 дней) ---------- */
+.d-fsrs-forecast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+.d-fsrs-forecast__lbl {
+  font: 500 11px/1.2 var(--mono);
+  color: var(--text-muted);
+}
+.d-fsrs-forecast__bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(34px, 1fr));
+  gap: 4px;
+  flex: 1 1 240px;
+}
+.d-fsrs-forecast__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 2px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  font-size: 11px;
+}
+.d-fsrs-forecast__cell.is-today {
+  border-color: var(--border-strong);
+}
+.d-fsrs-forecast__cell strong {
+  font-size: 12px;
+  color: var(--text);
+}
+.d-fsrs-forecast__cell span {
+  font-size: 9.5px;
+  color: var(--text-faint);
+}
+
+/* ---------- Пакет документов CoE и визы ---------- */
+.d-doc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.d-doc-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.d-doc-item.is-in_progress {
+  border-left-color: var(--accent);
+}
+.d-doc-item.is-ready,
+.d-doc-item.is-submitted {
+  border-left-color: var(--positive);
+}
+.d-doc-item__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.d-doc-item__head {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.d-doc-item__title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.35;
+}
+.d-doc-item.is-complete .d-doc-item__title {
+  color: var(--text-muted);
+}
+.d-doc-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.d-doc-worldb {
+  font: 600 10px/1 var(--mono);
+  text-transform: uppercase;
+  color: var(--warning);
+  padding: 2px 5px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: 4px;
+}
+.d-doc-item__acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.d-doc-status {
+  width: auto;
+  min-width: 112px;
+  font-size: 12px;
+}
+.d-doc-status.is-ready,
+.d-doc-status.is-submitted {
+  border-color: color-mix(in srgb, var(--positive) 50%, var(--border));
+  color: var(--positive);
+}
+.d-doc-status.is-in_progress {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent);
+}
+.d-doc-item__note {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  padding-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+.d-tag.is-warn {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+}
+.d-gap-8 {
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .d-cf__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .d-cf__grid {
+    grid-template-columns: 1fr;
+  }
+  .d-doc-item__top {
+    flex-direction: column;
+  }
+  .d-doc-item__acts {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+

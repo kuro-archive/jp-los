@@ -40,9 +40,16 @@ export function computePlanStageLocks(
   projectId: string,
   stages: readonly ProjectStage[],
   data: Pick<UiData, 'debts' | 'unlockedStages' | 'milestones'>,
+  liveDebtMinor?: number,
 ): Readonly<Record<string, StageLockStatus>> {
   const result: Record<string, StageLockStatus> = {};
-  const debtLeft = remainingDebtRub(data.debts);
+  const scheduleDebtRub = remainingDebtRub(data.debts);
+  const liveDebtRub =
+    liveDebtMinor !== undefined && Number.isFinite(liveDebtMinor)
+      ? Math.max(0, Math.round(liveDebtMinor / 100))
+      : 0;
+  const debtLeft =
+    liveDebtMinor !== undefined ? Math.max(scheduleDebtRub, liveDebtRub) : scheduleDebtRub;
   const debtPaidCnt = data.debts.filter((d) => d.paid).length;
   const debtTotalCnt = Math.max(1, data.debts.length);
   const debtZero = debtLeft <= 0;

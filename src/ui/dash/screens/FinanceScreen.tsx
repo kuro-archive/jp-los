@@ -9,13 +9,16 @@ import {
   type Movement,
 } from '../../../domain/types';
 import { getState } from '../../../store/live';
+import { fetchLiveJpyRubRate } from '../aiClient';
 import { CardTitle } from '../CardTitle';
+import { computeCashflowRunway, reconcileDebtVsSchedule } from '../cashflow';
 import { FinanceTrajectoryChart } from '../charts';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { DateField } from '../DateField';
 import type { DebtItem, UiApi } from '../data';
 import { formatShort } from '../dates';
 import { useSyncToday } from '../hooks';
+import { buildIcsCalendar, downloadIcsFile } from '../icsExport';
 import { IconEdit } from '../icons';
 import type { CaptureCategory, Ymd } from '../model';
 import { signedMovement, titleOfMovement, type MoneyLive } from '../money';
@@ -72,6 +75,8 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
   const [rateVal, setRateVal] = useState(() =>
     (balance.jpyRateMicro / 1_000_000).toFixed(4).replace(/0+$/, '').replace(/\.$/, ''),
   );
+  const [fxLoading, setFxLoading] = useState(false);
+  const [fxSourceNote, setFxSourceNote] = useState<string | null>(null);
   const [limitOpen, setLimitOpen] = useState(false);
   const [limitVal, setLimitVal] = useState(() => String(Math.round(balance.limitMinor / 100)));
 
@@ -264,6 +269,31 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
         patchSim(set, { fxRate: parsedFx });
       }
       setRateOpen(false);
+    }
+  };
+
+  const handleAutoFetchFx = async (): Promise<void> => {
+    if (fxLoading) return;
+    setFxLoading(true);
+    try {
+      const res = await fetchLiveJpyRubRate();
+      if (!res.ok) {
+        onNotify(res.error);
+        return;
+      }
+      const rateStr = res.data.rubPerJpy.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+      const saveRes = await money.setJpyRate(rateStr, today);
+      if (saveRes.ok) {
+        patchSim(set, { fxRate: res.data.rubPerJpy });
+        setRateVal(rateStr);
+        setFxSourceNote(`${res.data.source} · ${res.data.asOf}`);
+        onNotify(`Курс обновлён (${res.data.source}): ${rateStr.replace('.', ',')} ₽/¥`);
+        setRateOpen(false);
+      } else {
+        onNotify(saveRes.message);
+      }
+    } finally {
+      setFxLoading(false);
     }
   };
 
@@ -514,6 +544,65 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
     [allMovements, logFilter, logQuery],
   );
 
+  // Прогноз кассового разрыва на 30 и 60 дней + сверка счёта долга с графиком
+  const dailyBurnForCashflow =
+    burn.burnPerDayMinor > 0 ? burn.burnPerDayMinor : Math.round(balance.limitMinor / 30);
+
+  const runway30 = useMemo(
+    () =>
+      computeCashflowRunway({
+        today,
+        cardMinor: balance.cardMinor,
+        avgShiftMinor,
+        dailyBurnMinor: dailyBurnForCashflow,
+        npdReserveMinor,
+        debts: data.debts,
+        horizonDays: 30,
+      }),
+    [today, balance.cardMinor, avgShiftMinor, dailyBurnForCashflow, npdReserveMinor, data.debts],
+  );
+
+  const runway60 = useMemo(
+    () =>
+      computeCashflowRunway({
+        today,
+        cardMinor: balance.cardMinor,
+        avgShiftMinor,
+        dailyBurnMinor: dailyBurnForCashflow,
+        npdReserveMinor,
+        debts: data.debts,
+        horizonDays: 60,
+      }),
+    [today, balance.cardMinor, avgShiftMinor, dailyBurnForCashflow, npdReserveMinor, data.debts],
+  );
+
+  const debtReconciliation = useMemo(() => {
+    if (!money.state) return null;
+    const rawAccDebt = accountBalances(money.state).get('acc_debt') ?? 0;
+    const liveDebtMinor = rawAccDebt < 0 ? Math.abs(rawAccDebt) : 0;
+    return reconcileDebtVsSchedule(liveDebtMinor, data.debts);
+  }, [money.state, data.debts]);
+
+  const exportDebtsIcs = (): void => {
+    const unpaid = sortedDebts.filter((d) => !d.paid);
+    if (unpaid.length === 0) {
+      onNotify('Все платежи по графику уже оплачены ✓');
+      return;
+    }
+    const ics = buildIcsCalendar(
+      unpaid.map((d) => ({
+        uid: `debt-${d.id}`,
+        title: `Т-Банк: ${d.title} (${formatMoney(d.amtMinor, 'RUB')})`,
+        startDate: d.due,
+        description: `Обязательный платёж по графику JP28: ${formatMoney(d.amtMinor, 'RUB')}. ${d.deadlineLabel}.`,
+        alarmDaysBefore: [5, 1],
+      })),
+      'JP28 · График долгов Т-Банк',
+    );
+    downloadIcsFile(`jp28-debts-${today}.ics`, ics);
+    onNotify(`Экспортировано платежей в календарь: ${unpaid.length}`);
+  };
+
   return (
     <div class="d-stack">
       {/* Верхняя сводка: 4 KPI-карточки */}
@@ -671,11 +760,77 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
           <button type="submit" class="d-btn d-btn--sm d-btn--primary">
             Сохранить курс
           </button>
+          <button
+            type="button"
+            class="d-btn d-btn--sm"
+            disabled={fxLoading}
+            onClick={() => void handleAutoFetchFx()}
+            title="Загрузить актуальный курс JPY/RUB с сервера (ЦБ РФ / ExchangeRate)"
+          >
+            {fxLoading ? 'Загружаю…' : 'Автокурс ЦБ'}
+          </button>
           <button type="button" class="d-btn d-btn--sm" onClick={() => setRateOpen(false)}>
             Отмена
           </button>
+          {fxSourceNote ? <span class="d-muted-sm d-num">{fxSourceNote}</span> : null}
         </form>
       ) : null}
+
+      {/* Радар кассового разрыва 30 / 60 дней */}
+      <section class="d-card d-cf" aria-label="Радар кассового разрыва">
+        <div class="d-cf__head">
+          <CardTitle
+            mark="流"
+            text="Кассовый радар (30 / 60 дней)"
+            aside={
+              fxSourceNote
+                ? `Курс ${rateHuman} ₽/¥ (${fxSourceNote})`
+                : `Темп ~${formatMoney(dailyBurnForCashflow, 'RUB')}/день`
+            }
+            extra="d-mb-0"
+          />
+          <button
+            type="button"
+            class="d-btn d-btn--sm"
+            disabled={fxLoading}
+            onClick={() => void handleAutoFetchFx()}
+            title="Обновить курс JPY/RUB автоматически"
+          >
+            {fxLoading ? 'Обновляю курс…' : '↻ Курс JPY'}
+          </button>
+        </div>
+
+        <div class="d-cf__grid">
+          {[runway30, runway60].map((rw) => {
+            const hasGap = rw.shortfallMinor > 0;
+            return (
+              <div key={rw.horizonDays} class={`d-cf__box ${hasGap ? 'is-gap' : 'is-safe'}`}>
+                <div class="d-cf__top">
+                  <span class="d-cf__horizon">Горизонт {rw.horizonDays} дн.</span>
+                  <span class={`d-cf__status d-num ${hasGap ? 'is-neg' : 'is-pos'}`}>
+                    {hasGap && rw.firstGapDay
+                      ? `Разрыв к ${formatShort(rw.firstGapDay)} (−${formatMoney(rw.shortfallMinor, 'RUB')})`
+                      : `Мин. остаток +${formatMoney(rw.minBalanceMinor, 'RUB')}`}
+                  </span>
+                </div>
+                <div class="d-cf__meta d-num">
+                  <span>
+                    Долги ({rw.scheduledDebtsCount}): {formatMoney(rw.scheduledDebtsMinor, 'RUB')}
+                  </span>
+                  <span>·</span>
+                  <span>Быт: ~{formatMoney(rw.projectedLivingMinor, 'RUB')}</span>
+                  {hasGap ? (
+                    <>
+                      <span>·</span>
+                      <strong class="is-neg">Нужно ≈ {rw.shiftsNeeded} см.</strong>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Полноширинный график траектории CoE ¥2M и погашения долга */}
       <FinanceTrajectoryChart
@@ -1172,14 +1327,43 @@ export function FinanceScreen({ today, nowMs, money, ui, onNotify }: FinanceScre
         {/* Правая колонка: график долгов, карантин 72ч, симулятор */}
         <div class="d-stack">
           <section class="d-card">
-            <CardTitle
-              mark="債"
-              text="График долгов Т-Банк"
-              aside={`${paidDebtsCount}/${sortedDebts.length} закрыто`}
-            />
+            <div class="d-row-between d-mb-8">
+              <CardTitle
+                mark="債"
+                text="График долгов Т-Банк"
+                aside={`${paidDebtsCount}/${sortedDebts.length} закрыто`}
+                extra="d-mb-0"
+              />
+              <button
+                type="button"
+                class="d-btn d-btn--sm"
+                onClick={exportDebtsIcs}
+                title="Скачать .ics файл с напоминаниями за 5 и 1 день до каждого платежа"
+              >
+                В календарь (.ics)
+              </button>
+            </div>
             <div class="d-thin-bar d-mb-10" aria-hidden="true">
               <span class="d-thin-bar__fill is-done" style={{ width: `${debtsPct}%` }} />
             </div>
+            {debtReconciliation?.hasDrift ? (
+              <div class="d-cf__drift d-mb-10">
+                <span class="d-num">
+                  Расхождение счёта долга ({formatMoney(debtReconciliation.liveDebtMinor, 'RUB')}) с графиком (
+                  {formatMoney(debtReconciliation.scheduleUnpaidMinor, 'RUB')})
+                </span>
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm"
+                  onClick={() => {
+                    const targetRub = String(Math.round(debtReconciliation.scheduleUnpaidMinor / 100));
+                    void money.reconcile('acc_debt', targetRub, today).then((r) => onNotify(r.message));
+                  }}
+                >
+                  Синхронизировать счёт
+                </button>
+              </div>
+            ) : null}
             {money.connected && balance.debtMinor <= 0 && m2Open ? (
               <div class="d-mb-8">
                 <button

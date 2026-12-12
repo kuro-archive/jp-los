@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { CardTitle } from './CardTitle';
 import { pickCard, type Card, type DeckId } from './data';
+import { previewFsrsIntervals, type FsrsGrade } from './fsrs';
 import { IconSpeaker } from './icons';
 import type { Ymd } from './model';
 import { speakJapanese } from './ops';
@@ -27,6 +28,7 @@ export interface FlashProps {
   readonly dailyGoal?: number;
   readonly cards: readonly Card[];
   readonly onAnswer: (id: string, known: boolean) => void;
+  readonly onGrade?: (id: string, grade: FsrsGrade) => void;
   readonly onOpenDeck: (deck: DeckId) => void;
 }
 
@@ -36,6 +38,7 @@ export function Flash({
   dailyGoal = 10,
   cards,
   onAnswer,
+  onGrade,
   onOpenDeck,
 }: FlashProps) {
   const [deck, setDeck] = useState<DeckId>('jp');
@@ -44,6 +47,11 @@ export function Flash({
   const deckCards = cards.filter((c) => c.deck === deck);
   const card = pickCard(deckCards, today);
   const known = deckCards.filter((c) => c.known).length;
+
+  const fsrsPreviews = useMemo(
+    () => (card && today && onGrade ? previewFsrsIntervals(card, today) : null),
+    [card, today, onGrade],
+  );
 
   // Карточка сменилась не из-за ответа (синк/удаление) — открываем её лицом, а не ответом.
   useEffect(() => { setFlipped(false); }, [card?.id]);
@@ -54,33 +62,44 @@ export function Flash({
     setFlipped(false);
   };
 
-  // Горячие клавиши на десктопе: Space — перевернуть, 1 — повтор, 2 — знаю
+  const grade = (g: FsrsGrade): void => {
+    if (card === null) return;
+    if (onGrade) {
+      onGrade(card.id, g);
+    } else {
+      onAnswer(card.id, g !== 'again');
+    }
+    setFlipped(false);
+  };
+
+  // Горячие клавиши на десктопе: Space — перевернуть, 1..4 — FSRS (или 1/2 в простом режиме)
   useEffect(() => {
     if (card === null) return undefined;
     const onKey = (e: KeyboardEvent): void => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
       if (document.querySelector('[role="dialog"]') !== null) return;
-      // Пробел на любом сфокусированном контроле (кнопка, ссылка, summary…) работает штатно:
-      // переворачиваем карточку, только если фокус на странице в целом.
       if (e.code === 'Space') {
         const target = e.target;
         const onPage = target === null || target === document.body || target === document.documentElement;
         if (!onPage) return;
-      }
-      if (e.code === 'Space') {
         e.preventDefault();
         setFlipped((v) => !v);
-      } else if (flipped && e.key === '1') {
-        e.preventDefault();
-        answer(false);
-      } else if (flipped && e.key === '2') {
-        e.preventDefault();
-        answer(true);
+        return;
+      }
+      if (!flipped) return;
+      if (onGrade) {
+        if (e.key === '1') { e.preventDefault(); grade('again'); }
+        else if (e.key === '2') { e.preventDefault(); grade('hard'); }
+        else if (e.key === '3') { e.preventDefault(); grade('good'); }
+        else if (e.key === '4') { e.preventDefault(); grade('easy'); }
+      } else {
+        if (e.key === '1') { e.preventDefault(); answer(false); }
+        else if (e.key === '2') { e.preventDefault(); answer(true); }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [card, flipped]);
+  }, [card, flipped, onGrade]);
 
   return (
     <section class="d-card d-flash d-tier-list" aria-label="30 секунд">
@@ -157,19 +176,36 @@ export function Flash({
             </button>
           </div>
           {flipped ? (
-            <div class="d-flash__answers">
-              <button type="button" class="d-btn" onClick={() => answer(false)} title="Клавиша 1">
-                Повтор <kbd class="d-kbd-inline">1</kbd>
-              </button>
-              <button
-                type="button"
-                class="d-btn d-btn--plus"
-                onClick={() => answer(true)}
-                title="Клавиша 2"
-              >
-                Знаю <kbd class="d-kbd-inline">2</kbd>
-              </button>
-            </div>
+            fsrsPreviews ? (
+              <div class="d-fsrs-bar d-fsrs-bar--compact">
+                {fsrsPreviews.map((p) => (
+                  <button
+                    key={p.grade}
+                    type="button"
+                    class={`d-btn d-fsrs-btn is-${p.grade}`}
+                    onClick={() => grade(p.grade)}
+                    title={`Клавиша ${p.keyHint} · ${p.intervalLabel}`}
+                  >
+                    <span class="d-fsrs-btn__lbl">{p.label}</span>
+                    <span class="d-fsrs-btn__int d-num">{p.intervalLabel}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div class="d-flash__answers">
+                <button type="button" class="d-btn" onClick={() => answer(false)} title="Клавиша 1">
+                  Повтор <kbd class="d-kbd-inline">1</kbd>
+                </button>
+                <button
+                  type="button"
+                  class="d-btn d-btn--plus"
+                  onClick={() => answer(true)}
+                  title="Клавиша 2"
+                >
+                  Знаю <kbd class="d-kbd-inline">2</kbd>
+                </button>
+              </div>
+            )
           ) : (
             <p class="d-flash__tip">Нажмите или Space · ответ</p>
           )}

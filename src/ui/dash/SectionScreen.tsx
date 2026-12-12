@@ -211,7 +211,14 @@ export function SectionScreen({
           onGoHomeTimer={() => onNavigate('')}
         />
       ) : null}
-      {id === 'projects' ? <ProjectsScreen today={today} ui={ui} onNotify={onNotify} /> : null}
+      {id === 'projects' ? (
+        <ProjectsScreen
+          today={today}
+          ui={ui}
+          liveDebtMinor={money.connected ? balance.debtMinor : undefined}
+          onNotify={onNotify}
+        />
+      ) : null}
       {id === 'study' ? <StudyScreen today={today} ui={ui} onNotify={onNotify} /> : null}
       {id === 'archive' ? (
         <ArchiveScreen today={today} ui={ui} money={money} onNotify={onNotify} />

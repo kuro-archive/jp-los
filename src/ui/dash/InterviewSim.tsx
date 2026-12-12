@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { CAREER_WHY_10, type CareerWhyItem } from '../../data/career';
 import {
   codeReviewCases,
   FLASHCARD_BLOCKS,
   type CodeReviewCase,
 } from '../../data/dotnet';
+import { DotnetAiCoach } from './AiCoachPanel';
 import { CardTitle } from './CardTitle';
 import { CSharpCodeView, renderRichCodeText } from './csharp';
 import type { Card, UiApi } from './data';
+import { isLeechCard } from './fsrs';
 import type { Ymd } from './model';
 import {
   addTechGapsBatch,
@@ -20,6 +22,11 @@ export type InterviewStep =
   | { readonly kind: 'why'; readonly item: CareerWhyItem }
   | { readonly kind: 'card'; readonly card: Card }
   | { readonly kind: 'cr'; readonly cr: CodeReviewCase };
+
+export interface InterviewSessionOptions {
+  readonly focusWeakOnly?: boolean;
+  readonly gapCardIds?: ReadonlySet<string>;
+}
 
 const SESSION_SECONDS = 15 * 60;
 
@@ -37,6 +44,7 @@ function pickRandom<T>(arr: readonly T[], count: number, rand = Math.random): re
 /**
  * Собирает мини-прогон техсобеса (15 минут) прямо из существующих баз:
  * 1 вопрос «Три почему» + 3 слабые/случайные карты колоды .NET + 1 кейс Live Code Review.
+ * В режиме focusWeakOnly приоритезирует «хрупкие» FSRS-карты и карточки из открытых техпробелов.
  */
 export function buildInterviewSession(
   netCards: readonly Card[],
@@ -45,6 +53,7 @@ export function buildInterviewSession(
   doneWhyIds: readonly string[],
   doneCrIds: readonly string[],
   rand = Math.random,
+  options?: InterviewSessionOptions,
 ): readonly InterviewStep[] {
   const steps: InterviewStep[] = [];
 
@@ -55,9 +64,26 @@ export function buildInterviewSession(
     steps.push({ kind: 'why', item: chosenWhy });
   }
 
-  const weakCards = netCards.filter((c) => !c.known);
-  const weakSorted = [...weakCards].sort((a, b) => a.seen - b.seen);
-  const cardPool = weakSorted.length >= 3 ? weakSorted.slice(0, Math.max(9, weakSorted.length)) : netCards;
+  let cardPool: readonly Card[];
+  if (options?.focusWeakOnly) {
+    const gapIds = options.gapCardIds;
+    const priority = netCards.filter(
+      (c) => (gapIds?.has(c.id) ?? false) || isLeechCard(c),
+    );
+    const fallbackWeak = netCards.filter((c) => !c.known && !priority.includes(c));
+    cardPool =
+      priority.length >= 3
+        ? priority
+        : [...priority, ...fallbackWeak].length >= 3
+          ? [...priority, ...fallbackWeak]
+          : netCards;
+  } else {
+    const weakCards = netCards.filter((c) => !c.known);
+    const weakSorted = [...weakCards].sort((a, b) => a.seen - b.seen);
+    cardPool =
+      weakSorted.length >= 3 ? weakSorted.slice(0, Math.max(9, weakSorted.length)) : netCards;
+  }
+
   const chosenCards = pickRandom(cardPool, 3, rand);
   for (const card of chosenCards) {
     steps.push({ kind: 'card', card });
@@ -97,6 +123,7 @@ interface SimRunState {
   readonly steps: readonly InterviewStep[];
   readonly idx: number;
   readonly revealed: boolean;
+  readonly userAnswer: string;
   readonly passed: number;
   readonly missedDeck: readonly string[];
   readonly missedOther: readonly string[];
@@ -109,6 +136,16 @@ interface SimRunState {
 export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProps) {
   const { data, set } = ui;
   const [run, setRun] = useState<SimRunState | null>(null);
+  const [focusWeakOnly, setFocusWeakOnly] = useState(false);
+
+  const weakCount = useMemo(() => {
+    const gapIds = new Set(
+      data.techGaps
+        .filter((g) => !g.done && g.linkedCardId)
+        .map((g) => g.linkedCardId!),
+    );
+    return netCards.filter((c) => gapIds.has(c.id) || isLeechCard(c)).length;
+  }, [netCards, data.techGaps]);
 
   useEffect(() => {
     if (run === null || !run.running || run.finished || run.endsAt === null) return undefined;
@@ -127,13 +164,20 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
     return () => window.clearInterval(id);
   }, [run?.running, run?.finished, run?.endsAt]);
 
-  const startNewRun = (): void => {
+  const startNewRun = (weakMode = focusWeakOnly): void => {
+    const gapCardIds = new Set(
+      data.techGaps
+        .filter((g) => !g.done && g.linkedCardId)
+        .map((g) => g.linkedCardId!),
+    );
     const steps = buildInterviewSession(
       netCards,
       codeReviewCases,
       CAREER_WHY_10,
       data.career.whyDone,
       data.codeReviewDone,
+      Math.random,
+      weakMode ? { focusWeakOnly: true, gapCardIds } : undefined,
     );
     if (steps.length === 0) {
       onNotify('Недостаточно материалов для симулятора');
@@ -143,6 +187,7 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
       steps,
       idx: 0,
       revealed: false,
+      userAnswer: '',
       passed: 0,
       missedDeck: [],
       missedOther: [],
@@ -187,6 +232,7 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
       ...run,
       idx: isLast ? run.idx : run.idx + 1,
       revealed: false,
+      userAnswer: '',
       passed: nextPassed,
       missedDeck: nextMissedDeck,
       missedOther: nextMissedOther,
@@ -205,11 +251,33 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
           aside="1 «Три почему» · 3 карты · 1 Code Review"
         />
         <p class="d-muted-sm d-mb-12">
-          Короткий боевой прогон из твоих текущих баз: один вопрос на защиту легенды («Три почему»), три слабые или случайные инженерные карты и один кейс Live Code Review под таймер. Промахи автоматически улетают в «Техпробелы», а уверенные ответы засчитываются в вердикт Go / No-Go.
+          Короткий боевой прогон из твоих текущих баз: один вопрос на защиту легенды («Три почему»), три слабые или хрупкие инженерные карты и один кейс Live Code Review под таймер. Промахи автоматически улетают в «Техпробелы», а при желании можно подключить AI-тимлида для оценки ответа.
         </p>
-        <button type="button" class="d-btn d-btn--accent" onClick={startNewRun}>
-          Запустить прогон (15:00)
-        </button>
+        <div class="d-row-between d-wrap d-gap-8">
+          <div class="d-seg d-seg--sm" role="group" aria-label="Режим подбора вопросов">
+            <button
+              type="button"
+              class={!focusWeakOnly ? 'is-on' : ''}
+              onClick={() => setFocusWeakOnly(false)}
+            >
+              Стандарт
+            </button>
+            <button
+              type="button"
+              class={focusWeakOnly ? 'is-on' : ''}
+              onClick={() => setFocusWeakOnly(true)}
+            >
+              Хрупкие и пробелы ({weakCount})
+            </button>
+          </div>
+          <button
+            type="button"
+            class="d-btn d-btn--accent"
+            onClick={() => startNewRun(focusWeakOnly)}
+          >
+            Запустить прогон (15:00)
+          </button>
+        </div>
       </section>
     );
   }
@@ -262,7 +330,7 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
               {run.running ? 'Пауза' : 'Продолжить'}
             </button>
           ) : null}
-          <button type="button" class="d-btn d-btn--sm" onClick={startNewRun}>
+          <button type="button" class="d-btn d-btn--sm" onClick={() => startNewRun(focusWeakOnly)}>
             Новый прогон
           </button>
         </div>
@@ -312,6 +380,9 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
                 {current.card.block !== undefined ? (
                   <span class="d-tag">{FLASHCARD_BLOCKS[current.card.block]}</span>
                 ) : null}
+                {isLeechCard(current.card) ? (
+                  <span class="d-tag is-warn">хрупкая</span>
+                ) : null}
               </div>
               <p class="d-sim-step__q">{current.card.front}</p>
               {run.revealed ? (
@@ -336,6 +407,53 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
               ) : null}
             </>
           )}
+
+          <label class="d-field d-mt-12 d-mb-0">
+            <span class="d-field__label">
+              Твой тезисный ответ (для самопроверки или AI-тимлида)
+            </span>
+            <textarea
+              class="d-textarea"
+              rows={3}
+              placeholder="Набросай 2–4 ключевых тезиса так, как отвечал бы тимлиду вслух…"
+              value={run.userAnswer}
+              onInput={(e) => {
+                const v = e.currentTarget.value;
+                setRun((prev) => (prev ? { ...prev, userAnswer: v } : prev));
+              }}
+            />
+          </label>
+
+          <DotnetAiCoach
+            mode={current.kind}
+            topic={
+              current.kind === 'why'
+                ? current.item.tag
+                : current.kind === 'cr'
+                  ? current.cr.title
+                  : FLASHCARD_BLOCKS[current.card.block ?? 1]
+            }
+            prompt={
+              current.kind === 'why'
+                ? current.item.q
+                : current.kind === 'cr'
+                  ? current.cr.code
+                  : current.card.front
+            }
+            reference={
+              current.kind === 'why'
+                ? current.item.a
+                : current.kind === 'cr'
+                  ? current.cr.bugs.join('\n')
+                  : current.card.back
+            }
+            userAnswer={run.userAnswer}
+            compact
+            onAddGap={(g) => {
+              addTechGapsBatch(set, [g], false);
+              onNotify('Пробел добавлен в «Техпробелы»');
+            }}
+          />
 
           <div class="d-sim-step__actions d-mt-12">
             {!run.revealed ? (
@@ -370,3 +488,4 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
     </section>
   );
 }
+

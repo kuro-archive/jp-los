@@ -15,6 +15,7 @@ import {
   FLASHCARD_BLOCKS,
   type FlashcardBlockId,
 } from '../../../data/dotnet';
+import { DotnetAiCoach } from '../AiCoachPanel';
 import { CardTitle } from '../CardTitle';
 import { dotnetBlockGuides } from '../../../data/dotnet-guides';
 import { BookReader } from '../BookReader';
@@ -24,6 +25,13 @@ import { CSharpCodeView, renderRichCodeText } from '../csharp';
 import { InterviewSim } from '../InterviewSim';
 import { pickCard, type Card, type CrmStage, type UiApi } from '../data';
 import { daysBetween, formatShort } from '../dates';
+import {
+  computeReviewForecast7d,
+  isLeechCard,
+  previewFsrsIntervals,
+  resolveFsrsState,
+  type FsrsGrade,
+} from '../fsrs';
 import {
   consumePendingSearchTarget,
   subscribeSearchTarget,
@@ -36,6 +44,7 @@ import {
   addTechGap,
   addTechGapsBatch,
   answerCard,
+  gradeCardSrs,
   importNetCards,
   patchCareer,
   patchLegend,
@@ -96,6 +105,7 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
   const [tab, setTabRaw] = useState<DotnetTab>('deck');
   const [focusCard, setFocusCard] = useState<{ readonly query: string; readonly nonce: number } | null>(null);
   const [focusCrId, setFocusCrId] = useState<string | null>(null);
+  const [focusLeechesNonce, setFocusLeechesNonce] = useState<number>(0);
   // Ручное переключение вкладок сбрасывает «прилипший» фокус из глобального поиска.
   const setTab = (next: DotnetTab): void => {
     setFocusCard(null);
@@ -106,12 +116,19 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
   useEffect(() => {
     const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
       if (!t || t.section !== 'dotnet') return;
+      if (t.subtab === 'crm' || t.subtab === 'sim' || t.subtab === 'cr' || t.subtab === 'deck' || t.subtab === 'hq') {
+        setTabRaw(t.subtab);
+      }
       if (t.kind === 'code_review') {
         setTabRaw('cr');
-        setFocusCrId(t.id);
+        if (t.id && t.id !== 'cr') setFocusCrId(t.id);
       } else if (t.kind === 'net_card') {
         setTabRaw('deck');
-        setFocusCard({ query: t.queryText ?? '', nonce: Date.now() });
+        if (t.id === 'leeches') {
+          setFocusLeechesNonce(Date.now());
+        } else if (t.queryText) {
+          setFocusCard({ query: t.queryText, nonce: Date.now() });
+        }
       }
     };
     applyTarget(consumePendingSearchTarget('dotnet'));
@@ -195,7 +212,13 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
 
       <div key={tab} class="d-view-enter">
         {tab === 'deck' ? (
-          <DeckTab today={today} ui={ui} onNotify={onNotify} focus={focusCard} />
+          <DeckTab
+            today={today}
+            ui={ui}
+            onNotify={onNotify}
+            focus={focusCard}
+            focusLeechesNonce={focusLeechesNonce}
+          />
         ) : null}
         {tab === 'cr' ? (
           <CodeReviewTab today={today} ui={ui} onNotify={onNotify} focusCaseId={focusCrId} />
@@ -233,17 +256,22 @@ function DeckTab({
   ui,
   onNotify,
   focus,
+  focusLeechesNonce = 0,
 }: {
   readonly today: Ymd;
   readonly ui: UiApi;
   readonly onNotify: (msg: string) => void;
   readonly focus?: { readonly query: string; readonly nonce: number } | null;
+  readonly focusLeechesNonce?: number;
 }) {
   const { data, set } = ui;
   const [blockFilter, setBlockFilter] = useState<FlashcardBlockId | 'all'>('all');
+  const [leechesOnly, setLeechesOnly] = useState(false);
   const [deckPane, setDeckPane] = useState<'cards' | 'guide' | 'practice'>('cards');
   const [search, setSearch] = useState(focus?.query ?? '');
   const [flipped, setFlipped] = useState(false);
+  const [draftAnswer, setDraftAnswer] = useState('');
+  const [showCardAi, setShowCardAi] = useState(false);
   const [newBlock, setNewBlock] = useState<FlashcardBlockId>(1);
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
@@ -253,11 +281,21 @@ function DeckTab({
   useEffect(() => {
     if (focus && focus.query.trim() !== '') {
       setBlockFilter('all');
+      setLeechesOnly(false);
       setDeckPane('cards');
       setSearch(focus.query);
       setFlipped(false);
     }
   }, [focus?.nonce]);
+
+  useEffect(() => {
+    if (focusLeechesNonce > 0) {
+      setBlockFilter('all');
+      setLeechesOnly(true);
+      setDeckPane('cards');
+      setFlipped(false);
+    }
+  }, [focusLeechesNonce]);
 
   // Защита от спойлеров в правой колонке: свёрнуто по умолчанию + скрытие ответов
   const [listExpanded, setListExpanded] = useState(false);
@@ -277,23 +315,38 @@ function DeckTab({
   }, [blitz]);
 
   const allNet = useMemo(() => data.cards.filter((c) => c.deck === 'net'), [data.cards]);
+  const leechCount = useMemo(() => allNet.filter((c) => isLeechCard(c)).length, [allNet]);
+  const forecast7d = useMemo(() => computeReviewForecast7d(allNet, today), [allNet, today]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allNet.filter((c) => {
+      if (leechesOnly && !isLeechCard(c)) return false;
       if (blockFilter !== 'all' && (c.block ?? 1) !== blockFilter) return false;
       if (q !== '' && !c.front.toLowerCase().includes(q) && !c.back.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [allNet, blockFilter, search]);
+  }, [allNet, blockFilter, leechesOnly, search]);
 
   const activeCard = useMemo(() => pickCard(filtered, today), [filtered, today]);
+  const activeIntervals = useMemo(
+    () => (activeCard ? previewFsrsIntervals(activeCard, today) : null),
+    [activeCard, today],
+  );
+  const activeFsrs = useMemo(
+    () => (activeCard ? resolveFsrsState(activeCard, today) : null),
+    [activeCard, today],
+  );
   const knownFiltered = filtered.filter((c) => c.known).length;
   const blitzPoolSize = Math.min(10, (filtered.length >= 4 ? filtered : allNet).length);
 
   // Если карточка сменилась не из-за ответа (поиск, удаление, синхронизация) — показываем вопрос, а не ответ.
-  useEffect(() => { setFlipped(false); }, [activeCard?.id]);
+  useEffect(() => {
+    setFlipped(false);
+    setDraftAnswer('');
+  }, [activeCard?.id]);
 
   const startBlitz = (): void => {
     const pool = [...(filtered.length >= 4 ? filtered : allNet)];
@@ -357,10 +410,11 @@ function DeckTab({
     );
   };
 
-  const handleAnswer = (known: boolean): void => {
+  const handleGradeFsrs = (grade: FsrsGrade): void => {
     if (!activeCard) return;
-    answerCard(set, activeCard.id, known, today, data.habitItems);
+    gradeCardSrs(set, activeCard.id, grade, today, data.habitItems);
     setFlipped(false);
+    setDraftAnswer('');
   };
 
   const handleAdd = (e: Event): void => {
@@ -408,13 +462,25 @@ function DeckTab({
       <div class="d-strip d-strip--wrap-desktop" role="group" aria-label="Блоки карточек .NET">
         <button
           type="button"
-          class={blockFilter === 'all' ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+          class={blockFilter === 'all' && !leechesOnly ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
           onClick={() => {
             setBlockFilter('all');
+            setLeechesOnly(false);
             setFlipped(false);
           }}
         >
           Все блоки ({allNet.length})
+        </button>
+        <button
+          type="button"
+          class={leechesOnly ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+          title="Карточки с частыми ошибками (FSRS lapses ≥ 2 или сложность ≥ 7.8)"
+          onClick={() => {
+            setLeechesOnly((v) => !v);
+            setFlipped(false);
+          }}
+        >
+          Хрупкие ({leechCount})
         </button>
         {BLOCK_IDS.map((b) => {
           const bCards = allNet.filter((c) => (c.block ?? 1) === b);
@@ -586,9 +652,23 @@ function DeckTab({
               )
             ) : activeCard === null ? (
               <div class="d-empty-state">
-                <p class="d-empty">{search.trim() ? `По запросу «${search.trim()}» карточек нет.` : 'В выбранном блоке пока нет карточек.'}</p>
-                {search.trim() || blockFilter !== 'all' ? (
-                  <button type="button" class="d-btn d-btn--sm d-mt-10" onClick={() => { setSearch(''); setBlockFilter('all'); }}>
+                <p class="d-empty">
+                  {leechesOnly
+                    ? 'Хрупких карточек нет — проблемные темы закрыты.'
+                    : search.trim()
+                      ? `По запросу «${search.trim()}» карточек нет.`
+                      : 'В выбранном блоке пока нет карточек.'}
+                </p>
+                {search.trim() || blockFilter !== 'all' || leechesOnly ? (
+                  <button
+                    type="button"
+                    class="d-btn d-btn--sm d-mt-10"
+                    onClick={() => {
+                      setSearch('');
+                      setBlockFilter('all');
+                      setLeechesOnly(false);
+                    }}
+                  >
                     Сбросить фильтры
                   </button>
                 ) : null}
@@ -602,11 +682,16 @@ function DeckTab({
                   </div>
                 ) : null}
                 <div class="d-row-between d-mb-8">
-                  <span class="d-tag">
-                    {FLASHCARD_BLOCKS[activeCard.block ?? 1]}
-                  </span>
+                  <div class="d-row-gap-6">
+                    <span class="d-tag">
+                      {FLASHCARD_BLOCKS[activeCard.block ?? 1]}
+                    </span>
+                    {isLeechCard(activeCard) ? <span class="d-tag is-warn">хрупкая</span> : null}
+                  </div>
                   <span class="d-muted-sm d-num">
-                    SRS box {activeCard.box ?? 0} · показов {activeCard.seen}
+                    {activeFsrs
+                      ? `FSRS S=${activeFsrs.stability.toFixed(1)}д · D=${activeFsrs.difficulty.toFixed(1)} · показов ${activeCard.seen}`
+                      : `SRS box ${activeCard.box ?? 0} · показов ${activeCard.seen}`}
                   </span>
                 </div>
                 <div class="d-flip-scene d-trainer-scene">
@@ -629,21 +714,75 @@ function DeckTab({
                     </span>
                   </button>
                 </div>
-                <div class="d-flash__answers">
-                  <button type="button" class="d-btn" onClick={() => handleAnswer(false)}>
-                    Повтор (в начало)
-                  </button>
+                {activeIntervals ? (
+                  <div class="d-fsrs-bar d-mt-10" role="group" aria-label="Оценка FSRS">
+                    {activeIntervals.map((btn) => (
+                      <button
+                        key={btn.grade}
+                        type="button"
+                        class={`d-btn d-btn--sm d-fsrs-btn is-${btn.grade}`}
+                        onClick={() => handleGradeFsrs(btn.grade)}
+                      >
+                        <span>{btn.label}</span>
+                        <small class="d-num">{btn.intervalLabel}</small>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div class="d-row-between d-mt-8">
+                  <span class="d-muted-sm">
+                    Оценка FSRS засчитывает привычку «Карточки .NET» и синхронизирована с Главной.
+                  </span>
                   <button
                     type="button"
-                    class="d-btn d-btn--plus"
-                    onClick={() => handleAnswer(true)}
+                    class="d-link-btn"
+                    onClick={() => setShowCardAi((v) => !v)}
                   >
-                    Знаю ✓
+                    {showCardAi ? 'Скрыть AI-проверку' : 'Проверить ответ с AI'}
                   </button>
                 </div>
-                <p class="d-empty d-mt-8">
-                  Ответ засчитывает чекбокс «Карточки .NET» в «Ритме дня» и синхронизирован с виджетом «30 секунд».
-                </p>
+
+                {showCardAi ? (
+                  <div class="d-mt-8">
+                    <textarea
+                      class="d-textarea"
+                      rows={2}
+                      placeholder="Сформулируй свой ответ на вопрос карточки для разбора AI-тимлидом…"
+                      value={draftAnswer}
+                      onInput={(e) => setDraftAnswer(e.currentTarget.value)}
+                    />
+                    <DotnetAiCoach
+                      mode="card"
+                      topic={FLASHCARD_BLOCKS[activeCard.block ?? 1]}
+                      prompt={activeCard.front}
+                      reference={activeCard.back}
+                      userAnswer={draftAnswer}
+                      compact
+                      onAddGap={(g) => {
+                        addTechGapsBatch(set, [g], false);
+                        onNotify('Пробел добавлен в «Техпробелы»');
+                      }}
+                    />
+                  </div>
+                ) : null}
+
+                {/* Прогноз нагрузки повторений FSRS на 7 дней */}
+                <div class="d-fsrs-forecast d-mt-12" aria-label="Прогноз повторений FSRS на 7 дней">
+                  <span class="d-fsrs-forecast__lbl">Прогноз повторений (7д):</span>
+                  <div class="d-fsrs-forecast__bars">
+                    {forecast7d.map((pt) => (
+                      <div
+                        key={pt.iso}
+                        class={pt.offset === 0 ? 'd-fsrs-forecast__cell is-today' : 'd-fsrs-forecast__cell'}
+                        title={`${formatShort(pt.iso)}: ${pt.count} карт`}
+                      >
+                        <strong class="d-num">{pt.count}</strong>
+                        <span class="d-num">{pt.offset === 0 ? 'сег' : pt.iso.slice(8)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </>
             )}
           </section>
@@ -1014,6 +1153,18 @@ function CodeReviewTab({
               onInput={(e) => setCodeReviewNote(set, current.id, e.currentTarget.value)}
             />
           </label>
+
+          <DotnetAiCoach
+            mode="cr"
+            topic={current.title}
+            prompt={current.code}
+            reference={current.bugs.join('\n')}
+            userAnswer={myNotes}
+            onAddGap={(g) => {
+              addTechGapsBatch(set, [g], false);
+              onNotify('Пробел добавлен в «Техпробелы»');
+            }}
+          />
 
           <div class="d-mt-12">
             <button
@@ -1568,11 +1719,11 @@ function CrmGapsTaxTab({
   const confirmGapToDeck = (e: Event): void => {
     e.preventDefault();
     if (!gapModalId || !gapCardQ.trim() || !gapCardA.trim()) return;
-    sendGapToDeck(set, gapModalId, gapCardQ, gapCardA, gapCardBlock);
+    sendGapToDeck(set, gapModalId, gapCardQ, gapCardA, gapCardBlock, today);
     setGapModalId(null);
     setGapCardQ('');
     setGapCardA('');
-    onNotify('Техпробел превращён в карточку колоды .NET');
+    onNotify('Техпробел связан с FSRS-карточкой и назначен к повторению на сегодня');
   };
 
   // Прогрессивный калькулятор НДФЛ (13% до 2.4 млн ₽/год, 15% свыше) и лимита НПД (2.4 млн ₽/год, 6% юрлицам)
@@ -1932,33 +2083,56 @@ function CrmGapsTaxTab({
           ) : null}
 
           <ul class="d-list d-mt-10">
-            {data.techGaps.map((g) => (
-              <li key={g.id} class={g.done ? 'd-task d-task--gap is-done' : 'd-task d-task--gap'}>
-                <label class="d-task__main">
-                  <input
-                    type="checkbox"
-                    class="d-checkbox"
-                    checked={g.done}
-                    onChange={() => toggleTechGap(set, g.id)}
-                  />
-                  <span class="d-task__label">{g.text}</span>
-                </label>
-                <div class="d-task__acts">
-                  {g.inDeck ? (
-                    <span class="d-badge-done">в колоде</span>
-                  ) : (
-                    <button
-                      type="button"
-                      class="d-btn d-btn--sm"
-                      onClick={() => openGapToDeck(g.id, g.text)}
-                    >
-                      → В колоду
-                    </button>
-                  )}
-                  <ConfirmDeleteBtn iconOnly ariaLabel="Удалить техпробел" onConfirm={() => removeTechGap(set, g.id)} />
-                </div>
-              </li>
-            ))}
+            {data.techGaps.map((g) => {
+              const reviews = g.successReviews ?? 0;
+              const readyToClose = !g.done && g.inDeck && reviews >= 2;
+              return (
+                <li key={g.id} class={g.done ? 'd-task d-task--gap is-done' : 'd-task d-task--gap'}>
+                  <label class="d-task__main">
+                    <input
+                      type="checkbox"
+                      class="d-checkbox"
+                      checked={g.done}
+                      onChange={() => toggleTechGap(set, g.id)}
+                    />
+                    <span class="d-task__text">
+                      <span class="d-task__label">{g.text}</span>
+                      {g.inDeck && !g.done ? (
+                        <span class="d-task__due d-num">
+                          FSRS закреплений: {reviews}/2
+                          {readyToClose ? ' · можно закрыть' : ''}
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                  <div class="d-task__acts">
+                    {readyToClose ? (
+                      <button
+                        type="button"
+                        class="d-btn d-btn--sm d-btn--plus"
+                        onClick={() => {
+                          toggleTechGap(set, g.id);
+                          onNotify('Техпробел закрыт после закрепления в FSRS ✓');
+                        }}
+                      >
+                        Закрыть ✓
+                      </button>
+                    ) : g.inDeck ? (
+                      <span class="d-badge-done">в FSRS</span>
+                    ) : (
+                      <button
+                        type="button"
+                        class="d-btn d-btn--sm"
+                        onClick={() => openGapToDeck(g.id, g.text)}
+                      >
+                        → В FSRS
+                      </button>
+                    )}
+                    <ConfirmDeleteBtn iconOnly ariaLabel="Удалить техпробел" onConfirm={() => removeTechGap(set, g.id)} />
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
 

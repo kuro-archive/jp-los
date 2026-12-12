@@ -1,4 +1,10 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import {
+  DOC_GROUPS,
+  DOC_STATUS_LABELS,
+  type DocGroupId,
+  type DocStatus,
+} from '../../../data/documents';
 import { emergencyProtocols, shortWindows } from '../../../data/plan';
 import { CardTitle } from '../CardTitle';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
@@ -9,40 +15,63 @@ import {
   subscribeSearchTarget,
 } from '../globalSearch';
 import { IconEdit, IconLock } from '../icons';
+import { buildIcsCalendar, downloadIcsFile, type IcsEventInput } from '../icsExport';
 import { computePlanStageLocks } from '../locks';
 import type { Ymd } from '../model';
 import { formatNbspMoney } from '../widgets';
 import {
+  addDocItem,
   addProject,
   addProjectStage,
   addStep,
+  removeDocItem,
   removeProject,
   removeStep,
+  setDocStatus,
   toggleArchiveProject,
   toggleMilestone,
   toggleStageOverride,
   toggleStep,
+  updateDocNote,
   updateStepGuide,
 } from '../ops';
 
-type PlanTab = 'projects' | 'milestones' | 'emergency';
+type PlanTab = 'projects' | 'milestones' | 'docs' | 'emergency';
+
+const DOC_STATUS_ORDER: readonly DocStatus[] = ['todo', 'in_progress', 'ready', 'submitted'];
 
 export interface ProjectsScreenProps {
   readonly today: Ymd;
   readonly ui: UiApi;
+  readonly liveDebtMinor?: number;
   readonly onNotify: (msg: string) => void;
 }
 
-export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
+export function ProjectsScreen({ today, ui, liveDebtMinor, onNotify }: ProjectsScreenProps) {
   const { data, set } = ui;
   const [tab, setTab] = useState<PlanTab>('projects');
   const [showArchived, setShowArchived] = useState(false);
 
+  // Документы CoE: добавление и редактирование заметки
+  const [docGroupFilter, setDocGroupFilter] = useState<DocGroupId | 'all'>('all');
+  const [editDocNoteId, setEditDocNoteId] = useState<string | null>(null);
+  const [editDocNoteText, setEditDocNoteText] = useState('');
+  const [showAddDoc, setShowAddDoc] = useState(false);
+  const [newDocGroup, setNewDocGroup] = useState<DocGroupId>('coe');
+  const [newDocTitle, setNewDocTitle] = useState('');
+  const [newDocWindow, setNewDocWindow] = useState('');
+  const [newDocValidity, setNewDocValidity] = useState('');
+  const [newDocWorldB, setNewDocWorldB] = useState(false);
+
   useEffect(() => {
     const applyTarget = (t: ReturnType<typeof consumePendingSearchTarget>): void => {
       if (!t || t.section !== 'projects') return;
-      if (t.subtab === 'milestones' || t.kind === 'milestone') {
+      if (t.subtab === 'docs' || t.kind === 'doc') {
+        setTab('docs');
+      } else if (t.subtab === 'milestones' || t.kind === 'milestone') {
         setTab('milestones');
+      } else if (t.subtab === 'emergency') {
+        setTab('emergency');
       }
     };
     applyTarget(consumePendingSearchTarget('projects'));
@@ -94,9 +123,9 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
   const planLocks = useMemo(
     () =>
       currentProject?.stages
-        ? computePlanStageLocks(currentProject.id, currentProject.stages, data)
+        ? computePlanStageLocks(currentProject.id, currentProject.stages, data, liveDebtMinor)
         : {},
-    [currentProject, data.debts, data.unlockedStages, data.milestones],
+    [currentProject, data.debts, data.unlockedStages, data.milestones, liveDebtMinor],
   );
   const currentStageLock = currentStage ? planLocks[currentStage.id] : undefined;
   const isCurrentStageLocked = Boolean(currentStageLock?.locked);
@@ -137,10 +166,101 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
   };
 
   const milestonesDone = data.milestones.filter((m) => m.done).length;
+  const docsReadyCount = useMemo(
+    () => data.docChecklist.filter((d) => d.status === 'ready' || d.status === 'submitted').length,
+    [data.docChecklist],
+  );
+  const docsPct =
+    data.docChecklist.length > 0
+      ? Math.round((docsReadyCount / data.docChecklist.length) * 100)
+      : 0;
   const currentMilestoneId = useMemo(
     () => data.milestones.find((m) => !m.done)?.id ?? null,
     [data.milestones],
   );
+
+  const exportWindowsIcs = (): void => {
+    const events: IcsEventInput[] = shortWindows.map((sw) => ({
+      uid: `jp28-win-${sw.id}`,
+      title: `JP28 · ${sw.title}`,
+      startDate: sw.start,
+      description: sw.desc,
+      alarmDaysBefore: [14, 7, 2],
+    }));
+    const ics = buildIcsCalendar(events, 'JP28 · Критические окна');
+    downloadIcsFile('jp28-critical-windows.ics', ics);
+    onNotify(`Экспортировано критических окон в .ics: ${events.length}`);
+  };
+
+  const exportSingleWindowIcs = (sw: (typeof shortWindows)[number]): void => {
+    const ics = buildIcsCalendar(
+      [
+        {
+          uid: `jp28-win-${sw.id}`,
+          title: `JP28 · ${sw.title}`,
+          startDate: sw.start,
+          description: sw.desc,
+          alarmDaysBefore: [14, 7, 2],
+        },
+      ],
+      `JP28 · ${sw.title}`,
+    );
+    downloadIcsFile(`jp28-${sw.id}.ics`, ics);
+    onNotify(`Окно «${sw.title}» сохранено в .ics`);
+  };
+
+  const exportFullJp28Ics = (): void => {
+    const events: IcsEventInput[] = [];
+    for (const sw of shortWindows) {
+      events.push({
+        uid: `jp28-win-${sw.id}`,
+        title: `[Окно JP28] ${sw.title}`,
+        startDate: sw.start,
+        description: sw.desc,
+        alarmDaysBefore: [14, 7, 2],
+      });
+    }
+    for (const d of data.debts) {
+      if (d.paid) continue;
+      events.push({
+        uid: `jp28-debt-${d.id}`,
+        title: `[Долг] ${d.title} (${Math.round(d.amtMinor / 100).toLocaleString('ru-RU')} ₽)`,
+        startDate: d.due,
+        description: `Срок: ${d.deadlineLabel}`,
+        alarmDaysBefore: [7, 2, 0],
+      });
+    }
+    for (const st of data.study) {
+      if (st.done || !st.due) continue;
+      events.push({
+        uid: `jp28-study-${st.id}`,
+        title: `[СПО] ${st.text}`,
+        startDate: st.due,
+        alarmDaysBefore: [7, 2],
+      });
+    }
+    const ics = buildIcsCalendar(events, 'JP28 · Полный календарь');
+    downloadIcsFile('jp28-master-calendar.ics', ics);
+    onNotify(`Полный календарь JP28 сохранён (.ics · ${events.length} событий)`);
+  };
+
+  const submitNewDoc = (e: Event): void => {
+    e.preventDefault();
+    if (!newDocTitle.trim()) return;
+    addDocItem(set, {
+      group: newDocGroup,
+      title: newDocTitle,
+      windowHint: newDocWindow,
+      validityHint: newDocValidity,
+      worldRule: newDocWorldB ? 'world_b' : 'both',
+    });
+    setNewDocTitle('');
+    setNewDocWindow('');
+    setNewDocValidity('');
+    setNewDocWorldB(false);
+    setShowAddDoc(false);
+    onNotify('Документ добавлен в пакет CoE');
+  };
 
   const protocolTone = (tag: string): 'warn' | 'pos' | 'acc' | 'neg' => {
     if (tag.includes('АНТИСРЫВ') || tag.includes('ПРИЗЫВ')) return 'neg';
@@ -176,6 +296,13 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
           onClick={() => setTab('milestones')}
         >
           Вехи и Окна ({milestonesDone}/{data.milestones.length})
+        </button>
+        <button
+          type="button"
+          class={tab === 'docs' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setTab('docs')}
+        >
+          Документы CoE ({docsReadyCount}/{data.docChecklist.length})
         </button>
         <button
           type="button"
@@ -739,9 +866,27 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
           </section>
 
           <section class="d-card">
-            <CardTitle mark="窓" text="Короткие критические окна (7)" />
+            <div class="d-row-between d-mb-8">
+              <CardTitle mark="窓" text="Короткие критические окна (7)" extra="d-mb-0" />
+              <div class="d-row-gap-6 d-wrap">
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm"
+                  onClick={exportWindowsIcs}
+                >
+                  7 окон (.ics)
+                </button>
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm d-btn--accent"
+                  onClick={exportFullJp28Ics}
+                >
+                  Полный календарь JP28 (.ics)
+                </button>
+              </div>
+            </div>
             <p class="d-empty">
-              Узкие окна регистрации JLPT, ITPEC FE, грейса и последипломных каникул, которые нельзя пропустить.
+              Узкие окна регистрации JLPT, ITPEC FE, грейса и последипломных каникул, которые нельзя пропустить. Экспорт .ics добавляет напоминания за 14, 7 и 2 дня.
             </p>
             <ul class="d-win-list">
               {shortWindows.map((sw) => {
@@ -764,7 +909,17 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
                   <li key={sw.id} class="d-win-item">
                     <div class="d-win-head">
                       <strong class="d-win-title">{formatNbspMoney(sw.title)}</strong>
-                      <span class={badgeCls}>{badgeText}</span>
+                      <div class="d-row-gap-6">
+                        <span class={badgeCls}>{badgeText}</span>
+                        <button
+                          type="button"
+                          class="d-btn d-btn--xs"
+                          title={`Скачать событие «${sw.title}» в календарь (.ics)`}
+                          onClick={() => exportSingleWindowIcs(sw)}
+                        >
+                          .ics
+                        </button>
+                      </div>
                     </div>
                     <p class="d-win-desc">{formatNbspMoney(sw.desc)}</p>
                   </li>
@@ -772,6 +927,238 @@ export function ProjectsScreen({ today, ui, onNotify }: ProjectsScreenProps) {
               })}
             </ul>
           </section>
+        </div>
+      ) : null}
+
+      {tab === 'docs' ? (
+        <div class="d-stack">
+          <section class="d-card d-doc-head">
+            <div class="d-row-between d-mb-8">
+              <CardTitle
+                mark="証"
+                text="Пакет документов CoE, визы и юр. щита"
+                aside={`${docsReadyCount}/${data.docChecklist.length} (${docsPct}%)`}
+                extra="d-mb-0"
+              />
+              <div class="d-row-gap-6">
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm"
+                  onClick={exportFullJp28Ics}
+                >
+                  Сроки в .ics
+                </button>
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm d-btn--plus"
+                  onClick={() => setShowAddDoc((v) => !v)}
+                >
+                  {showAddDoc ? 'Скрыть форму' : '+ Документ'}
+                </button>
+              </div>
+            </div>
+
+            <div class="d-thin-bar d-mb-10" aria-hidden="true">
+              <span
+                class={docsPct >= 100 ? 'd-thin-bar__fill is-done' : 'd-thin-bar__fill'}
+                style={{ width: `${docsPct}%` }}
+              />
+            </div>
+
+            <div class="d-strip d-strip--wrap-desktop" role="group" aria-label="Группы документов CoE">
+              <button
+                type="button"
+                class={docGroupFilter === 'all' ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+                onClick={() => setDocGroupFilter('all')}
+              >
+                Все ({docsReadyCount}/{data.docChecklist.length})
+              </button>
+              {DOC_GROUPS.map((grp) => {
+                const items = data.docChecklist.filter((d) => d.group === grp.id);
+                const ready = items.filter((d) => d.status === 'ready' || d.status === 'submitted').length;
+                return (
+                  <button
+                    type="button"
+                    key={grp.id}
+                    class={docGroupFilter === grp.id ? 'd-cat d-cat--sm is-on' : 'd-cat d-cat--sm'}
+                    onClick={() => setDocGroupFilter(grp.id)}
+                  >
+                    {grp.title} ({ready}/{items.length})
+                  </button>
+                );
+              })}
+            </div>
+
+            {showAddDoc ? (
+              <form class="d-form d-form--col d-mt-12" onSubmit={submitNewDoc}>
+                <div class="d-grid-2">
+                  <select
+                    class="d-input d-input--compact"
+                    value={newDocGroup}
+                    onChange={(e) => setNewDocGroup(e.currentTarget.value as DocGroupId)}
+                  >
+                    {DOC_GROUPS.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.title}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    class="d-input d-input--compact"
+                    type="text"
+                    placeholder="Название документа *"
+                    value={newDocTitle}
+                    onInput={(e) => setNewDocTitle(e.currentTarget.value)}
+                  />
+                </div>
+                <div class="d-grid-2">
+                  <input
+                    class="d-input d-input--compact"
+                    type="text"
+                    placeholder="Окно получения (напр. Апр 2028)"
+                    value={newDocWindow}
+                    onInput={(e) => setNewDocWindow(e.currentTarget.value)}
+                  />
+                  <input
+                    class="d-input d-input--compact"
+                    type="text"
+                    placeholder="Срок годности (напр. 90 дней)"
+                    value={newDocValidity}
+                    onInput={(e) => setNewDocValidity(e.currentTarget.value)}
+                  />
+                </div>
+                <div class="d-row-between">
+                  <label class="d-habit">
+                    <input
+                      type="checkbox"
+                      class="d-checkbox"
+                      checked={newDocWorldB}
+                      onChange={() => setNewDocWorldB((v) => !v)}
+                    />
+                    <span>Специфично для «Мира Б» (санкции / без вуза)</span>
+                  </label>
+                  <button type="submit" class="d-btn d-btn--sm d-btn--primary">
+                    Сохранить документ
+                  </button>
+                </div>
+              </form>
+            ) : null}
+          </section>
+
+          {DOC_GROUPS.filter((g) => docGroupFilter === 'all' || g.id === docGroupFilter).map((grp) => {
+            const items = data.docChecklist.filter((d) => d.group === grp.id);
+            const ready = items.filter((d) => d.status === 'ready' || d.status === 'submitted').length;
+            return (
+              <section key={grp.id} class="d-card d-doc-group">
+                <CardTitle
+                  mark="書"
+                  text={grp.title}
+                  aside={`${ready}/${items.length} готово · ${grp.subtitle}`}
+                />
+                {items.length === 0 ? (
+                  <p class="d-empty">В этой группе пока нет документов.</p>
+                ) : (
+                  <ul class="d-doc-list">
+                    {items.map((doc) => {
+                      const isDone = doc.status === 'ready' || doc.status === 'submitted';
+                      const isEditingNote = editDocNoteId === doc.id;
+                      return (
+                        <li
+                          key={doc.id}
+                          class={`d-doc-item is-${doc.status}${isDone ? ' is-complete' : ''}`}
+                        >
+                          <div class="d-doc-item__top">
+                            <div class="d-doc-item__head">
+                              <strong class="d-doc-item__title">{formatNbspMoney(doc.title)}</strong>
+                              <div class="d-doc-item__meta">
+                                <span class="d-num">{doc.windowHint}</span>
+                                <span>·</span>
+                                <span>{doc.validityHint}</span>
+                                {doc.worldRule === 'world_b' ? (
+                                  <span class="d-doc-worldb">Мир Б</span>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div class="d-doc-item__acts">
+                              <select
+                                class={`d-input d-input--compact d-doc-status is-${doc.status}`}
+                                aria-label={`Статус документа: ${doc.title}`}
+                                value={doc.status}
+                                onChange={(e) => {
+                                  const next = e.currentTarget.value as DocStatus;
+                                  setDocStatus(set, doc.id, next);
+                                }}
+                              >
+                                {DOC_STATUS_ORDER.map((st) => (
+                                  <option key={st} value={st}>
+                                    {DOC_STATUS_LABELS[st]}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                class="d-icon-btn"
+                                aria-label="Редактировать заметку к документу"
+                                onClick={() => {
+                                  if (isEditingNote) {
+                                    setEditDocNoteId(null);
+                                  } else {
+                                    setEditDocNoteId(doc.id);
+                                    setEditDocNoteText(doc.note);
+                                  }
+                                }}
+                              >
+                                <IconEdit size={13} />
+                              </button>
+                              <ConfirmDeleteBtn
+                                iconOnly
+                                ariaLabel="Удалить документ из чек-листа"
+                                onConfirm={() => removeDocItem(set, doc.id)}
+                              />
+                            </div>
+                          </div>
+
+                          {isEditingNote ? (
+                            <form
+                              class="d-form d-form--col d-mt-8"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                updateDocNote(set, doc.id, editDocNoteText.trim());
+                                setEditDocNoteId(null);
+                                onNotify('Заметка к документу сохранена');
+                              }}
+                            >
+                              <textarea
+                                class="d-textarea"
+                                rows={2}
+                                value={editDocNoteText}
+                                placeholder="Где лежит скан, требования школы, номер справки…"
+                                onInput={(e) => setEditDocNoteText(e.currentTarget.value)}
+                              />
+                              <div class="d-row-end">
+                                <button
+                                  type="button"
+                                  class="d-btn d-btn--sm"
+                                  onClick={() => setEditDocNoteId(null)}
+                                >
+                                  Отмена
+                                </button>
+                                <button type="submit" class="d-btn d-btn--sm d-btn--primary">
+                                  Сохранить
+                                </button>
+                              </div>
+                            </form>
+                          ) : doc.note ? (
+                            <p class="d-doc-item__note">{formatNbspMoney(doc.note)}</p>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
         </div>
       ) : null}
 
