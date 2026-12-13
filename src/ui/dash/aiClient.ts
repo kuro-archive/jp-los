@@ -7,6 +7,20 @@
 //   чтобы UI бесшовно использовал встроенный офлайн-тренер.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import type {
+  MentorCoachRequest,
+  MentorCoachResponse,
+} from './mentorContext';
+
+export type {
+  MentorActionItem,
+  MentorCoachRequest,
+  MentorCoachResponse,
+  MentorContextDigest,
+  MentorHistoryItem,
+  MentorTone,
+} from './mentorContext';
+
 export interface DotnetCoachRequest {
   readonly mode: 'cr' | 'why' | 'card';
   readonly topic?: string;
@@ -264,6 +278,13 @@ export function requestJapaneseCoach(
 
 export function requestWeeklyCoach(req: WeeklyCoachRequest): Promise<ApiResult<WeeklyCoachResponse>> {
   return callJsonApi<WeeklyCoachResponse>('/api/coach/weekly', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
+}
+
+export function requestMentorCoach(req: MentorCoachRequest): Promise<ApiResult<MentorCoachResponse>> {
+  return callJsonApi<MentorCoachResponse>('/api/coach/mentor', {
     method: 'POST',
     body: JSON.stringify(req),
   });

@@ -19,6 +19,7 @@ export default defineConfig(({ mode }) => {
     server: {
       host: devHost,
       port: 3000,
+      hmr: process.env.DISABLE_HMR === 'true' || Boolean(process.env.K_SERVICE) ? false : undefined,
     },
     preview: {
       host: devHost,

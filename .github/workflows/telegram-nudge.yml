@@ -1,0 +1,57 @@
+name: telegram-nudge
+
+on:
+  schedule:
+    # 08:30 по Владивостоку (UTC+10 → 22:30 UTC предыдущего дня)
+    - cron: '30 22 * * *'
+    # 21:30 по Владивостоку (UTC+10 → 11:30 UTC)
+    - cron: '30 11 * * *'
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: 'Слот пинка (auto / morning / evening)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - morning
+          - evening
+      tone:
+        description: 'Тон наставника'
+        required: false
+        default: 'tough'
+        type: choice
+        options:
+          - tough
+          - calm
+          - crisis
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-nudge
+  cancel-in-progress: false
+
+jobs:
+  nudge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Send JP28 Telegram nudge
+        env:
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+          GIST_ID: ${{ secrets.GIST_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          APP_URL: ${{ vars.APP_URL }}
+          NUDGE_SLOT: ${{ inputs.slot || 'auto' }}
+          NUDGE_TONE: ${{ inputs.tone || 'tough' }}
+        run: npx tsx scripts/telegram-nudge.ts

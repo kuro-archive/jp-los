@@ -47,6 +47,7 @@ import { QuickLine } from './QuickLineBar';
 import type { QuickParse } from './quickline';
 import { Rhythm } from './Rhythm';
 import { computeNextBestAction, computeRiskRadar, type NextBestAction } from './riskRadar';
+import { MentorModal } from './MentorModal';
 import { Tasks } from './Tasks';
 import { Week } from './Week';
 import { WeeklyReview } from './WeeklyReview';
@@ -77,6 +78,7 @@ export function Dashboard({
   const { data, set } = ui;
   const [reviewOpen, setReviewOpen] = useState(false);
   const [weeklyOpen, setWeeklyOpen] = useState(false);
+  const [mentorOpen, setMentorOpen] = useState(false);
 
   const shiftsToday = useMemo(
     () => money.view.events.filter((ev) => ev.day === today && ev.kind === 'shift').length,
@@ -245,6 +247,7 @@ export function Dashboard({
             if (target.section !== '') onNavigate(target.section);
           }}
           onOpenWeekly={() => setWeeklyOpen(true)}
+          onOpenMentor={() => setMentorOpen(true)}
         />
 
         <main class="d-main" id="d-top">
@@ -352,6 +355,19 @@ export function Dashboard({
           money={money}
           risks={risks}
           onClose={() => setWeeklyOpen(false)}
+          onNotify={(m) => onNotify(m)}
+        />
+      ) : null}
+
+      {mentorOpen ? (
+        <MentorModal
+          today={today}
+          dayMode={dayMode}
+          ui={ui}
+          money={money}
+          risks={risks}
+          onNavigate={onNavigate}
+          onClose={() => setMentorOpen(false)}
           onNotify={(m) => onNotify(m)}
         />
       ) : null}

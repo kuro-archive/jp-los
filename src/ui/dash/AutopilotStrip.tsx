@@ -8,6 +8,7 @@ export interface AutopilotStripProps {
   readonly onStartFocus: (action: NextBestAction) => void;
   readonly onJump: (target: SearchDeepTarget) => void;
   readonly onOpenWeekly: () => void;
+  readonly onOpenMentor: () => void;
 }
 
 const SEVERITY_LABEL: Record<RiskAlert['severity'], string> = {
@@ -22,6 +23,7 @@ export function AutopilotStrip({
   onStartFocus,
   onJump,
   onOpenWeekly,
+  onOpenMentor,
 }: AutopilotStripProps) {
   const [risksExpanded, setRisksExpanded] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > 768 : true,
@@ -70,6 +72,14 @@ export function AutopilotStrip({
               {action.ctaLabel} ↗
             </button>
           ) : null}
+          <button
+            type="button"
+            class="d-btn d-btn--sm"
+            onClick={onOpenMentor}
+            title="Открыть персонального наставника JP28 с полным контекстом"
+          >
+            Наставник
+          </button>
           <button
             type="button"
             class="d-btn d-btn--sm"

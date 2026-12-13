@@ -438,6 +438,178 @@ app.post('/api/coach/weekly', async (req: Request, res: Response) => {
   }
 });
 
+// ── 4б. Персональный Наставник JP28 (полный обезличенный контекст + пинок) ───
+app.post('/api/coach/mentor', async (req: Request, res: Response) => {
+  const ai = createAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'AI-наставник отключён на сервере (GEMINI_API_KEY не задан). Работает встроенный офлайн-наставник.',
+    });
+    return;
+  }
+
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const toneRaw = cleanStr(body.tone, 16);
+  const tone: 'calm' | 'tough' | 'crisis' =
+    toneRaw === 'tough' || toneRaw === 'crisis' ? toneRaw : 'calm';
+  const question = cleanStr(body.question, 1200) || 'Дай конкретный пинок и план на сегодня по моим цифрам.';
+  const ctxRaw = (body.context && typeof body.context === 'object' ? body.context : {}) as Record<string, unknown>;
+
+  const safeRisks = Array.isArray(ctxRaw.topRisks)
+    ? ctxRaw.topRisks.slice(0, 5).map((r) => {
+        const rec = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>;
+        return {
+          severity: cleanStr(rec.severity, 16),
+          area: cleanStr(rec.area, 40),
+          title: cleanStr(rec.title, 140),
+        };
+      })
+    : [];
+
+  const safeContext = {
+    today: cleanStr(ctxRaw.today, 16),
+    dayMode: cleanStr(ctxRaw.dayMode, 16),
+    daysToFlight: cleanNum(ctxRaw.daysToFlight, 0, 5000, 700),
+    coePct: cleanNum(ctxRaw.coePct, 0, 100, 0),
+    coeJpy: cleanNum(ctxRaw.coeJpy, 0, 50_000_000, 0),
+    debtPaidPct: cleanNum(ctxRaw.debtPaidPct, 0, 100, 0),
+    debtLeftRub: cleanNum(ctxRaw.debtLeftRub, 0, 50_000_000, 0),
+    nextDebtDue: cleanStr(ctxRaw.nextDebtDue, 16) || null,
+    nextDebtDays: typeof ctxRaw.nextDebtDays === 'number' ? cleanNum(ctxRaw.nextDebtDays, -365, 3650, 0) : null,
+    jpTodayMin: cleanNum(ctxRaw.jpTodayMin, 0, 1440, 0),
+    jpWeekHours: cleanNum(ctxRaw.jpWeekHours, 0, 168, 0),
+    jpTargetWeekHours: cleanNum(ctxRaw.jpTargetWeekHours, 0, 168, 7),
+    jpTotalHours: cleanNum(ctxRaw.jpTotalHours, 0, 5000, 0),
+    jpLessonsDone: cleanNum(ctxRaw.jpLessonsDone, 0, 100, 0),
+    jpLessonsTotal: cleanNum(ctxRaw.jpLessonsTotal, 1, 100, 24),
+    jpDueCards: cleanNum(ctxRaw.jpDueCards, 0, 5000, 0),
+    dotnetDueCards: cleanNum(ctxRaw.dotnetDueCards, 0, 5000, 0),
+    leechCards: cleanNum(ctxRaw.leechCards, 0, 500, 0),
+    openTechGaps: cleanNum(ctxRaw.openTechGaps, 0, 500, 0),
+    dotnetBlocksDone: cleanNum(ctxRaw.dotnetBlocksDone, 0, 50, 0),
+    crmActive: cleanNum(ctxRaw.crmActive, 0, 500, 0),
+    crmStale: cleanNum(ctxRaw.crmStale, 0, 500, 0),
+    careerDone: cleanNum(ctxRaw.careerDone, 0, 50, 0),
+    studyOverdueCount: cleanNum(ctxRaw.studyOverdueCount, 0, 100, 0),
+    nextStudyDue: cleanStr(ctxRaw.nextStudyDue, 16) || null,
+    lastJlptPct: typeof ctxRaw.lastJlptPct === 'number' ? cleanNum(ctxRaw.lastJlptPct, 0, 100, 0) : null,
+    lastItpecPct: typeof ctxRaw.lastItpecPct === 'number' ? cleanNum(ctxRaw.lastItpecPct, 0, 100, 0) : null,
+    habitAvgPct7d: cleanNum(ctxRaw.habitAvgPct7d, 0, 100, 0),
+    habitDoneToday: cleanNum(ctxRaw.habitDoneToday, 0, 50, 0),
+    habitTotal: cleanNum(ctxRaw.habitTotal, 1, 50, 5),
+    focusMinutes7d: cleanNum(ctxRaw.focusMinutes7d, 0, 10000, 0),
+    docsReady: cleanNum(ctxRaw.docsReady, 0, 100, 0),
+    docsTotal: cleanNum(ctxRaw.docsTotal, 0, 100, 18),
+    openTasksCount: cleanNum(ctxRaw.openTasksCount, 0, 500, 0),
+    topRisks: safeRisks,
+  };
+
+  const historyLines = (Array.isArray(body.history) ? body.history.slice(-6) : [])
+    .map((item) => {
+      if (!item || typeof item !== 'object') return '';
+      const rec = item as Record<string, unknown>;
+      const role = rec.role === 'mentor' ? 'Наставник' : 'Пользователь';
+      const text = cleanStr(rec.text, 400);
+      return text ? `${role}: ${text}` : '';
+    })
+    .filter(Boolean);
+
+  const toneDirective =
+    tone === 'tough'
+      ? 'Тон: «Жёсткий пинок» — говори прямо, без сюсюканья, вскрывай прокрастинацию и разрыв между фактом и целью 2028-10-01, но конструктивно и с уважением.'
+      : tone === 'crisis'
+        ? 'Тон: «Антикризис» — пользователь устал или в смене. Сузь план до 1–2 крошечных шагов по 10–15 минут, чтобы не выгореть и сохранить цепочку.'
+        : 'Тон: «Спокойный стратег» — трезвый, поддерживающий, опирается строго на реальные цифры пользователя.';
+
+  const contents = [
+    toneDirective,
+    `Актуальный срез всей системы JP28 (вылет в Японию к 2028-10-01):\n${JSON.stringify(safeContext, null, 2)}`,
+    historyLines.length > 0 ? `Контекст беседы:\n${historyLines.join('\n')}` : '',
+    `Запрос пользователя:\n${question}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  try {
+    const response = await ai.models.generateContent({
+      model: MODEL,
+      contents,
+      config: {
+        systemInstruction:
+          'Ты персональный наставник и стратег маршрута JP28 (релокация в Японию к 01.10.2028: закрытие долга, Middle .NET оффер, японский 0→N3 950ч, СПО/ITPEC FE, документы CoE ¥2M). Ты видишь все актуальные цифры пользователя. Отвечай строго по-русски в JSON, без воды и банальных цитат. Предложи 1–3 максимально конкретных, выполнимых сегодня шага с длительностью в минутах и разделом (section: "", "finance", "dotnet", "japanese", "projects", "study", timerMode: "focus" | "jp" | "net").',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            headline: { type: Type.STRING, description: 'Короткий цепкий заголовок пинка (до 90 символов)' },
+            realityCheck: { type: Type.STRING, description: 'Честный разбор ситуации по цифрам (2–4 предложения)' },
+            warning: { type: Type.STRING, description: 'Главный риск/предупреждение (пустая строка, если критичных рисков нет)' },
+            actions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING, description: 'Конкретный измеримый шаг на сегодня' },
+                  durationMin: { type: Type.INTEGER, description: 'Длительность в минутах (10–60)' },
+                  timerMode: { type: Type.STRING, description: 'focus, jp или net' },
+                  section: { type: Type.STRING, description: 'Раздел: "", finance, dotnet, japanese, projects или study' },
+                },
+                required: ['title', 'durationMin', 'timerMode', 'section'],
+              },
+              description: '1–3 конкретных шага на сегодня',
+            },
+            followUp: { type: Type.STRING, description: 'Короткий закрывающий вопрос или напутствие (1 предложение)' },
+          },
+          required: ['headline', 'realityCheck', 'warning', 'actions', 'followUp'],
+        },
+      },
+    });
+
+    const parsed = parseJsonResponse<{
+      headline: string;
+      realityCheck: string;
+      warning: string;
+      actions: Array<{ title: string; durationMin: number; timerMode: string; section: string }>;
+      followUp: string;
+    }>(response.text);
+
+    const allowedSections = new Set(['', 'finance', 'dotnet', 'japanese', 'projects', 'study']);
+    const allowedModes = new Set(['focus', 'jp', 'net']);
+
+    res.json({
+      headline: cleanStr(parsed.headline, 140),
+      realityCheck: cleanStr(parsed.realityCheck, 700),
+      warning: cleanStr(parsed.warning, 260),
+      actions: Array.isArray(parsed.actions)
+        ? parsed.actions
+            .slice(0, 3)
+            .map((a) => ({
+              title: cleanStr(a?.title, 160),
+              durationMin: cleanNum(a?.durationMin, 5, 90, 20),
+              timerMode: (allowedModes.has(cleanStr(a?.timerMode, 8)) ? cleanStr(a?.timerMode, 8) : 'focus') as
+                | 'focus'
+                | 'jp'
+                | 'net',
+              section: (allowedSections.has(cleanStr(a?.section, 16)) ? cleanStr(a?.section, 16) : '') as
+                | ''
+                | 'finance'
+                | 'dotnet'
+                | 'japanese'
+                | 'projects'
+                | 'study',
+            }))
+            .filter((a) => a.title.length > 0)
+        : [],
+      followUp: cleanStr(parsed.followUp, 240),
+    });
+  } catch (err) {
+    console.error('[coach/mentor]', err);
+    res.status(502).json({
+      error: 'Не удалось получить ответ от AI-наставника. Используйте встроенный офлайн-режим.',
+    });
+  }
+});
+
 // ── 5. Живой курс JPY → RUB (только фиксированные публичные источники, кэш 6ч)
 interface FxCacheEntry {
   readonly rubPerJpy: number;
@@ -548,8 +720,12 @@ app.get('/api/fx/jpy-rub', async (_req: Request, res: Response) => {
 async function start(): Promise<void> {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true' || Boolean(process.env.K_SERVICE);
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: disableHmr ? false : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
