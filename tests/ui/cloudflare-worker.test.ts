@@ -1,0 +1,174 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+// @ts-expect-error — pure JS Cloudflare Worker module without external deps
+import worker from '../../cloudflare-worker/worker.js';
+
+const GH_ORIGIN = 'https://kuro-archive.github.io';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('Cloudflare Worker AI & FX proxy', () => {
+  it('handles CORS preflight for allowed origins and blocks foreign origins with 403', async () => {
+    const okRes = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'OPTIONS',
+        headers: { Origin: GH_ORIGIN },
+      }),
+      {},
+    );
+    expect(okRes.status).toBe(204);
+    expect(okRes.headers.get('Access-Control-Allow-Origin')).toBe(GH_ORIGIN);
+
+    const blockedRes = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+        body: '{}',
+      }),
+      { GEMINI_API_KEY: 'test-key' },
+    );
+    expect(blockedRes.status).toBe(403);
+    expect(blockedRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  it('rejects direct POST without Origin header unless ALLOW_NO_ORIGIN is enabled', async () => {
+    const res = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tone: 'tough', question: 'test' }),
+      }),
+      { GEMINI_API_KEY: 'test-key' },
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it('reports coach availability accurately via /api/coach/status', async () => {
+    const offRes = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/status', {
+        method: 'GET',
+        headers: { Origin: GH_ORIGIN },
+      }),
+      {},
+    );
+    expect(offRes.status).toBe(200);
+    expect(await offRes.json()).toEqual({ available: false, model: 'gemini-4-hydrogen' });
+
+    const onRes = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/status', {
+        method: 'GET',
+        headers: { Origin: GH_ORIGIN },
+      }),
+      { GEMINI_API_KEY: 'test-key' },
+    );
+    expect(await onRes.json()).toEqual({ available: true, model: 'gemini-4-hydrogen' });
+  });
+
+  it('enforces 503 missing key, 400 invalid input, and 413 payload size cap', async () => {
+    const noKey = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/dotnet', {
+        method: 'POST',
+        headers: { Origin: GH_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'q', userAnswer: 'a' }),
+      }),
+      {},
+    );
+    expect(noKey.status).toBe(503);
+
+    const badInput = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/dotnet', {
+        method: 'POST',
+        headers: { Origin: GH_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: '', userAnswer: '' }),
+      }),
+      { GEMINI_API_KEY: 'test-key' },
+    );
+    expect(badInput.status).toBe(400);
+
+    const tooBig = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'POST',
+        headers: { Origin: GH_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: 'x'.repeat(70_000) }),
+      }),
+      { GEMINI_API_KEY: 'test-key' },
+    );
+    expect(tooBig.status).toBe(413);
+  });
+
+  it('proxies /api/coach/mentor to Gemini via x-goog-api-key header and returns sanitized JSON', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      headline: 'Закрой 1 урок N5 прямо сейчас',
+                      realityCheck: 'Долг под контролем, но по японскому просадка.',
+                      warning: 'Платёж через 3 дня',
+                      actions: [
+                        { title: 'Урок N5 + 15м FSRS', durationMin: 25, timerMode: 'jp', section: 'japanese' },
+                      ],
+                      followUp: 'Стартуй таймер!',
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'POST',
+        headers: { Origin: GH_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tone: 'tough',
+          question: 'Дай пинок',
+          context: { today: '2026-12-13', daysToFlight: 650 },
+        }),
+      }),
+      { GEMINI_API_KEY: 'secret-gemini-key' },
+    );
+
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { headline: string; actions: Array<{ section: string }> };
+    expect(data.headline).toBe('Закрой 1 урок N5 прямо сейчас');
+    expect(data.actions[0]?.section).toBe('japanese');
+
+    // API key must travel in header, never in URL query string
+    const [calledUrl, calledInit] = fetchSpy.mock.calls[0]!;
+    expect(String(calledUrl)).not.toContain('secret-gemini-key');
+    expect((calledInit?.headers as Record<string, string>)['x-goog-api-key']).toBe('secret-gemini-key');
+  });
+
+  it('fetches live JPY/RUB from CBR with fallback to open.er-api.com', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('CBR timeout'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ rates: { RUB: 0.6145 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    const res = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/fx/jpy-rub', {
+        method: 'GET',
+        headers: { Origin: GH_ORIGIN },
+      }),
+      {},
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { rubPerJpy: number; source: string };
+    expect(body.rubPerJpy).toBe(0.6145);
+    expect(body.source).toBe('ExchangeRate API');
+  });
+});

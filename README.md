@@ -124,16 +124,26 @@ npx tsx scripts/telegram-nudge.ts
 
 ---
 
-### Опционально: если захочется живой Gemini прямо внутри GitHub Pages
+### Опционально: живой Gemini и автокурс `JPY/RUB` прямо на сайте GitHub Pages (Cloudflare Worker — 0 ₽, не засыпает)
 
-Если вам понадобятся живые мок-собесы `.NET` и свободные диалоги на японском прямо с телефона на GitHub Pages, этот же репозиторий можно бесплатно развернуть как мини-прокси (например, на **Render** или **Google Cloud Run**):
+В папке [`cloudflare-worker/`](./cloudflare-worker/) лежит готовый **Cloudflare Worker без зависимостей** (`worker.js` + `wrangler.toml`): бесплатный тариф Cloudflare даёт 100 000 запросов в день, карта не требуется, и в отличие от Render он **не засыпает** (отвечает мгновенно с первого клика).
 
-1. Создайте бесплатный Web Service из этого репозитория (Build: `npm ci && npm run build`, Start: `NODE_ENV=production npx tsx server.ts`).
-2. В переменных окружения сервиса задайте:
-   - `GEMINI_API_KEY` — ваш ключ Gemini API (хранится **только на сервере**, в браузер никогда не попадает);
-   - `ALLOWED_ORIGINS` — домен вашего GitHub Pages, например `https://kuro-archive.github.io`.
-3. Скопируйте выданный HTTPS-адрес сервиса (например, `https://jp-los-proxy.onrender.com`).
-4. В Life OS откройте **`Настройки → Подключение AI-прокси`**, вставьте этот HTTPS-адрес и нажмите **«Проверить связь»**.
+**Способ А — через браузер за 2 минуты (вообще без консоли):**
+1. Зайдите на [`dash.cloudflare.com`](https://dash.cloudflare.com) → **Workers & Pages → Create → Create Worker** (назовите, например, `jp-los-ai`) → нажмите **Deploy** → **Edit code**.
+2. Удалите шаблонный код, полностью скопируйте содержимое [`cloudflare-worker/worker.js`](./cloudflare-worker/worker.js) и нажмите **Deploy**.
+3. В настройках воркера откройте **Settings → Variables and Secrets → Add**:
+   - `GEMINI_API_KEY` (тип **Secret**) — ваш ключ из Google AI Studio;
+   - `ALLOWED_ORIGINS` *(опционально, по умолчанию уже разрешён `https://kuro-archive.github.io`)* — домен вашего GitHub Pages.
+4. Скопируйте адрес воркера (вида `https://jp-los-ai.<ваш-ник>.workers.dev`), откройте в Life OS **`Настройки → Подключение AI-прокси`**, вставьте ссылку и нажмите **«Проверить связь»**.
+
+**Способ Б — через консоль (2 команды):**
+```bash
+cd cloudflare-worker
+npx wrangler secret put GEMINI_API_KEY
+npx wrangler deploy
+```
+
+*(При желании этот же серверный функционал можно развернуть и на Render / Cloud Run командой `NODE_ENV=production npx tsx server.ts` с `GEMINI_API_KEY` и `ALLOWED_ORIGINS`.)*
 
 ---
 
