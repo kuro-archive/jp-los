@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
+  ACTIVE_AMBIENT_SCENES,
   AMBIENT_SCENES,
   getAmbientSnapshot,
   setAmbientAutoWithTimer,
@@ -120,8 +121,8 @@ export function Air() {
     };
   }, []);
 
-  const activeSceneLabel =
-    AMBIENT_SCENES.find((item) => item.id === ambient.sound)?.label ?? 'Тишина';
+  const activeScene = AMBIENT_SCENES.find((item) => item.id === ambient.sound);
+  const activeSceneLabel = activeScene?.label ?? 'Тишина';
 
   return (
     <section class="d-card air d-tier-analytical" aria-label="Эфир Владивосток и Токио">
@@ -165,31 +166,49 @@ export function Air() {
         <div class="air__sound">
           <div class="air__sound-head">
             <span>Эмбиент офлайн</span>
-            <label>
-              Громкость{' '}
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={Math.round(ambient.volume * 100)}
-                aria-label="Громкость эмбиента"
-                onInput={(e) => setAmbientVolume(Number(e.currentTarget.value) / 100)}
-              />
-            </label>
+            <div class="air__sound-head-right">
+              {ambient.sound !== 'off' ? (
+                <button
+                  type="button"
+                  class="air__sound-off"
+                  onClick={() => setAmbientSound('off')}
+                >
+                  Выкл
+                </button>
+              ) : null}
+              <label>
+                Громкость{' '}
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={Math.round(ambient.volume * 100)}
+                  aria-label="Громкость эмбиента"
+                  onInput={(e) => setAmbientVolume(Number(e.currentTarget.value) / 100)}
+                />
+              </label>
+            </div>
           </div>
           <div class="air__modes" role="group" aria-label="Звук фона">
-            {AMBIENT_SCENES.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                class={ambient.sound === item.id ? 'is-on' : ''}
-                aria-pressed={ambient.sound === item.id}
-                onClick={() => setAmbientSound(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
+            {ACTIVE_AMBIENT_SCENES.map((item) => {
+              const isOn = ambient.sound === item.id;
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  class={isOn ? 'is-on' : ''}
+                  aria-pressed={isOn}
+                  title={item.desc}
+                  onClick={() => setAmbientSound(isOn ? 'off' : item.id)}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </div>
+          {activeScene && ambient.sound !== 'off' ? (
+            <p class="air__scene-desc">{activeScene.desc}</p>
+          ) : null}
           <label class="air__auto">
             <input
               type="checkbox"
