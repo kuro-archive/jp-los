@@ -28,6 +28,7 @@
   inset: 0;
   z-index: 1;
   pointer-events: none;
+  opacity: 0.78;
 }
 
 .d-ico {
@@ -811,7 +812,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 5px 7px;
+  max-width: 100%;
+  box-sizing: border-box;
   margin-bottom: 16px;
   padding: 5px 9px;
   border-radius: 4px;
@@ -831,11 +834,13 @@
 .d-card__aside {
   margin-left: auto;
   padding-left: 6px;
+  max-width: 100%;
   color: var(--text-muted);
-  font: 400 10px/1.3 var(--mono);
+  font: 400 10.5px/1.3 var(--mono);
   font-variant-numeric: tabular-nums;
   white-space: normal;
-  flex: none;
+  overflow-wrap: break-word;
+  flex: 0 1 auto;
 }
 .d-mark {
   display: inline-grid;
@@ -1249,6 +1254,7 @@
 }
 
 @media (max-width: 768px) {
+  .d-snowfall { opacity: 0.56; }
   .ds {
     padding-top: env(safe-area-inset-top);
     padding-bottom: 0;
@@ -1258,13 +1264,18 @@
   .d-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
   .d-card__title {
-    font-size: 15.5px;
-    line-height: 1.38;
+    font-size: 13px;
+    line-height: 1.35;
     flex-wrap: wrap;
-    margin-bottom: 14px;
-    gap: 6px 8px;
+    margin-bottom: 12px;
+    padding: 6px 10px;
+    gap: 4px 7px;
   }
-  .d-card > .d-card__title { margin-bottom: 14px; }
+  .d-card__aside {
+    font-size: 10.5px;
+    padding-left: 4px;
+  }
+  .d-card > .d-card__title { margin-bottom: 12px; }
   .d-card > .d-row-between:first-child { margin-bottom: 12px; }
   .d-task--gap { flex-wrap: wrap; }
   .d-task--gap .d-task__main { flex: 1 1 100%; padding-bottom: 2px; }

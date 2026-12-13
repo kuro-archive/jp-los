@@ -14,6 +14,7 @@ import type { Ymd } from './model';
 import {
   addTechGapsBatch,
   answerCard,
+  recordStudyActivity,
   toggleCareerId,
   toggleCodeReview,
 } from './ops';
@@ -448,6 +449,15 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
                   : current.card.back
             }
             userAnswer={run.userAnswer}
+            onStudyCredit={(mins, src) => {
+              recordStudyActivity(set, today, {
+                minutes: mins,
+                mode: 'net',
+                coreHabit: 'net',
+                habitItems: data.habitItems,
+              });
+              onNotify(`Симулятор (${src === 'gemini' ? 'AI' : 'офлайн'}) · +${mins} мин в фокус`);
+            }}
             compact
             onAddGap={(g) => {
               addTechGapsBatch(set, [g], false);

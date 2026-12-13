@@ -12,7 +12,7 @@ import type { DayMode } from './dayMode';
 import { buildMentorContext, generateMentorNudgeOffline } from './mentorContext';
 import { ModalPortal } from './ModalPortal';
 import type { MoneyPort, Ymd } from './model';
-import { addTaskReturningId, startNowTimer } from './ops';
+import { addTaskReturningId, recordStudyActivity, startNowTimer } from './ops';
 import type { RiskAlert } from './riskRadar';
 
 export interface MentorModalProps {
@@ -111,12 +111,18 @@ export function MentorModal({
           setReply(res.data);
           setEngineMode('live');
           setLiveAvailable(true);
+          recordStudyActivity(ui.set, today, {
+            minutes: 2,
+            mode: 'focus',
+            habitItems: ui.data.habitItems,
+          });
           setHistory((prev) => [
             ...prev.slice(-4),
             { role: 'user', text: cleanQ },
             { role: 'mentor', text: `${res.data.headline}. ${res.data.realityCheck}` },
           ]);
           setQuestion('');
+          onNotify('Разбор Наставника (AI) · +2 мин в фокус');
           return;
         }
       }
@@ -129,12 +135,18 @@ export function MentorModal({
       });
       setReply(offlineRes);
       setEngineMode('offline');
+      recordStudyActivity(ui.set, today, {
+        minutes: 2,
+        mode: 'focus',
+        habitItems: ui.data.habitItems,
+      });
       setHistory((prev) => [
         ...prev.slice(-4),
         { role: 'user', text: cleanQ },
         { role: 'mentor', text: `${offlineRes.headline}. ${offlineRes.realityCheck}` },
       ]);
       setQuestion('');
+      onNotify('Разбор Наставника · +2 мин в фокус');
     } finally {
       setLoading(false);
     }

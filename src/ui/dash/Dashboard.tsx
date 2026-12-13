@@ -79,6 +79,7 @@ export function Dashboard({
   const [reviewOpen, setReviewOpen] = useState(false);
   const [weeklyOpen, setWeeklyOpen] = useState(false);
   const [mentorOpen, setMentorOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'today' | 'progress' | 'calendar'>('today');
 
   const shiftsToday = useMemo(
     () => money.view.events.filter((ev) => ev.day === today && ev.kind === 'shift').length,
@@ -218,10 +219,17 @@ export function Dashboard({
         patchNow(set, { pinned: act.target.id });
       }
       startNowTimer(set, act.durationMin, act.timerMode);
+      setMobileTab('today');
       onNotify(`Таймер запущен: ${act.durationMin} мин (${act.timerMode === 'jp' ? 'Японский' : act.timerMode === 'net' ? '.NET' : 'Фокус'})`);
     },
     [set, onNotify],
   );
+
+  const openTasksCount = useMemo(
+    () => data.tasks.filter((t) => !t.done).length,
+    [data.tasks],
+  );
+  const focusTodayMin = data.focus[today] ?? 0;
 
   return (
     <>
@@ -250,7 +258,40 @@ export function Dashboard({
           onOpenMentor={() => setMentorOpen(true)}
         />
 
-        <main class="d-main" id="d-top">
+        <nav class="d-home-tabs" role="tablist" aria-label="Разделы главной">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'today'}
+            class={mobileTab === 'today' ? 'd-home-tab is-on' : 'd-home-tab'}
+            onClick={() => setMobileTab('today')}
+          >
+            <span>Сегодня</span>
+            <small class="d-num">{focusTodayMin > 0 ? `${focusTodayMin}м` : `${openTasksCount}`}</small>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'progress'}
+            class={mobileTab === 'progress' ? 'd-home-tab is-on' : 'd-home-tab'}
+            onClick={() => setMobileTab('progress')}
+          >
+            <span>Прогресс</span>
+            <small class="d-num">{data.flashLog[today] ?? 0}/{dailyFlashGoal(dayMode)}</small>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'calendar'}
+            class={mobileTab === 'calendar' ? 'd-home-tab is-on' : 'd-home-tab'}
+            onClick={() => setMobileTab('calendar')}
+          >
+            <span>Календарь</span>
+            <small class="d-num">{windowDeadlines.length}</small>
+          </button>
+        </nav>
+
+        <main class={`d-main d-main--tab-${mobileTab}`} id="d-top">
           <div class="d-col desk-left">
             <Air />
             <OrbitalClock />

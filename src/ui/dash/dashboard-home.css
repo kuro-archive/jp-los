@@ -137,6 +137,11 @@
   font-size: 13.5px;
 }
 
+/* ---------- Мобильный переключатель вкладок Главной (скрыт на ПК) ---------- */
+.d-home-tabs {
+  display: none;
+}
+
 /* ---------- 3-колоночная адаптивная сетка Главной ---------- */
 .d-screen--home {
   padding-top: 0;
@@ -920,7 +925,7 @@
 
 @media (max-width: 768px) {
   .d-banner {
-    height: 210px;
+    height: 170px;
     width: 100%;
     margin: 0;
     border-radius: 0;
@@ -930,14 +935,59 @@
   .d-banner__focus input { width: 85px; }
 
   .d-screen--home { padding-top: 0; }
-  .d-head { padding: 14px 0 14px; margin-bottom: 16px; gap: 10px 14px; }
-  .d-title { font-size: 23px; line-height: 1.28; }
-  .d-quote { font-size: 12.5px; line-height: 1.48; }
+  .d-head { padding: 12px 0 10px; margin-bottom: 12px; gap: 6px 12px; }
+  .d-title { font-size: 21px; line-height: 1.25; }
+  .d-quote { font-size: 12px; line-height: 1.44; }
+  .d-head__meta { font-size: 12px; gap: 6px 12px; }
+
+  /* 3-вкладочный мобильный переключатель Главной */
+  .d-home-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    padding: 4px;
+    margin-bottom: 16px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 92%, var(--bg));
+  }
+  .d-home-tab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-muted);
+    font: 500 13px/1.15 var(--sans);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--t), color var(--t), border-color var(--t);
+  }
+  .d-home-tab small {
+    font-size: 11px;
+    color: var(--text-faint);
+  }
+  .d-home-tab.is-on {
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface-2));
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+    color: var(--text);
+  }
+  .d-home-tab.is-on small {
+    color: var(--accent);
+  }
+  .d-home-tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 
   .d-main {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 18px;
   }
   .d-col,
   .desk-left,
@@ -945,19 +995,64 @@
   .desk-right {
     display: contents;
   }
+
+  /* Вкладка «Сегодня»: Эфир + Часы (наверху!), Быстрая строка, Сейчас, Ритм, Задачи */
   .d-main .air { order: 1; width: 100%; }
-  .d-main .d-qline { order: 2; }
-  .d-main .d-now { order: 3; }
-  .d-main .d-rhythm { order: 4; }
-  .d-main .d-tasks { order: 5; }
-  .d-main .d-balance { order: 6; }
-  .d-main .pulse { order: 7; }
-  .d-main .d-dates { order: 8; }
-  .d-main .d-flash { order: 9; }
-  .d-main .d-week { order: 10; }
-  .d-main .d-inbox { order: 11; }
-  .d-main .desk-orbit { order: 12; }
-  .desk-orbit__dial { max-width: 150px; }
+  .d-main .desk-orbit { order: 2; }
+  .d-main .d-qline { order: 3; }
+  .d-main .d-now { order: 4; }
+  .d-main .d-rhythm { order: 5; }
+  .d-main .d-tasks { order: 6; }
+
+  /* Вкладка «Прогресс»: Баланс, Готовность к Японии, 30 секунд */
+  .d-main .d-balance { order: 1; }
+  .d-main .pulse { order: 2; }
+  .d-main .d-flash { order: 3; }
+
+  /* Вкладка «Календарь»: Дедлайны и карантин, Неделя, Быстрый блокнот */
+  .d-main .d-dates { order: 1; }
+  .d-main .d-week { order: 2; }
+  .d-main .d-inbox { order: 3; }
+
+  /* Фильтрация видимости по активной мобильной вкладке (без размонтирования!) */
+  .d-main--tab-today .d-balance,
+  .d-main--tab-today .pulse,
+  .d-main--tab-today .d-flash,
+  .d-main--tab-today .d-dates,
+  .d-main--tab-today .d-week,
+  .d-main--tab-today .d-inbox {
+    display: none;
+  }
+  .d-main--tab-progress .air,
+  .d-main--tab-progress .desk-orbit,
+  .d-main--tab-progress .d-qline,
+  .d-main--tab-progress .d-now,
+  .d-main--tab-progress .d-rhythm,
+  .d-main--tab-progress .d-tasks,
+  .d-main--tab-progress .d-dates,
+  .d-main--tab-progress .d-week,
+  .d-main--tab-progress .d-inbox {
+    display: none;
+  }
+  .d-main--tab-calendar .air,
+  .d-main--tab-calendar .desk-orbit,
+  .d-main--tab-calendar .d-qline,
+  .d-main--tab-calendar .d-now,
+  .d-main--tab-calendar .d-rhythm,
+  .d-main--tab-calendar .d-tasks,
+  .d-main--tab-calendar .d-balance,
+  .d-main--tab-calendar .pulse,
+  .d-main--tab-calendar .d-flash {
+    display: none;
+  }
+
+  /* Орбитальные часы наверху — компактный элегантный циферблат */
+  .desk-orbit {
+    padding: 4px 0 2px;
+  }
+  .desk-orbit__dial {
+    max-width: 136px;
+  }
 
   .air__cities {
     display: grid;
@@ -981,6 +1076,17 @@
     font-size: 16px;
   }
 
+  /* Баланс: ровно 3 кнопки в один сбалансированный ряд */
+  .d-balance .d-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .d-balance .d-actions .d-btn {
+    padding: 6px 6px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
   .d-inbox__bar { flex-direction: column; align-items: stretch; gap: 10px; }
   .d-inbox__btns { width: 100%; justify-content: flex-end; }
   .d-balance__main { font-size: 29px; }
@@ -988,18 +1094,24 @@
 
   .d-habit { min-height: 44px; }
 
+  /* Неделя: жёсткая защита от горизонтального переполнения длинных задач */
   .d-week__head { display: none; }
   .d-week__view { display: none; }
-  .d-week__grid { grid-template-columns: 1fr; }
+  .d-week__grid { grid-template-columns: minmax(0, 1fr); }
   .d-day {
     display: grid;
-    grid-template-columns: 76px 1fr;
+    grid-template-columns: 62px minmax(0, 1fr);
     align-items: center;
     gap: 8px;
-    min-height: 52px;
+    min-height: 50px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
   }
-  .d-day__top { justify-content: flex-start; }
+  .d-day__top { justify-content: flex-start; min-width: 0; }
   .d-day__wd { display: inline; }
+  .d-day__events { min-width: 0; max-width: 100%; overflow: hidden; }
+  .d-pill { max-width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -51,6 +51,7 @@ import {
   patchCareer,
   patchLegend,
   patchSim,
+  recordStudyActivity,
   removeCard,
   removeCrmRow,
   removeTechGap,
@@ -790,6 +791,15 @@ function DeckTab({
                         addTechGapsBatch(set, [g], false);
                         onNotify('Пробел добавлен в «Техпробелы»');
                       }}
+                      onStudyCredit={(mins, src) => {
+                        recordStudyActivity(set, today, {
+                          minutes: mins,
+                          mode: 'net',
+                          coreHabit: 'net',
+                          habitItems: data.habitItems,
+                        });
+                        onNotify(`Разбор ${src === 'gemini' ? 'AI' : 'офлайн'} · +${mins} мин в фокус (.NET)`);
+                      }}
                     />
                   </div>
                 ) : null}
@@ -1190,6 +1200,15 @@ function CodeReviewTab({
             onAddGap={(g) => {
               addTechGapsBatch(set, [g], false);
               onNotify('Пробел добавлен в «Техпробелы»');
+            }}
+            onStudyCredit={(mins, src) => {
+              recordStudyActivity(set, today, {
+                minutes: mins,
+                mode: 'net',
+                coreHabit: 'code',
+                habitItems: data.habitItems,
+              });
+              onNotify(`Live CR ${src === 'gemini' ? 'AI' : 'офлайн'} · +${mins} мин в фокус (.NET)`);
             }}
           />
 

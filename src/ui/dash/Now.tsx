@@ -221,8 +221,22 @@ export function Now({
 
   const finishMain = (): void => {
     if (main === null) return;
+    if (timer !== null) {
+      const elapsedMs = Date.now() - (timer.endsAt - timer.totalMs);
+      const mins = elapsedMs >= 30_000 ? Math.max(1, Math.floor(elapsedMs / MINUTE)) : 0;
+      const tMode = timer.mode ?? 'focus';
+      if (mins > 0) {
+        addFocus(set, today, mins, tMode, data.habitItems);
+        onNotify?.(
+          `Задача выполнена · +${mins} мин (${tMode === 'jp' ? 'Японский и фокус' : tMode === 'net' ? '.NET и фокус' : 'Фокус'})`,
+        );
+      }
+      patchNow(set, { pinned: null, timer: null });
+      notifyFocusTimerStopped();
+    } else {
+      patchNow(set, { pinned: null });
+    }
     toggleTask(set, 'tasks', main.id);
-    patchNow(set, { pinned: null });
   };
 
   const start = (minutes: number): void => {
@@ -233,8 +247,15 @@ export function Now({
 
   const stop = (): void => {
     if (timer === null) return;
-    const elapsed = Math.floor((Date.now() - (timer.endsAt - timer.totalMs)) / MINUTE);
-    addFocus(set, today, elapsed, timer.mode ?? 'focus', data.habitItems);
+    const elapsedMs = Date.now() - (timer.endsAt - timer.totalMs);
+    const elapsed = elapsedMs >= 30_000 ? Math.max(1, Math.floor(elapsedMs / MINUTE)) : 0;
+    const tMode = timer.mode ?? 'focus';
+    if (elapsed > 0) {
+      addFocus(set, today, elapsed, tMode, data.habitItems);
+      onNotify?.(
+        `Зачтено +${elapsed} мин (${tMode === 'jp' ? 'Японский и фокус' : tMode === 'net' ? '.NET и фокус' : 'Фокус'})`,
+      );
+    }
     patchNow(set, { timer: null });
     notifyFocusTimerStopped();
   };
@@ -443,11 +464,21 @@ export function Now({
             </>
           ) : (
             <>
-              <button type="button" class="d-btn d-btn--sm" onClick={() => start(SHORT_MIN)}>
-                25м
+              <button
+                type="button"
+                class="d-btn d-btn--sm d-btn--plus"
+                onClick={() => start(SHORT_MIN)}
+                aria-label="Запустить таймер на 25 минут"
+              >
+                ▶ 25м
               </button>
-              <button type="button" class="d-btn d-btn--sm" onClick={() => start(LONG_MIN)}>
-                45м
+              <button
+                type="button"
+                class="d-btn d-btn--sm"
+                onClick={() => start(LONG_MIN)}
+                aria-label="Запустить таймер на 45 минут"
+              >
+                ▶ 45м
               </button>
             </>
           )}

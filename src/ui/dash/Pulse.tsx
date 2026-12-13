@@ -1,5 +1,7 @@
 import { CardTitle } from './CardTitle';
 import { codeReviewCases } from '../../data/dotnet';
+import { DOTNET_BLOCK_MODULES } from '../../data/dotnet-academy';
+import { JP_LESSONS } from '../../data/jp-curriculum';
 import { totalJpHours, type CustomList, type UiData } from './data';
 import { dispatchSearchTarget, type SearchDeepTarget } from './globalSearch';
 import type { MoneyPort, SectionId } from './model';
@@ -92,42 +94,53 @@ export function computeJapanReadiness(
     rightLabel: debtProgress === null ? '↗' : `${formatReadinessPct(debtProgress)} ↗`,
   };
 
-  // 3. Японский к вылету (Этапы 01–04 + 07 и часы до 950 ч N3; пострелокационные 05–06 не занижают вылет)
+  // 3. Японский к вылету (Этапы 01–04 + 07, 24 урока Академии и часы до 950 ч N3)
   const preStages = data.jpStages.filter((st) => st.code !== '05' && st.code !== '06');
   const activeJpStages = preStages.length > 0 ? preStages : data.jpStages;
   const jpSteps = activeJpStages.flatMap((stage) => stage.steps);
   const jpStepsDone = jpSteps.filter((step) => step.done).length;
+  const jpLessonsDone = JP_LESSONS.filter((l) => Boolean(data.lessonProgress[l.id])).length;
   const jpHours = totalJpHours(data);
   const stepsRatio = jpSteps.length > 0 ? ratio(jpStepsDone, jpSteps.length) : 0;
+  const lessonsRatio = JP_LESSONS.length > 0 ? ratio(jpLessonsDone, JP_LESSONS.length) : 0;
   const hoursRatio = ratio(jpHours, 950);
-  const jpProgress = jpSteps.length > 0 ? (stepsRatio + hoursRatio) / 2 : hoursRatio;
+  const jpProgress =
+    jpSteps.length > 0 ? (stepsRatio + lessonsRatio + hoursRatio) / 3 : (lessonsRatio + hoursRatio) / 2;
   const jpRow: ReadinessRow = {
     key: 'japanese',
     section: 'japanese',
     title: 'Японский → N3 (950 ч)',
-    detail: `${jpStepsDone}/${jpSteps.length} шаг. до вылета · ${jpHours}/950 ч`,
+    detail: `ур. ${jpLessonsDone}/${JP_LESSONS.length} · шаг. ${jpStepsDone}/${jpSteps.length} · ${jpHours}/950 ч`,
     progress: jpProgress,
     rightLabel: `${formatReadinessPct(jpProgress)} ↗`,
   };
 
-  // 4. Middle .NET: оффер (m4 / CRM offer) или прогресс базы (колода + Live CR)
+  // 4. Middle .NET: оффер (m4 / CRM offer) или прогресс базы (9 блоков Академии + колода + Live CR)
   const netCards = data.cards.filter((c) => c.deck === 'net');
   const netKnown = netCards.filter((c) => c.known).length;
   const crDone = codeReviewCases.filter((c) => data.codeReviewDone.includes(c.id)).length;
+  const netBlocksDone = DOTNET_BLOCK_MODULES.filter((m) =>
+    Boolean(data.lessonProgress[m.lessonId]),
+  ).length;
   const hasOffer =
     data.milestones.some((m) => m.id === 'm4' && m.done) ||
     data.crm.some((r) => r.stage === 'offer');
   const netDeckTarget = Math.max(1, Math.ceil(netCards.length * 0.85));
+  const netBlocksRatio =
+    DOTNET_BLOCK_MODULES.length > 0 ? ratio(netBlocksDone, DOTNET_BLOCK_MODULES.length) : 0;
   const netProgress = hasOffer
     ? 1
-    : (ratio(netKnown, netDeckTarget) + ratio(crDone, Math.max(1, codeReviewCases.length))) / 2;
+    : (ratio(netKnown, netDeckTarget) +
+        ratio(crDone, Math.max(1, codeReviewCases.length)) +
+        netBlocksRatio) /
+      3;
   const dotnetRow: ReadinessRow = {
     key: 'dotnet',
     section: 'dotnet',
     title: 'Middle .NET · оффер',
     detail: hasOffer
       ? 'Оффер / веха m4 закрыта ✓'
-      : `карты ${netKnown}/${netCards.length} · CR ${crDone}/${codeReviewCases.length}`,
+      : `блоки ${netBlocksDone}/${DOTNET_BLOCK_MODULES.length} · карты ${netKnown}/${netCards.length} · CR ${crDone}/${codeReviewCases.length}`,
     progress: netProgress,
     rightLabel: `${formatReadinessPct(netProgress)} ↗`,
   };

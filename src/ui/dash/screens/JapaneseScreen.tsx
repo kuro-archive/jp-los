@@ -39,6 +39,7 @@ import {
   importJpCards,
   patchJpVocab,
   patchNow,
+  recordStudyActivity,
   removeCard,
   setJpSessionType,
   speakJapaneseCard,
@@ -1483,6 +1484,16 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
           <JapaneseAiSensei
             onSaveVocab={(f, b) => addCard(set, 'jp', f, b, undefined, today)}
             onNotify={onNotify}
+            onStudyCredit={(mins, src) => {
+              recordStudyActivity(set, today, {
+                minutes: mins,
+                mode: 'jp',
+                jpSessionType: 'grammar',
+                coreHabit: 'jp',
+                habitItems: data.habitItems,
+              });
+              onNotify(`Сэнсэй (${src === 'gemini' ? 'AI' : 'офлайн'}) · +${mins} мин в JP и фокус`);
+            }}
           />
         </div>
       ) : null}

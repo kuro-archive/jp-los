@@ -148,7 +148,9 @@ describe('Mobile UX & Modal Portal Structural Invariants', () => {
 
     expect(shellCss).toContain('animation: viewIn 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards;');
     expect(homeCss).toContain('.d-main .air { order: 1; width: 100%; }');
-    expect(homeCss).toContain('.d-main .desk-orbit { order: 12; }');
+    expect(homeCss).toContain('.d-main .desk-orbit {');
+    expect(homeCss).toContain('order: 2;');
+    expect(homeCss).toContain('.d-home-tabs');
     expect(homeCss).toContain('z-index: 120;');
     expect(weeklyTsx).toContain('ModalPortal');
     expect(eveningTsx).toContain('ModalPortal');

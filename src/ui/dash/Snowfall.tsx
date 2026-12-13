@@ -103,14 +103,14 @@ export function Snowfall({ enabled }: Props): VNode | null {
     if (ctx === null) return;
 
     const sprites: Readonly<Record<SnowLayer, HTMLCanvasElement>> = {
-      near: makeFlakeSprite(3.4, 12, '245, 244, 238', 0.45),
-      mid: makeFlakeSprite(2.4, 5.5, '240, 242, 237', 0.3),
-      far: makeFlakeSprite(1.7, 2.2, '236, 240, 234', 0),
+      near: makeFlakeSprite(2.3, 6.5, '235, 238, 232', 0.24),
+      mid: makeFlakeSprite(1.8, 3.8, '232, 236, 230', 0.18),
+      far: makeFlakeSprite(1.3, 1.8, '228, 234, 228', 0),
     };
     const spriteScaleBase: Readonly<Record<SnowLayer, number>> = {
-      near: 3.4,
-      mid: 2.4,
-      far: 1.7,
+      near: 2.3,
+      mid: 1.8,
+      far: 1.3,
     };
 
     let w = window.innerWidth;
@@ -120,10 +120,12 @@ export function Snowfall({ enabled }: Props): VNode | null {
     let gustPhase = Math.random() * Math.PI * 2;
 
     const buildFlakes = (): void => {
+      const isMobile = w <= 768;
       const ratio = Math.min(1, Math.max(0, (w - 360) / 1160));
-      const total = Math.round(70 + ratio * 20);
-      const nearCount = Math.max(10, Math.round(total * 0.17));
-      const midCount = Math.round(total * 0.43);
+      const total = isMobile ? Math.round(28 + ratio * 12) : Math.round(48 + ratio * 24);
+      const nearCount = Math.max(5, Math.round(total * 0.14));
+      const midCount = Math.round(total * 0.42);
+      const alphaScale = isMobile ? 0.62 : 0.78;
 
       flakes = Array.from({ length: total }, (_, i): Flake => {
         const layer: SnowLayer =
@@ -134,12 +136,12 @@ export function Snowfall({ enabled }: Props): VNode | null {
             layer,
             x: Math.random() * w,
             y: Math.random() * h,
-            r: 2.65 + Math.random() * 0.95,
-            vy: 0.72 + Math.random() * 0.56,
-            vx: 0.16 + Math.random() * 0.28,
-            swayAmp: 0.45 + Math.random() * 0.36,
-            swaySpeed: 0.014 + Math.random() * 0.009,
-            alpha: 0.52 + Math.random() * 0.2,
+            r: (isMobile ? 1.8 : 2.1) + Math.random() * 0.7,
+            vy: 0.6 + Math.random() * 0.48,
+            vx: 0.14 + Math.random() * 0.24,
+            swayAmp: 0.38 + Math.random() * 0.3,
+            swaySpeed: 0.013 + Math.random() * 0.008,
+            alpha: (0.34 + Math.random() * 0.14) * alphaScale,
             phase: Math.random() * Math.PI * 2,
           };
         }
@@ -149,12 +151,12 @@ export function Snowfall({ enabled }: Props): VNode | null {
             layer,
             x: Math.random() * w,
             y: Math.random() * h,
-            r: 1.8 + Math.random() * 0.75,
-            vy: 0.45 + Math.random() * 0.38,
-            vx: 0.1 + Math.random() * 0.2,
-            swayAmp: 0.3 + Math.random() * 0.26,
-            swaySpeed: 0.011 + Math.random() * 0.008,
-            alpha: 0.4 + Math.random() * 0.18,
+            r: 1.45 + Math.random() * 0.55,
+            vy: 0.38 + Math.random() * 0.34,
+            vx: 0.09 + Math.random() * 0.18,
+            swayAmp: 0.25 + Math.random() * 0.22,
+            swaySpeed: 0.01 + Math.random() * 0.007,
+            alpha: (0.26 + Math.random() * 0.12) * alphaScale,
             phase: Math.random() * Math.PI * 2,
           };
         }
@@ -163,12 +165,12 @@ export function Snowfall({ enabled }: Props): VNode | null {
           layer: 'far',
           x: Math.random() * w,
           y: Math.random() * h,
-          r: 1.2 + Math.random() * 0.55,
-          vy: 0.24 + Math.random() * 0.26,
-          vx: 0.05 + Math.random() * 0.14,
-          swayAmp: 0.16 + Math.random() * 0.14,
-          swaySpeed: 0.008 + Math.random() * 0.006,
-          alpha: 0.25 + Math.random() * 0.15,
+          r: 1.0 + Math.random() * 0.45,
+          vy: 0.2 + Math.random() * 0.22,
+          vx: 0.04 + Math.random() * 0.12,
+          swayAmp: 0.14 + Math.random() * 0.12,
+          swaySpeed: 0.007 + Math.random() * 0.006,
+          alpha: (0.16 + Math.random() * 0.1) * alphaScale,
           phase: Math.random() * Math.PI * 2,
         };
       });

@@ -15,6 +15,7 @@ import type { Ymd } from './model';
 import {
   markLessonDone,
   recordExamAttempt,
+  recordStudyActivity,
   toggleCareerCheck,
   upsertFsrsCardsBatch,
 } from './ops';
@@ -75,8 +76,21 @@ export function DotnetAcademyTab({ today, ui, onNotify }: DotnetAcademyProps) {
       passed,
     });
     if (passed) {
+      const wasDone = Boolean(data.lessonProgress[activeModule.lessonId]);
       markLessonDone(set, activeModule.lessonId, today, quizPct);
-      onNotify(`Блок ${activeModule.blockId} сдан: ${quizCorrect}/${quizTotal} (${quizPct}%)`);
+      if (!wasDone) {
+        recordStudyActivity(set, today, {
+          minutes: 20,
+          mode: 'net',
+          coreHabit: 'net',
+          habitItems: data.habitItems,
+        });
+      }
+      onNotify(
+        wasDone
+          ? `Блок ${activeModule.blockId} пересдан: ${quizCorrect}/${quizTotal} (${quizPct}%)`
+          : `Блок ${activeModule.blockId} сдан (${quizPct}%) · +20 мин в фокус (.NET)`,
+      );
     } else {
       onNotify(`Блок ${activeModule.blockId}: ${quizCorrect}/${quizTotal} — отправь пробелы в FSRS и пересдай`);
     }
@@ -104,6 +118,13 @@ export function DotnetAcademyTab({ today, ui, onNotify }: DotnetAcademyProps) {
     );
   };
 
+  const selectModule = (blockId: FlashcardBlockId): void => {
+    setSelectedBlock(blockId);
+    setAnswers({});
+    setChecked(false);
+  };
+  const prevModule =
+    DOTNET_BLOCK_MODULES.find((m) => m.blockId === activeModule.blockId - 1) ?? null;
   const nextModule =
     DOTNET_BLOCK_MODULES.find((m) => m.blockId === activeModule.blockId + 1) ?? null;
 
@@ -154,9 +175,29 @@ export function DotnetAcademyTab({ today, ui, onNotify }: DotnetAcademyProps) {
           </div>
 
           <article class="d-acad-detail">
-            <div class="d-muted-sm d-num">
-              {activeModule.levelTag}
-              {entry ? ` · закрыт ${formatShort(entry.doneAt)}` : ' · в работе'}
+            <div class="d-acad-nav-bar d-mb-8">
+              <div class="d-muted-sm d-num">
+                {activeModule.levelTag}
+                {entry ? ` · закрыт ${formatShort(entry.doneAt)}` : ' · в работе'}
+              </div>
+              <div class="d-row-gap-6">
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm"
+                  disabled={!prevModule}
+                  onClick={() => prevModule && selectModule(prevModule.blockId)}
+                >
+                  ← Пред
+                </button>
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm"
+                  disabled={!nextModule}
+                  onClick={() => nextModule && selectModule(nextModule.blockId)}
+                >
+                  След →
+                </button>
+              </div>
             </div>
             <h3 class="d-acad-title">{activeModule.title}</h3>
             <p class="d-muted-sm d-mb-10">{activeModule.summary}</p>
@@ -274,8 +315,19 @@ export function DotnetAcademyTab({ today, ui, onNotify }: DotnetAcademyProps) {
                   type="button"
                   class="d-btn d-btn--sm"
                   onClick={() => {
+                    const wasDone = Boolean(data.lessonProgress[activeModule.lessonId]);
                     markLessonDone(set, activeModule.lessonId, today, checked ? quizPct : undefined);
-                    onNotify(`Блок ${activeModule.blockId} отмечен пройденным`);
+                    if (!wasDone) {
+                      recordStudyActivity(set, today, {
+                        minutes: 20,
+                        mode: 'net',
+                        coreHabit: 'net',
+                        habitItems: data.habitItems,
+                      });
+                      onNotify(`Блок ${activeModule.blockId} завершён · +20 мин в фокус (.NET)`);
+                    } else {
+                      onNotify(`Блок ${activeModule.blockId} уже отмечен пройденным.`);
+                    }
                   }}
                 >
                   Отметить блок пройденным

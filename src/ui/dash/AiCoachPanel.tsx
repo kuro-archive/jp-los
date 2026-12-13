@@ -20,6 +20,7 @@ export interface DotnetAiCoachProps {
   readonly userAnswer: string;
   readonly compact?: boolean;
   readonly onAddGap?: (gapText: string) => void;
+  readonly onStudyCredit?: (minutes: number, source: 'offline' | 'gemini') => void;
 }
 
 export function DotnetAiCoach({
@@ -30,6 +31,7 @@ export function DotnetAiCoach({
   userAnswer,
   compact = false,
   onAddGap,
+  onStudyCredit,
 }: DotnetAiCoachProps) {
   const [aiAvailable, setAiAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,6 +66,7 @@ export function DotnetAiCoach({
     if (!preferAi || !aiAvailable) {
       setSource('offline');
       setResult(evaluateDotnetOffline(req));
+      onStudyCredit?.(5, 'offline');
       return;
     }
     setBusy(true);
@@ -72,11 +75,13 @@ export function DotnetAiCoach({
     if (!res.ok) {
       setSource('offline');
       setResult(evaluateDotnetOffline(req));
+      onStudyCredit?.(5, 'offline');
       if (!res.offline) setError(res.error);
       return;
     }
     setSource('gemini');
     setResult(res.data);
+    onStudyCredit?.(5, 'gemini');
   };
 
   return (
@@ -184,6 +189,7 @@ export function DotnetAiCoach({
 export interface JapaneseAiSenseiProps {
   readonly onSaveVocab: (front: string, back: string) => void;
   readonly onNotify: (msg: string) => void;
+  readonly onStudyCredit?: (minutes: number, source: 'offline' | 'gemini') => void;
 }
 
 const SCENARIOS = [
@@ -196,7 +202,11 @@ const SCENARIOS = [
 
 type ScenarioId = (typeof SCENARIOS)[number]['id'];
 
-export function JapaneseAiSensei({ onSaveVocab, onNotify }: JapaneseAiSenseiProps) {
+export function JapaneseAiSensei({
+  onSaveVocab,
+  onNotify,
+  onStudyCredit,
+}: JapaneseAiSenseiProps) {
   const [mode, setMode] = useState<'roleplay' | 'check'>('roleplay');
   const [level, setLevel] = useState<'N5' | 'N4' | 'N3'>('N5');
   const [scenario, setScenario] = useState<ScenarioId>('konbini');
@@ -242,6 +252,7 @@ export function JapaneseAiSensei({ onSaveVocab, onNotify }: JapaneseAiSenseiProp
         ...prev,
         { id: `${Date.now()}`, user: msg, source: 'offline', res: offlineRes },
       ]);
+      onStudyCredit?.(3, 'offline');
       setInput('');
       return;
     }
@@ -256,6 +267,7 @@ export function JapaneseAiSensei({ onSaveVocab, onNotify }: JapaneseAiSenseiProp
         ...prev,
         { id: `${Date.now()}`, user: msg, source: 'offline', res: offlineRes },
       ]);
+      onStudyCredit?.(3, 'offline');
       setInput('');
       if (!res.offline) setError(res.error);
       return;
@@ -265,6 +277,7 @@ export function JapaneseAiSensei({ onSaveVocab, onNotify }: JapaneseAiSenseiProp
       ...prev,
       { id: `${Date.now()}`, user: msg, source: 'gemini', res: res.data },
     ]);
+    onStudyCredit?.(3, 'gemini');
     setInput('');
   };
 

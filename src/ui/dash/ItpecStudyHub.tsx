@@ -13,6 +13,7 @@ import type { Ymd } from './model';
 import {
   markLessonDone,
   recordExamAttempt,
+  recordStudyActivity,
   toggleCareerCheck,
   toggleLessonDone,
 } from './ops';
@@ -56,6 +57,12 @@ export function ItpecFeView({ today, ui, onNotify }: StudyHubProps) {
     () => ITPEC_DOMAINS.find((d) => d.id === selectedDomainId) ?? ITPEC_DOMAINS[0]!,
     [selectedDomainId],
   );
+  const activeDomainIdx = ITPEC_DOMAINS.findIndex((d) => d.id === activeDomain.id);
+  const prevDomain = activeDomainIdx > 0 ? ITPEC_DOMAINS[activeDomainIdx - 1]! : null;
+  const nextDomain =
+    activeDomainIdx >= 0 && activeDomainIdx < ITPEC_DOMAINS.length - 1
+      ? ITPEC_DOMAINS[activeDomainIdx + 1]!
+      : null;
 
   const domainsDone = useMemo(
     () => ITPEC_DOMAINS.filter((d) => Boolean(data.lessonProgress[d.id])).length,
@@ -89,10 +96,16 @@ export function ItpecFeView({ today, ui, onNotify }: StudyHubProps) {
       total,
       passed,
     });
+    recordStudyActivity(set, today, {
+      minutes: 20,
+      mode: 'net',
+      coreHabit: 'net',
+      habitItems: data.habitItems,
+    });
     onNotify(
       passed
-        ? `ITPEC FE: СДАНО (${score}/${total} · ${pct}%)`
-        : `ITPEC FE: ${score}/${total} (${pct}%) — разбери слабые домены`,
+        ? `ITPEC FE: СДАНО (${score}/${total} · ${pct}%) · +20 мин в фокус`
+        : `ITPEC FE: ${score}/${total} (${pct}%) · +20 мин в фокус`,
     );
   };
 
@@ -155,8 +168,28 @@ export function ItpecFeView({ today, ui, onNotify }: StudyHubProps) {
             </div>
 
             <article class="d-acad-detail">
-              <div class="d-muted-sm d-num">
-                {activeDomain.code} · {activeDomain.weightHint}
+              <div class="d-acad-nav-bar d-mb-8">
+                <div class="d-muted-sm d-num">
+                  {activeDomain.code} · {activeDomain.weightHint}
+                </div>
+                <div class="d-row-gap-6">
+                  <button
+                    type="button"
+                    class="d-btn d-btn--sm"
+                    disabled={!prevDomain}
+                    onClick={() => prevDomain && setSelectedDomainId(prevDomain.id)}
+                  >
+                    ← Пред
+                  </button>
+                  <button
+                    type="button"
+                    class="d-btn d-btn--sm"
+                    disabled={!nextDomain}
+                    onClick={() => nextDomain && setSelectedDomainId(nextDomain.id)}
+                  >
+                    След →
+                  </button>
+                </div>
               </div>
               <h3 class="d-acad-title">{activeDomain.title}</h3>
               <p class="d-muted-sm d-mb-10">{activeDomain.summary}</p>
@@ -187,7 +220,13 @@ export function ItpecFeView({ today, ui, onNotify }: StudyHubProps) {
                       onNotify(`Отметка снята: ${activeDomain.code}`);
                     } else {
                       markLessonDone(set, activeDomain.id, today);
-                      onNotify(`Домен ${activeDomain.code} отмечен изученным`);
+                      recordStudyActivity(set, today, {
+                        minutes: 20,
+                        mode: 'net',
+                        coreHabit: 'net',
+                        habitItems: data.habitItems,
+                      });
+                      onNotify(`Домен ${activeDomain.code} изучен · +20 мин в фокус`);
                     }
                   }}
                 >
@@ -343,7 +382,17 @@ export function SpoPracticeHub({ today, ui, onNotify }: StudyHubProps) {
                     class={done ? 'd-btn d-btn--sm d-btn--primary' : 'd-btn d-btn--sm'}
                     onClick={() => {
                       toggleLessonDone(set, proj.id, today);
-                      onNotify(done ? 'Статус проекта снят' : `Проект отмечен сданным: ${proj.title}`);
+                      if (!done) {
+                        recordStudyActivity(set, today, {
+                          minutes: 30,
+                          mode: 'net',
+                          coreHabit: 'code',
+                          habitItems: data.habitItems,
+                        });
+                        onNotify(`Проект сдан: ${proj.title} · +30 мин в фокус`);
+                      } else {
+                        onNotify('Статус проекта снят');
+                      }
                     }}
                   >
                     {done ? '✓ Сдано' : 'Отметить'}

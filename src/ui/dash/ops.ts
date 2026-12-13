@@ -228,14 +228,47 @@ export function addFocus(
   minutes: number,
   mode: 'focus' | 'jp' | 'net' = 'focus',
   habitItems?: readonly HabitItem[],
+  jpSessionType?: JpSessionType,
 ): void {
-  if (!Number.isFinite(minutes) || minutes <= 0) return;
-  set('focus', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + minutes }));
+  const cleanMin = Math.round(minutes);
+  if (!Number.isFinite(cleanMin) || cleanMin <= 0) return;
+  set('focus', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + cleanMin }));
   if (mode === 'jp') {
-    addJpMinutes(set, today, minutes, undefined, habitItems);
+    addJpMinutes(set, today, cleanMin, jpSessionType, habitItems);
   } else if (mode === 'net') {
     markCoreHabitDone(set, today, 'code', habitItems);
   }
+}
+
+export interface StudyActivityCredit {
+  readonly minutes: number;
+  readonly mode: 'focus' | 'jp' | 'net';
+  readonly jpSessionType?: JpSessionType;
+  readonly coreHabit?: CoreHabit;
+  readonly habitItems?: readonly HabitItem[];
+}
+
+/**
+ * Единая точка авто-учёта времени и привычек для всех учебных активностей
+ * (таймер, уроки Академий, экзамены, FSRS, Live Code Review, AI-тренеры).
+ */
+export function recordStudyActivity(
+  set: Setter,
+  today: Ymd,
+  activity: StudyActivityCredit,
+): number {
+  const cleanMin = Math.round(activity.minutes);
+  if (!Number.isFinite(cleanMin) || cleanMin <= 0) return 0;
+  set('focus', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + cleanMin }));
+  if (activity.mode === 'jp') {
+    addJpMinutes(set, today, cleanMin, activity.jpSessionType, activity.habitItems);
+  }
+  if (activity.coreHabit !== undefined) {
+    markCoreHabitDone(set, today, activity.coreHabit, activity.habitItems);
+  } else if (activity.mode === 'net') {
+    markCoreHabitDone(set, today, 'net', activity.habitItems);
+  }
+  return cleanMin;
 }
 
 export function addJpMinutes(
@@ -601,7 +634,11 @@ export function gradeCardSrs(
       };
     }),
   );
-  set('flashLog', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + 1 }));
+  let nextFlashCount = 0;
+  set('flashLog', (prev) => {
+    nextFlashCount = (prev[today] ?? 0) + 1;
+    return { ...prev, [today]: nextFlashCount };
+  });
   if (known) {
     set('techGaps', (prev) => {
       let touched = false;
@@ -614,7 +651,18 @@ export function gradeCardSrs(
     });
   }
   if (answeredDeck !== null) {
-    markCoreHabitDone(set, today, answeredDeck === 'net' ? 'net' : 'jp', habitItems);
+    const core: CoreHabit = answeredDeck === 'net' ? 'net' : 'jp';
+    markCoreHabitDone(set, today, core, habitItems);
+    // ~30 сек/карточка: мгновенный +1 мин с 1-й карты и далее каждые 2 карты (10 карт = +5 мин)
+    if (nextFlashCount % 2 === 1) {
+      recordStudyActivity(set, today, {
+        minutes: 1,
+        mode: answeredDeck === 'jp' ? 'jp' : 'net',
+        jpSessionType: answeredDeck === 'jp' ? 'anki' : undefined,
+        coreHabit: core,
+        habitItems,
+      });
+    }
   }
 }
 
@@ -774,11 +822,20 @@ export function toggleCodeReview(
   today?: Ymd,
   habitItems?: readonly HabitItem[],
 ): void {
+  let addedNow = false;
   set('codeReviewDone', (prev) => {
     const adding = !prev.includes(caseId);
-    if (adding && today !== undefined) markCoreHabitDone(set, today, 'code', habitItems);
+    addedNow = adding;
     return adding ? [...prev, caseId] : prev.filter((x) => x !== caseId);
   });
+  if (addedNow && today !== undefined) {
+    recordStudyActivity(set, today, {
+      minutes: 15,
+      mode: 'net',
+      coreHabit: 'code',
+      habitItems,
+    });
+  }
 }
 
 export function setCodeReviewNote(set: Setter, caseId: string, note: string): void {

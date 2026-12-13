@@ -17,9 +17,9 @@ import { formatShort } from './dates';
 import { IconSpeaker } from './icons';
 import type { Ymd } from './model';
 import {
-  addJpMinutes,
   markLessonDone,
   recordExamAttempt,
+  recordStudyActivity,
   speakJapanese,
   upsertFsrsCardsBatch,
 } from './ops';
@@ -81,17 +81,42 @@ export function JpCourseView({ today, ui, onNotify }: JpAcademyProps) {
   const handleCheckQuiz = (): void => {
     setCheckedQuiz(true);
     if (quizScorePct >= 67) {
+      const wasDone = Boolean(data.lessonProgress[activeLesson.id]);
       markLessonDone(set, activeLesson.id, today, quizScorePct);
-      onNotify(`Квиз пройден: ${quizCorrect}/${quizTotal} (${quizScorePct}%). Урок отмечен.`);
+      if (!wasDone) {
+        recordStudyActivity(set, today, {
+          minutes: activeLesson.estMinutes,
+          mode: 'jp',
+          jpSessionType: 'grammar',
+          coreHabit: 'jp',
+          habitItems: data.habitItems,
+        });
+      }
+      onNotify(
+        wasDone
+          ? `Квиз пройден: ${quizCorrect}/${quizTotal} (${quizScorePct}%).`
+          : `Квиз пройден (${quizScorePct}%) · +${activeLesson.estMinutes} мин в JP и фокус`,
+      );
     } else {
       onNotify(`Результат ${quizCorrect}/${quizTotal} — разбери подсказки и попробуй ещё раз.`);
     }
   };
 
   const handleCompleteAndLog = (): void => {
+    const wasDone = Boolean(data.lessonProgress[activeLesson.id]);
     markLessonDone(set, activeLesson.id, today, checkedQuiz ? quizScorePct : undefined);
-    addJpMinutes(set, today, activeLesson.estMinutes, 'grammar', data.habitItems);
-    onNotify(`Урок #${activeLesson.order} завершён · +${activeLesson.estMinutes} мин в лог JP`);
+    if (!wasDone) {
+      recordStudyActivity(set, today, {
+        minutes: activeLesson.estMinutes,
+        mode: 'jp',
+        jpSessionType: 'grammar',
+        coreHabit: 'jp',
+        habitItems: data.habitItems,
+      });
+      onNotify(`Урок #${activeLesson.order} завершён · +${activeLesson.estMinutes} мин в JP и фокус`);
+    } else {
+      onNotify(`Урок #${activeLesson.order} уже засчитан ранее.`);
+    }
   };
 
   const handlePushVocab = (): void => {
@@ -103,6 +128,7 @@ export function JpCourseView({ today, ui, onNotify }: JpAcademyProps) {
     }
   };
 
+  const prevLesson = JP_LESSONS.find((l) => l.order === activeLesson.order - 1) ?? null;
   const nextLesson = JP_LESSONS.find((l) => l.order === activeLesson.order + 1) ?? null;
 
   return (
@@ -172,16 +198,32 @@ export function JpCourseView({ today, ui, onNotify }: JpAcademyProps) {
           </div>
 
           <article class="d-acad-detail">
-            <div class="d-row-between d-mb-8">
-              <div>
-                <div class="d-muted-sm d-num">
-                  Урок {activeLesson.order} из {JP_LESSONS.length} · ~{activeLesson.estMinutes} мин
-                  {lessonEntry ? ` · пройден ${formatShort(lessonEntry.doneAt)}` : ''}
-                </div>
-                <h3 class="d-acad-title">{activeLesson.title}</h3>
-                <p class="d-muted-sm">{activeLesson.subtitle}</p>
+            <div class="d-acad-nav-bar d-mb-8">
+              <div class="d-muted-sm d-num">
+                Урок {activeLesson.order} из {JP_LESSONS.length} · ~{activeLesson.estMinutes} мин
+                {lessonEntry ? ` · пройден ${formatShort(lessonEntry.doneAt)}` : ''}
+              </div>
+              <div class="d-row-gap-6">
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm"
+                  disabled={!prevLesson}
+                  onClick={() => prevLesson && selectLesson(prevLesson)}
+                >
+                  ← Пред
+                </button>
+                <button
+                  type="button"
+                  class="d-btn d-btn--sm"
+                  disabled={!nextLesson}
+                  onClick={() => nextLesson && selectLesson(nextLesson)}
+                >
+                  След →
+                </button>
               </div>
             </div>
+            <h3 class="d-acad-title">{activeLesson.title}</h3>
+            <p class="d-muted-sm d-mb-10">{activeLesson.subtitle}</p>
 
             {/* Правила и грамматика */}
             <div class="d-acad-block">
@@ -405,11 +447,18 @@ export function JlptExamSimulator({ today, ui, onNotify }: JpAcademyProps) {
       total,
       passed,
     });
-    addJpMinutes(set, today, Math.max(10, Math.round(exam.durationMin * 0.7)), 'reading', data.habitItems);
+    const examMins = Math.max(10, Math.round(exam.durationMin * 0.7));
+    recordStudyActivity(set, today, {
+      minutes: examMins,
+      mode: 'jp',
+      jpSessionType: 'reading',
+      coreHabit: 'jp',
+      habitItems: data.habitItems,
+    });
     onNotify(
       passed
-        ? `${exam.title}: СДАНО (${score}/${total} · ${pct}%)`
-        : `${exam.title}: ${score}/${total} (${pct}%) — разбери ошибки ниже`,
+        ? `${exam.title}: СДАНО (${score}/${total} · ${pct}%) · +${examMins} мин в JP и фокус`
+        : `${exam.title}: ${score}/${total} (${pct}%) · +${examMins} мин в JP и фокус`,
     );
   };
 

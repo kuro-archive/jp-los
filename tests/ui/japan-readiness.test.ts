@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { JP_LESSONS } from '../../src/data/jp-curriculum';
 import { EMPTY_DATA, type UiData } from '../../src/ui/dash/data';
 import type { MoneyPort } from '../../src/ui/dash/model';
 import { computeJapanReadiness, formatReadinessPct } from '../../src/ui/dash/Pulse';
@@ -68,9 +69,10 @@ describe('Карточка «Готовность к Японии» (Pulse.tsx)'
     expect(coe?.detail).toContain('¥0 из ¥2\u00a0000\u00a0000');
     expect(debt?.detail).toContain('74\u00a0564 ₽');
     expect(debt?.detail).toContain('≈ 15 смен');
-    expect(jp?.detail).toContain('шаг. до вылета · 0/950 ч');
+    expect(jp?.detail).toContain(`ур. 0/${JP_LESSONS.length} · шаг. 0/`);
+    expect(jp?.detail).toContain('0/950 ч');
     expect(dotnet?.key).toBe('dotnet');
-    expect(dotnet?.detail).toContain('карты 0/');
+    expect(dotnet?.detail).toContain('блоки 0/9 · карты 0/');
     expect(milestones?.title).toBe('Вехи до вылета m1–m8');
     expect(milestones?.detail).toContain('0/8 · далее 01:');
     expect(milestones?.deepTarget).toMatchObject({ section: 'projects', subtab: 'milestones' });
@@ -136,8 +138,12 @@ describe('Карточка «Готовность к Японии» (Pulse.tsx)'
   });
 
   it('показывает 100% ✓ только когда закрыты все 6 треков до вылета', () => {
+    const allJpLessonsDone = Object.fromEntries(
+      JP_LESSONS.map((l) => [l.id, { doneAt: '2026-12-13', quizScore: 100 }]),
+    );
     const doneData: UiData = {
       ...EMPTY_DATA,
+      lessonProgress: allJpLessonsDone,
       jpVocab: { words: 3000, kanji: 600, baseMinutes: 950 * 60 },
       jpStages: EMPTY_DATA.jpStages.map((st) => ({
         ...st,
