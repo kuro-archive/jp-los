@@ -2613,4 +2613,98 @@
   }
 }
 
+/* ---------- Кастомный комбобокс коллекций (вместо сломанного datalist на Android) ---------- */
+.d-combo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.d-combo__input {
+  padding-right: 40px;
+}
+.d-combo__toggle {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--t), background var(--t);
+}
+.d-combo__toggle:hover,
+.d-combo__toggle.is-open {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.d-combo__toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.d-combo__menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.d-combo__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: 400 13.5px/1.3 var(--sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t), color var(--t);
+}
+.d-combo__item:hover {
+  background: var(--surface-2);
+}
+.d-combo__item.is-on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-weight: 500;
+}
+.d-combo__item--clear {
+  margin-top: 3px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0 0 7px 7px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.d-combo__item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+
 

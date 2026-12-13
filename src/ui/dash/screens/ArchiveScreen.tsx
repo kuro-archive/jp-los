@@ -340,6 +340,15 @@ function renderMarkdownBlocks(md: string) {
 
 /* ---------- 2) Markdown-заметки + перевод строк из Быстрого блокнота ---------- */
 
+const DEFAULT_NOTE_COLLECTIONS = [
+  'Конспекты',
+  'Идеи',
+  'Япония',
+  '.NET',
+  'Учёба',
+  'Личное',
+] as const;
+
 function NotesTab({
   ui,
   onNotify,
@@ -363,6 +372,8 @@ function NotesTab({
   );
   const [filter, setFilter] = useState('');
   const [preview, setPreview] = useState(false);
+  const [collectionMenuOpen, setCollectionMenuOpen] = useState(false);
+  const comboRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (focusNoteId) {
@@ -371,11 +382,41 @@ function NotesTab({
     }
   }, [focusNoteId]);
 
+  useEffect(() => {
+    if (!collectionMenuOpen) return;
+    const onPointerDown = (e: PointerEvent): void => {
+      if (comboRef.current && !comboRef.current.contains(e.target as Node)) {
+        setCollectionMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setCollectionMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [collectionMenuOpen]);
+
   const collections = useMemo(
     () =>
       Array.from(new Set(activeNotes.map((n) => n.collection).filter((c) => c !== ''))).sort(),
     [activeNotes],
   );
+
+  const collectionChoices = useMemo(() => {
+    const seen = new Set<string>(collections);
+    const merged = [...collections];
+    for (const preset of DEFAULT_NOTE_COLLECTIONS) {
+      if (!seen.has(preset)) {
+        seen.add(preset);
+        merged.push(preset);
+      }
+    }
+    return merged;
+  }, [collections]);
 
   // Если выбранная коллекция исчезла (последняя заметка удалена/переименована) — фильтр не «залипает».
   const activeFilter = filter !== '' && collections.includes(filter) ? filter : '';
@@ -600,23 +641,64 @@ function NotesTab({
                       updateNote(set, current.id, { title: e.currentTarget.value })
                     }
                   />
-                  <input
-                    class="d-input d-input--compact"
-                    type="text"
-                    list="d-collections"
-                    placeholder="Коллекция (Конспекты, Идеи, Япония...)"
-                    value={current.collection}
-                    maxLength={40}
-                    onInput={(e) =>
-                      updateNote(set, current.id, { collection: e.currentTarget.value })
-                    }
-                  />
+                  <div class="d-combo" ref={comboRef}>
+                    <input
+                      class="d-input d-input--compact d-combo__input"
+                      type="text"
+                      placeholder="Коллекция (Конспекты, Идеи, Япония...)"
+                      value={current.collection}
+                      maxLength={40}
+                      onInput={(e) =>
+                        updateNote(set, current.id, { collection: e.currentTarget.value })
+                      }
+                    />
+                    <button
+                      type="button"
+                      class={collectionMenuOpen ? 'd-combo__toggle is-open' : 'd-combo__toggle'}
+                      aria-label="Выбрать коллекцию"
+                      aria-expanded={collectionMenuOpen}
+                      aria-haspopup="listbox"
+                      onClick={() => setCollectionMenuOpen((open) => !open)}
+                    >
+                      {collectionMenuOpen ? '▴' : '▾'}
+                    </button>
+                    {collectionMenuOpen ? (
+                      <div class="d-combo__menu" role="listbox" aria-label="Коллекции заметок">
+                        {collectionChoices.map((choice) => {
+                          const isSelected = current.collection === choice;
+                          return (
+                            <button
+                              key={choice}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              class={isSelected ? 'd-combo__item is-on' : 'd-combo__item'}
+                              onClick={() => {
+                                updateNote(set, current.id, { collection: choice });
+                                setCollectionMenuOpen(false);
+                              }}
+                            >
+                              <span>{choice}</span>
+                              {isSelected ? <span aria-hidden="true">✓</span> : null}
+                            </button>
+                          );
+                        })}
+                        {current.collection !== '' ? (
+                          <button
+                            type="button"
+                            class="d-combo__item d-combo__item--clear"
+                            onClick={() => {
+                              updateNote(set, current.id, { collection: '' });
+                              setCollectionMenuOpen(false);
+                            }}
+                          >
+                            <span>Без коллекции</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
-                <datalist id="d-collections">
-                  {collections.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
                 <DraftTextarea
                   key={current.id}
                   value={current.body}
