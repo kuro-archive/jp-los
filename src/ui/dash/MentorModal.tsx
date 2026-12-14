@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   checkCoachStatus,
   requestMentorCoach,
@@ -61,11 +61,15 @@ export function MentorModal({
   const defaultTone: MentorTone = dayMode === 'low' ? 'crisis' : 'tough';
   const [tone, setTone] = useState<MentorTone>(defaultTone);
   const [question, setQuestion] = useState('');
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [lastQuestion, setLastQuestion] = useState<string | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [engineMode, setEngineMode] = useState<'offline' | 'live'>('offline');
   const [liveAvailable, setLiveAvailable] = useState<boolean | null>(null);
   const [history, setHistory] = useState<readonly MentorHistoryItem[]>([]);
   const [addedTitles, setAddedTitles] = useState<readonly string[]>([]);
+  const replyCardRef = useRef<HTMLElement | null>(null);
 
   const context = useMemo(
     () => buildMentorContext({ today, data: ui.data, money, dayMode, risks }),
@@ -95,11 +99,32 @@ export function MentorModal({
     };
   }, [onClose]);
 
-  const askMentor = async (promptText: string, nextTone: MentorTone = tone): Promise<void> => {
+  const scrollReplyIntoView = (): void => {
+    window.requestAnimationFrame(() => {
+      replyCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  };
+
+  const askMentor = async (
+    promptText: string,
+    nextTone: MentorTone = tone,
+    forceStatusRecheck = false,
+  ): Promise<void> => {
     const cleanQ = promptText.trim() || QUICK_PROMPTS[0]!;
     setLoading(true);
+    setPendingQuestion(cleanQ);
+    setLiveError(null);
+    scrollReplyIntoView();
+
     try {
-      const status = liveAvailable === null ? await checkCoachStatus() : { available: liveAvailable };
+      const status =
+        forceStatusRecheck || liveAvailable === null
+          ? await checkCoachStatus(forceStatusRecheck)
+          : { available: liveAvailable };
+      if (forceStatusRecheck || liveAvailable === null) {
+        setLiveAvailable(status.available);
+      }
+
       if (status.available) {
         const res = await requestMentorCoach({
           tone: nextTone,
@@ -111,20 +136,25 @@ export function MentorModal({
           setReply(res.data);
           setEngineMode('live');
           setLiveAvailable(true);
+          setLastQuestion(cleanQ);
+          setLiveError(null);
           recordStudyActivity(ui.set, today, {
             minutes: 2,
             mode: 'focus',
             habitItems: ui.data.habitItems,
           });
           setHistory((prev) => [
-            ...prev.slice(-4),
+            ...prev.slice(-8),
             { role: 'user', text: cleanQ },
             { role: 'mentor', text: `${res.data.headline}. ${res.data.realityCheck}` },
           ]);
           setQuestion('');
-          onNotify('Разбор Наставника (AI) · +2 мин в фокус');
+          onNotify('Ответ Наставника (AI) · +2 мин в фокус');
+          scrollReplyIntoView();
           return;
         }
+        // Не проглатываем ошибку AI молча — показываем точную причину и даём офлайн-разбор
+        setLiveError(res.error);
       }
 
       const offlineRes = generateMentorNudgeOffline({
@@ -135,19 +165,26 @@ export function MentorModal({
       });
       setReply(offlineRes);
       setEngineMode('offline');
+      setLastQuestion(cleanQ);
       recordStudyActivity(ui.set, today, {
         minutes: 2,
         mode: 'focus',
         habitItems: ui.data.habitItems,
       });
       setHistory((prev) => [
-        ...prev.slice(-4),
+        ...prev.slice(-8),
         { role: 'user', text: cleanQ },
         { role: 'mentor', text: `${offlineRes.headline}. ${offlineRes.realityCheck}` },
       ]);
       setQuestion('');
-      onNotify('Разбор Наставника · +2 мин в фокус');
+      onNotify(
+        status.available
+          ? 'AI не ответил — показан офлайн-разбор'
+          : 'Разбор Наставника (офлайн) · +2 мин в фокус',
+      );
+      scrollReplyIntoView();
     } finally {
+      setPendingQuestion(null);
       setLoading(false);
     }
   };
@@ -156,7 +193,7 @@ export function MentorModal({
     setTone(next);
     const localPreview = generateMentorNudgeOffline({
       tone: next,
-      question: question.trim() || QUICK_PROMPTS[0]!,
+      question: question.trim() || lastQuestion || QUICK_PROMPTS[0]!,
       context,
       history,
     });
@@ -182,6 +219,7 @@ export function MentorModal({
 
   const modeLabel =
     dayMode === 'shift' ? 'Смена' : dayMode === 'low' ? 'Выжат' : 'Обычный';
+  const prevHistoryTurns = history.length > 2 ? history.slice(0, -2) : [];
 
   return (
     <ModalPortal>
@@ -249,7 +287,44 @@ export function MentorModal({
               ))}
             </div>
 
-            <section class="d-mentor__card" aria-live="polite">
+            <section
+              ref={replyCardRef}
+              class={`d-mentor__card${loading ? ' is-loading' : ''}`}
+              aria-live="polite"
+            >
+              {pendingQuestion ? (
+                <div class="d-mentor__asked">
+                  <span class="d-mentor__asked-lbl">Ваш вопрос · думает…</span>
+                  <p class="d-mentor__asked-text">{pendingQuestion}</p>
+                </div>
+              ) : lastQuestion ? (
+                <div class="d-mentor__asked">
+                  <span class="d-mentor__asked-lbl">
+                    Ваш вопрос · {engineMode === 'live' ? 'ответ Gemini AI' : 'офлайн-разбор'}
+                  </span>
+                  <p class="d-mentor__asked-text">{lastQuestion}</p>
+                </div>
+              ) : null}
+
+              {liveError ? (
+                <div class="d-mentor__err" role="alert">
+                  <div class="d-mentor__err-copy">
+                    <strong>Живой AI не ответил:</strong> {liveError}
+                    <small>Ниже показан резервный офлайн-разбор по вашим цифрам.</small>
+                  </div>
+                  {lastQuestion ? (
+                    <button
+                      type="button"
+                      class="d-btn d-btn--xs"
+                      disabled={loading}
+                      onClick={() => void askMentor(lastQuestion, tone, true)}
+                    >
+                      Повторить AI
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
               <p class="d-mentor__headline">{reply.headline}</p>
               <p class="d-mentor__body">{reply.realityCheck}</p>
 
@@ -294,6 +369,22 @@ export function MentorModal({
 
               {reply.followUp ? <p class="d-mentor__follow">{reply.followUp}</p> : null}
             </section>
+
+            {prevHistoryTurns.length > 0 ? (
+              <details class="d-mentor__hist">
+                <summary>Предыдущие реплики беседы ({Math.floor(prevHistoryTurns.length / 2)})</summary>
+                <div class="d-mentor__hist-list">
+                  {prevHistoryTurns.map((item, idx) => (
+                    <div
+                      key={`${idx}_${item.role}`}
+                      class={`d-mentor__hist-item is-${item.role}`}
+                    >
+                      <span>{item.role === 'user' ? 'Вы' : 'Наставник'}:</span> {item.text}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ) : null}
 
             <div class="d-mentor__prompts">
               {QUICK_PROMPTS.map((p) => (

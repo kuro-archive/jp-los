@@ -118,14 +118,28 @@ async function callGeminiJson(apiKey, { systemInstruction, contents, responseSch
   );
 
   if (!res.ok) {
-    throw new Error(`Gemini HTTP ${res.status}`);
+    let detail = '';
+    try {
+      const errJson = await res.json();
+      detail = cleanStr(errJson?.error?.message, 180);
+    } catch {
+      /* ignore non-JSON error body */
+    }
+    const err = new Error(detail ? `Gemini HTTP ${res.status}: ${detail}` : `Gemini HTTP ${res.status}`);
+    err.httpStatus = res.status;
+    throw err;
   }
   const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (typeof text !== 'string' || !text.trim()) {
-    throw new Error('Empty Gemini response');
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (typeof rawText !== 'string' || !rawText.trim()) {
+    throw new Error('Пустой ответ от Gemini API');
   }
-  return JSON.parse(text.trim());
+  const cleaned = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(cleaned);
 }
 
 async function handleDotnet(body, apiKey) {
@@ -597,9 +611,14 @@ export default {
             return jsonResponse({ error: 'Маршрут не найден.' }, 404, origin, isAllowedOrigin);
         }
         return jsonResponse(result.data, result.status, origin, isAllowedOrigin);
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? cleanStr(err.message, 220) : '';
         return jsonResponse(
-          { error: 'Не удалось получить ответ от Gemini. Попробуйте чуть позже.' },
+          {
+            error: msg
+              ? `Ошибка Gemini: ${msg}`
+              : 'Не удалось получить ответ от Gemini. Попробуйте чуть позже.',
+          },
           502,
           origin,
           isAllowedOrigin,

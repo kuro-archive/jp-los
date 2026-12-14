@@ -292,9 +292,33 @@ export function generateMentorNudgeOffline(req: MentorCoachRequest): MentorCoach
   let headline: string;
   let realityCheck: string;
 
+  const trimmedQ = req.question.trim();
+  const isDefaultPrompt =
+    trimmedQ === '' ||
+    /^(дай конкретный пинок|утренний пинок|пинок на сегодня|план дня|я выжат)/i.test(trimmedQ);
+
+  let questionPrefix = '';
+  if (!isDefaultPrompt) {
+    if (/устал|выгор|забить|лень|не хочу|сил нет|тяжело|выжат/.test(q)) {
+      questionPrefix =
+        'По твоему вопросу про усталость: не ломай себя часовыми сессиями — сбрось планку до 10–15 минут, чтобы сохранить серию. ';
+    } else if (/долг|деньг|смен|финанс|копил|coe|йен|иен|бюджет/.test(q)) {
+      questionPrefix = `По финансам: сейчас долг закрыт на ${c.debtPaidPct}% (остаток ${c.debtLeftRub.toLocaleString('ru-RU')} ₽), в копилке CoE ${c.coePct}% (¥${c.coeJpy.toLocaleString('ru-RU')}). `;
+    } else if (/япон|jp|jlpt|кандзи|урок|хираган|катакан|граммат/.test(q)) {
+      questionPrefix = `По японскому: сейчас ${c.jpWeekHours}/${c.jpTargetWeekHours} ч за 7 дней, пройдено уроков ${c.jpLessonsDone}/${c.jpLessonsTotal}, в повторе FSRS ${c.jpDueCards} карт. `;
+    } else if (/net|c#|код|собес|резюме|crm|оффер|интервью/.test(q)) {
+      questionPrefix = `По .NET и офферу: блоков закрыто ${c.dotnetBlocksDone}/9, открытых техпробелов ${c.openTechGaps}, карточек к повтору ${c.dotnetDueCards}, активных откликов CRM ${c.crmActive}. `;
+    } else if (/дедлайн|спо|учёб|учеб|диплом|itpec/.test(q)) {
+      questionPrefix = `По учёбе и ITPEC: просроченных сдач ${c.studyOverdueCount}${c.nextStudyDue ? `, ближайший дедлайн ${formatShort(c.nextStudyDue)}` : ''}. `;
+    } else {
+      const shortQ = trimmedQ.length > 72 ? `${trimmedQ.slice(0, 72)}…` : trimmedQ;
+      questionPrefix = `По запросу «${shortQ}» (офлайн-разбор опирается на твои цифры): `;
+    }
+  }
+
   if (isCrisis) {
     headline = 'Антикризисный минимум: сохраняем ритм без выгорания';
-    realityCheck = `До вылета ${c.daysToFlight} дн., сегодня режим «${c.dayMode === 'low' ? 'Выжат' : c.dayMode === 'shift' ? 'Смена' : 'Обычный'}». Убираем всё лишнее: достаточно закрыть ${finalActions.length} коротких шага ниже (до 30 мин суммарно), чтобы цепочка JP28 не оборвалась.`;
+    realityCheck = `${questionPrefix}До вылета ${c.daysToFlight} дн., сегодня режим «${c.dayMode === 'low' ? 'Выжат' : c.dayMode === 'shift' ? 'Смена' : 'Обычный'}». Убираем всё лишнее: достаточно закрыть ${finalActions.length} коротких шага ниже (до 30 мин суммарно), чтобы цепочка JP28 не оборвалась.`;
   } else if (isTough) {
     headline =
       bottlenecks.length > 0
@@ -302,14 +326,14 @@ export function generateMentorNudgeOffline(req: MentorCoachRequest): MentorCoach
         : 'Цифры ровные — но пора дожать темп до оффера и N3';
     realityCheck =
       bottlenecks.length > 0
-        ? `По факту прямо сейчас проседает: ${bottlenecks.slice(0, 3).join('; ')}. Копилка CoE — ${c.coePct}%, долг закрыт на ${c.debtPaidPct}%, японский всего ${c.jpTotalHours}/950 ч. Не перебирай вкладки — нажми «Фокус» на первом шаге и сделай его за 1 подход.`
-        : `До вылета ${c.daysToFlight} дн., японский ${c.jpWeekHours}/${c.jpTargetWeekHours} ч за неделю, ритм ${c.habitAvgPct7d}%. Просадок нет, но цель ¥2M (сейчас ${c.coePct}%) и оффер .NET сами себя не закроют — бери 1 шаг прямо сейчас.`;
+        ? `${questionPrefix}По факту прямо сейчас проседает: ${bottlenecks.slice(0, 3).join('; ')}. Копилка CoE — ${c.coePct}%, долг закрыт на ${c.debtPaidPct}%, японский всего ${c.jpTotalHours}/950 ч. Не перебирай вкладки — нажми «Фокус» на первом шаге и сделай его за 1 подход.`
+        : `${questionPrefix}До вылета ${c.daysToFlight} дн., японский ${c.jpWeekHours}/${c.jpTargetWeekHours} ч за неделю, ритм ${c.habitAvgPct7d}%. Просадок нет, но цель ¥2M (сейчас ${c.coePct}%) и оффер .NET сами себя не закроют — бери 1 шаг прямо сейчас.`;
   } else {
     headline =
       bottlenecks.length > 0
         ? `Спокойный фокус на сегодня: подтягиваем ${bottlenecks.length} узких места`
         : 'Траектория JP28 в норме — двигаем плановые шаги';
-    realityCheck = `До вылета ${c.daysToFlight} дн. (CoE ${c.coePct}%, долг закрыт на ${c.debtPaidPct}%). За 7 дней: японский ${c.jpWeekHours}/${c.jpTargetWeekHours} ч, ритм ${c.habitAvgPct7d}%, фокус ${c.focusMinutes7d} мин.${bottlenecks.length > 0 ? ` Сейчас главные точки внимания: ${bottlenecks.slice(0, 3).join('; ')}.` : ''}`;
+    realityCheck = `${questionPrefix}До вылета ${c.daysToFlight} дн. (CoE ${c.coePct}%, долг закрыт на ${c.debtPaidPct}%). За 7 дней: японский ${c.jpWeekHours}/${c.jpTargetWeekHours} ч, ритм ${c.habitAvgPct7d}%, фокус ${c.focusMinutes7d} мин.${bottlenecks.length > 0 ? ` Сейчас главные точки внимания: ${bottlenecks.slice(0, 3).join('; ')}.` : ''}`;
   }
 
   const nextDayLabel = formatShort(addDays(c.today, 1));
