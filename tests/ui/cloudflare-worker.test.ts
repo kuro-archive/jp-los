@@ -171,4 +171,81 @@ describe('Cloudflare Worker AI & FX proxy', () => {
     expect(body.rubPerJpy).toBe(0.6145);
     expect(body.source).toBe('ExchangeRate API');
   });
+
+  it('falls back to gemini-2.5-flash on 404 and skips thought parts when parsing JSON', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: { message: 'models/gemini-4-hydrogen is not found for API version v1beta' } }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { thought: true, text: 'Internal reasoning text not JSON' },
+                    {
+                      text: JSON.stringify({
+                        headline: 'План на сегодня готов',
+                        realityCheck: 'Японский идёт ровно.',
+                        warning: '',
+                        actions: [{ title: '15м кандзи', durationMin: 15, timerMode: 'jp', section: 'japanese' }],
+                        followUp: 'Начинай.',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    const res = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'POST',
+        headers: { Origin: GH_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tone: 'calm', question: 'План', context: {} }),
+      }),
+      { GEMINI_API_KEY: 'secret-key' },
+    );
+
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { headline: string };
+    expect(data.headline).toBe('План на сегодня готов');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/models/gemini-4-hydrogen:generateContent');
+    expect(String(fetchSpy.mock.calls[1]?.[0])).toContain('/models/gemini-2.5-flash:generateContent');
+  });
+
+  it('propagates exact Gemini error detail without fallback on non-404 errors (e.g. 400/429)', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { message: 'User location is not supported for the API use.' } }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'POST',
+        headers: { Origin: GH_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tone: 'calm', question: 'План', context: {} }),
+      }),
+      { GEMINI_API_KEY: 'secret-key' },
+    );
+
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain('Gemini HTTP 400');
+    expect(body.error).toContain('User location is not supported');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
 });
+

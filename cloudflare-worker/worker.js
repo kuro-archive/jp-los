@@ -5,11 +5,13 @@
 //   в веб-редактор Cloudflare Dashboard (Workers & Pages → Create Worker).
 // • Секреты в Cloudflare Settings → Variables and Secrets:
 //     GEMINI_API_KEY   (Secret)  — ваш ключ Gemini API из Google AI Studio
+//     GEMINI_MODEL     (Text)    — опционально, модель Gemini (по умолчанию автоподбор)
 //     ALLOWED_ORIGINS  (Text)    — опционально, домены через запятую
 //                                  (по умолчанию уже разрешён https://kuro-archive.github.io)
 // ══════════════════════════════════════════════════════════════════════════════
 
 const MODEL = 'gemini-4-hydrogen';
+const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'];
 const MAX_BODY_BYTES = 65_536;
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://kuro-archive.github.io',
@@ -20,6 +22,11 @@ const DEFAULT_ALLOWED_ORIGINS = [
 const ALLOWED_SCENARIOS = new Set(['konbini', 'kuyakusho', 'school', 'interview', 'free']);
 const ALLOWED_SECTIONS = new Set(['', 'finance', 'dotnet', 'japanese', 'projects', 'study']);
 const ALLOWED_MODES = new Set(['focus', 'jp', 'net']);
+
+function resolvePrimaryModel(env) {
+  const custom = cleanStr(env?.GEMINI_MODEL, 80);
+  return custom || MODEL;
+}
 
 function buildAllowedOrigins(env) {
   const extra = String(env?.ALLOWED_ORIGINS || '')
@@ -95,27 +102,38 @@ async function fetchWithTimeout(url, init, timeoutMs) {
   }
 }
 
-async function callGeminiJson(apiKey, { systemInstruction, contents, responseSchema }) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
-  const res = await fetchWithTimeout(
-    url,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [{ role: 'user', parts: [{ text: contents }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema,
+function extractAnswerText(data) {
+  const parts = Array.isArray(data?.candidates?.[0]?.content?.parts)
+    ? data.candidates[0].content.parts
+    : [];
+  const answerPart =
+    parts.find((p) => p && !p.thought && typeof p.text === 'string' && p.text.trim()) ||
+    parts.find((p) => p && typeof p.text === 'string' && p.text.trim());
+  return typeof answerPart?.text === 'string' ? answerPart.text : '';
+}
+
+async function callGeminiOnce(apiKey, modelName, payload) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+  let res;
+  try {
+    res = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
         },
-      }),
-    },
-    22_000,
-  );
+        body: JSON.stringify(payload),
+      },
+      28_000,
+    );
+  } catch (err) {
+    if (err && typeof err === 'object' && err.name === 'AbortError') {
+      throw new Error('Превышено время ожидания ответа от Gemini (28 с)');
+    }
+    throw err;
+  }
 
   if (!res.ok) {
     let detail = '';
@@ -129,10 +147,12 @@ async function callGeminiJson(apiKey, { systemInstruction, contents, responseSch
     err.httpStatus = res.status;
     throw err;
   }
+
   const data = await res.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (typeof rawText !== 'string' || !rawText.trim()) {
-    throw new Error('Пустой ответ от Gemini API');
+  const rawText = extractAnswerText(data);
+  if (!rawText.trim()) {
+    const reason = cleanStr(data?.candidates?.[0]?.finishReason, 40);
+    throw new Error(reason ? `Пустой ответ от Gemini (${reason})` : 'Пустой ответ от Gemini API');
   }
   const cleaned = rawText
     .trim()
@@ -142,7 +162,35 @@ async function callGeminiJson(apiKey, { systemInstruction, contents, responseSch
   return JSON.parse(cleaned);
 }
 
-async function handleDotnet(body, apiKey) {
+async function callGeminiJson(apiKey, { systemInstruction, contents, responseSchema, model }) {
+  const primary = model || MODEL;
+  const modelsToTry = [primary, ...FALLBACK_MODELS.filter((m) => m !== primary)];
+  const payload = {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [{ role: 'user', parts: [{ text: contents }] }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema,
+    },
+  };
+
+  let lastErr;
+  for (let i = 0; i < modelsToTry.length; i += 1) {
+    try {
+      return await callGeminiOnce(apiKey, modelsToTry[i], payload);
+    } catch (err) {
+      lastErr = err;
+      // Переходим на резервную модель только если текущее имя модели вернуло 404 (не найдена в API)
+      if (err && typeof err === 'object' && err.httpStatus === 404 && i < modelsToTry.length - 1) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+async function handleDotnet(body, apiKey, model) {
   const modeRaw = cleanStr(body.mode, 16);
   const mode = modeRaw === 'cr' || modeRaw === 'why' || modeRaw === 'card' ? modeRaw : 'card';
   const promptText = cleanStr(body.prompt, 3000);
@@ -172,6 +220,7 @@ async function handleDotnet(body, apiKey) {
     .join('\n\n');
 
   const parsed = await callGeminiJson(apiKey, {
+    model,
     systemInstruction:
       'Ты строгий, но доброжелательный Senior/Staff .NET Team Lead. Отвечай строго по-русски в JSON, без воды. Оценивай 0–10. В suggestedGaps верни 0–3 коротких пробела для FSRS.',
     contents,
@@ -204,7 +253,7 @@ async function handleDotnet(body, apiKey) {
   };
 }
 
-async function handleJapanese(body, apiKey) {
+async function handleJapanese(body, apiKey, model) {
   const mode = cleanStr(body.mode, 16) === 'roleplay' ? 'roleplay' : 'check';
   const levelRaw = cleanStr(body.level, 8);
   const level = levelRaw === 'N4' || levelRaw === 'N3' ? levelRaw : 'N5';
@@ -243,6 +292,7 @@ async function handleJapanese(body, apiKey) {
     .join('\n\n');
 
   const parsed = await callGeminiJson(apiKey, {
+    model,
     systemInstruction:
       'Ты преподаватель японского языка (N5–N3) для студента, готовящегося к переезду в Японию. Отвечай строго в JSON. В furigana дай ответ с чтениями в скобках, например 日本(にほん). В vocabToSave верни 1–3 слова в колоду.',
     contents,
@@ -290,7 +340,7 @@ async function handleJapanese(body, apiKey) {
   };
 }
 
-async function handleWeekly(body, apiKey) {
+async function handleWeekly(body, apiKey, model) {
   const metrics = {
     daysToFlight: cleanNum(body.daysToFlight, 0, 5000, 700),
     coePct: cleanNum(body.coePct, 0, 100, 0),
@@ -309,6 +359,7 @@ async function handleWeekly(body, apiKey) {
   };
 
   const parsed = await callGeminiJson(apiKey, {
+    model,
     systemInstruction:
       'Ты спокойный и прагматичный стратегический трекер цели JP28. На вход даны только обезличенные метрики за 7 дней. Дай трезвый диагноз без воды, определи главный риск недели и предложи ровно 3 конкретных действия. Отвечай строго по-русски в JSON.',
     contents: `Обезличенная недельная сводка JP28 (к 2028-10-01):\n${JSON.stringify(metrics, null, 2)}`,
@@ -342,7 +393,7 @@ async function handleWeekly(body, apiKey) {
   };
 }
 
-async function handleMentor(body, apiKey) {
+async function handleMentor(body, apiKey, model) {
   const toneRaw = cleanStr(body.tone, 16);
   const tone = toneRaw === 'tough' || toneRaw === 'crisis' ? toneRaw : 'calm';
   const question = cleanStr(body.question, 1200) || 'Дай конкретный пинок и план на сегодня по моим цифрам.';
@@ -420,6 +471,7 @@ async function handleMentor(body, apiKey) {
     .join('\n\n');
 
   const parsed = await callGeminiJson(apiKey, {
+    model,
     systemInstruction:
       'Ты персональный наставник маршрута JP28 (Япония к 01.10.2028: долг, Middle .NET, японский 0→N3 950ч, СПО/ITPEC FE, CoE ¥2M). Отвечай строго по-русски в JSON. Предложи 1–3 измеримых шага на сегодня (section: "", "finance", "dotnet", "japanese", "projects", "study"; timerMode: "focus" | "jp" | "net").',
     contents,
@@ -538,12 +590,14 @@ export default {
       });
     }
 
+    const primaryModel = resolvePrimaryModel(env);
+
     // 1. Статус AI-прокси
     if (request.method === 'GET' && url.pathname === '/api/coach/status') {
       return jsonResponse(
         {
           available: Boolean(String(env?.GEMINI_API_KEY || '').trim()),
-          model: MODEL,
+          model: primaryModel,
         },
         200,
         origin,
@@ -596,16 +650,16 @@ export default {
         let result;
         switch (url.pathname) {
           case '/api/coach/dotnet':
-            result = await handleDotnet(parsedBody.body, apiKey);
+            result = await handleDotnet(parsedBody.body, apiKey, primaryModel);
             break;
           case '/api/coach/japanese':
-            result = await handleJapanese(parsedBody.body, apiKey);
+            result = await handleJapanese(parsedBody.body, apiKey, primaryModel);
             break;
           case '/api/coach/weekly':
-            result = await handleWeekly(parsedBody.body, apiKey);
+            result = await handleWeekly(parsedBody.body, apiKey, primaryModel);
             break;
           case '/api/coach/mentor':
-            result = await handleMentor(parsedBody.body, apiKey);
+            result = await handleMentor(parsedBody.body, apiKey, primaryModel);
             break;
           default:
             return jsonResponse({ error: 'Маршрут не найден.' }, 404, origin, isAllowedOrigin);
@@ -627,7 +681,7 @@ export default {
     }
 
     return jsonResponse(
-      { ok: true, service: 'jp-los-ai-proxy', model: MODEL },
+      { ok: true, service: 'jp-los-ai-proxy', model: primaryModel },
       200,
       origin,
       isAllowedOrigin,
