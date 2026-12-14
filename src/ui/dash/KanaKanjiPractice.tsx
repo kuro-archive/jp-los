@@ -42,6 +42,7 @@ export interface PracticeItem {
 
 export interface PracticeRequest {
   readonly char: string;
+  readonly script?: PracticeScript;
   readonly level?: PracticeKanjiFilter;
   readonly nonce: number;
 }
@@ -220,14 +221,31 @@ export function KanaKanjiPractice({
   onToggleHard,
 }: KanaKanjiPracticeProps) {
   const uid = useId().replace(/:/g, '');
+  const initialHiraganaEntry = practiceRequest
+    ? HIRAGANA_SEED.find((k) => k.char === practiceRequest.char)
+    : undefined;
+  const initialKatakanaEntry = practiceRequest
+    ? KATAKANA_SEED.find((k) => k.char === practiceRequest.char)
+    : undefined;
   const initialKanjiEntry = practiceRequest
     ? KANJI_SEED.find((k) => k.char === practiceRequest.char)
     : undefined;
+  const initialScript: PracticeScript = practiceRequest
+    ? (practiceRequest.script ??
+      (initialHiraganaEntry
+        ? 'hiragana'
+        : initialKatakanaEntry
+          ? 'katakana'
+          : 'kanji'))
+    : 'hiragana';
 
-  const [script, setScript] = useState<PracticeScript>(
-    practiceRequest ? 'kanji' : 'hiragana',
+  const [script, setScript] = useState<PracticeScript>(initialScript);
+  const [kanaShowDakuten, setKanaShowDakuten] = useState<boolean>(
+    Boolean(
+      initialHiraganaEntry?.variant === 'dakuten' ||
+        initialKatakanaEntry?.variant === 'dakuten',
+    ),
   );
-  const [kanaShowDakuten, setKanaShowDakuten] = useState<boolean>(false);
   const [kanjiLevel, setKanjiLevel] = useState<PracticeKanjiFilter>(
     practiceRequest?.level ?? initialKanjiEntry?.level ?? 'N5',
   );
@@ -281,14 +299,27 @@ export function KanaKanjiPractice({
     [onToggleHard],
   );
 
-  // Синхронизация запроса на практику из KanjiMatrix («Прописать 筆»)
+  // Синхронизация запроса на практику из KanjiMatrix или KanaTrainer («Прописать 筆»)
   useEffect(() => {
     if (!practiceRequest) return;
-    const entry = KANJI_SEED.find((k) => k.char === practiceRequest.char);
-    const resolvedLevel: PracticeKanjiFilter =
-      practiceRequest.level ?? entry?.level ?? 'ALL';
-    setScript('kanji');
-    setKanjiLevel(resolvedLevel);
+    const hEntry = HIRAGANA_SEED.find((k) => k.char === practiceRequest.char);
+    const kEntry = KATAKANA_SEED.find((k) => k.char === practiceRequest.char);
+    const jEntry = KANJI_SEED.find((k) => k.char === practiceRequest.char);
+    const resolvedScript: PracticeScript =
+      practiceRequest.script ??
+      (hEntry ? 'hiragana' : kEntry ? 'katakana' : 'kanji');
+
+    setScript(resolvedScript);
+    if (resolvedScript === 'hiragana' || resolvedScript === 'katakana') {
+      const kanaMatch = resolvedScript === 'hiragana' ? hEntry : kEntry;
+      if (kanaMatch?.variant === 'dakuten') {
+        setKanaShowDakuten(true);
+      }
+    } else {
+      const resolvedLevel: PracticeKanjiFilter =
+        practiceRequest.level ?? jEntry?.level ?? 'ALL';
+      setKanjiLevel(resolvedLevel);
+    }
     setRetryOnly(false);
     setSelectedChar(practiceRequest.char);
     draftStrokeRef.current = [];
@@ -298,7 +329,12 @@ export function KanaKanjiPractice({
     setEvaluation(null);
     setMemoryRevealed(false);
     setAnimating(false);
-  }, [practiceRequest?.nonce, practiceRequest?.char, practiceRequest?.level]);
+  }, [
+    practiceRequest?.nonce,
+    practiceRequest?.char,
+    practiceRequest?.script,
+    practiceRequest?.level,
+  ]);
 
   const basePool = useMemo(
     () =>

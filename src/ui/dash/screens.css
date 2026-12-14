@@ -2706,5 +2706,537 @@
   outline-offset: -2px;
 }
 
+/* ---------- Японский: Азбука (Хирагана и Катакана с нуля) ---------- */
+.d-kana-nudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface-2));
+}
+.d-kana-nudge__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.d-kana-nudge__copy strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.d-kana-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.d-kana-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(270px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.d-kana-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.d-kana-head-row,
+.d-kana-row {
+  display: grid;
+  grid-template-columns: 62px repeat(5, minmax(0, 1fr)) 36px;
+  gap: 6px;
+  align-items: center;
+}
+
+.d-kana-head-row {
+  padding: 0 2px 4px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.d-kana-col-head,
+.d-kana-row-act-head {
+  text-align: center;
+}
+
+.d-kana-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.d-kana-row-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.d-kana-row-id {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.d-kana-row-cnt {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.d-kana-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color var(--t), background var(--t), transform var(--t);
+}
+.d-kana-cell:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+.d-kana-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.d-kana-cell.is-mastered {
+  border-color: color-mix(in srgb, var(--positive) 45%, var(--border));
+  background: color-mix(in srgb, var(--positive) 11%, var(--surface-2));
+}
+.d-kana-cell.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-2));
+}
+.d-kana-cell.is-empty {
+  border-style: dashed;
+  border-color: var(--hairline);
+  background: transparent;
+  cursor: default;
+  pointer-events: none;
+}
+.d-kana-cell__char {
+  font: 500 22px/1.1 var(--mark);
+  color: var(--text);
+}
+.d-kana-cell__read {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.d-kana-row-drill {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  cursor: pointer;
+  transition: border-color var(--t), color var(--t), background var(--t);
+}
+.d-kana-row-drill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.d-kana-row-drill.is-done {
+  border-color: color-mix(in srgb, var(--positive) 50%, var(--border));
+  color: var(--positive);
+}
+
+.d-kana-inspector {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.d-kana-inspector__top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.d-kana-glyph {
+  display: grid;
+  place-items: center;
+  width: 78px;
+  height: 78px;
+  flex: none;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font: 500 44px/1 var(--mark);
+  color: var(--text);
+}
+.d-kana-inspector__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.d-kana-inspector__romaji {
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.d-kana-status-line {
+  font-size: 12px;
+  color: var(--positive);
+}
+.d-kana-mnemonic {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.d-kana-inspector__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.d-kana-twins {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.d-kana-twins__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.d-kana-twins__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.d-kana-twin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.d-kana-twin.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+.d-kana-twin strong {
+  font: 500 18px/1 var(--mark);
+}
+.d-kana-twin span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* Тренажёр чтения каны */
+.d-kana-quiz-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.d-kana-quiz-controls {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+}
+.d-kana-quiz-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 640px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.d-kana-quiz-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 8px;
+}
+.d-kana-quiz-glyph {
+  font: 500 84px/1 var(--mark);
+  color: var(--text);
+}
+.d-kana-quiz-sound {
+  font-size: 32px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.d-kana-quiz-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.d-kana-quiz-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 58px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color var(--t), background var(--t), transform var(--t);
+}
+.d-kana-quiz-opt:hover:not(:disabled) {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.d-kana-quiz-opt strong {
+  font-size: 16px;
+}
+.d-kana-quiz-opt span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.d-kana-quiz-opt__char {
+  font: 500 30px/1.1 var(--mark);
+}
+.d-kana-quiz-opt.is-right {
+  border-color: var(--positive);
+  background: color-mix(in srgb, var(--positive) 16%, var(--surface));
+}
+.d-kana-quiz-opt.is-wrong {
+  border-color: var(--negative);
+  background: color-mix(in srgb, var(--negative) 16%, var(--surface));
+}
+.d-kana-quiz-type {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.d-kana-quiz-type .d-input {
+  flex: 1 1 auto;
+}
+.d-kana-quiz-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+.d-kana-quiz-feedback__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+@media (max-width: 960px) {
+  .d-kana-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .d-kana-inspector {
+    position: static;
+  }
+}
+
+@media (max-width: 600px) {
+  .d-kana-head-row,
+  .d-kana-row {
+    grid-template-columns: 48px repeat(5, minmax(0, 1fr)) 30px;
+    gap: 4px;
+  }
+  .d-kana-cell {
+    min-height: 50px;
+    padding: 5px 2px;
+  }
+  .d-kana-cell__char {
+    font-size: 19px;
+  }
+  .d-kana-cell__read {
+    font-size: 9.5px;
+  }
+  .d-kana-row-drill {
+    width: 28px;
+    height: 28px;
+  }
+  .d-kana-quiz-stage {
+    padding: 14px 12px;
+  }
+  .d-kana-quiz-glyph {
+    font-size: 68px;
+  }
+}
+
+.d-kana-assoc-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.d-kana-assoc-box__key {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.d-kana-assoc-box__txt {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.d-kana-assoc-box__ex {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.d-kana-assoc-box__ex strong {
+  font-family: var(--mark);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.d-kana-assoc-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.d-kana-assoc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.d-kana-assoc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.d-kana-assoc-card.is-mastered {
+  border-color: color-mix(in srgb, var(--positive) 45%, var(--border));
+}
+.d-kana-assoc-card__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.d-kana-assoc-card__glyph {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font: 500 38px/1 var(--mark);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color var(--t), transform var(--t);
+}
+.d-kana-assoc-card__glyph:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.d-kana-assoc-card__title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.d-kana-assoc-card__key {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.d-kana-assoc-card__story {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  flex: 1 1 auto;
+}
+.d-kana-assoc-card__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.d-kana-quiz-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--text);
+}
+.d-kana-quiz-hint strong {
+  color: var(--accent);
+}
+
 
 

@@ -28,13 +28,26 @@ export interface JpAcademyProps {
   readonly today: Ymd;
   readonly ui: UiApi;
   readonly onNotify: (msg: string) => void;
+  readonly onOpenKana?: () => void;
+  readonly kanaSummary?: {
+    readonly hiragana: number;
+    readonly hiraganaTotal: number;
+    readonly katakana: number;
+    readonly katakanaTotal: number;
+  };
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
  * 1. ОФЛАЙН-КУРС ЯПОНСКОГО (24 УРОКА: БАЗА → N5 → N4 → N3 + IT/БЫТ)
  * ══════════════════════════════════════════════════════════════════════════════ */
 
-export function JpCourseView({ today, ui, onNotify }: JpAcademyProps) {
+export function JpCourseView({
+  today,
+  ui,
+  onNotify,
+  onOpenKana,
+  kanaSummary,
+}: JpAcademyProps) {
   const { data, set } = ui;
   const [activeTier, setActiveTier] = useState<JpTierId>('base');
   const [selectedLessonId, setSelectedLessonId] = useState<string>(() => {
@@ -169,6 +182,28 @@ export function JpCourseView({ today, ui, onNotify }: JpAcademyProps) {
             );
           })}
         </div>
+
+        {onOpenKana &&
+        kanaSummary &&
+        activeTier === 'base' &&
+        (kanaSummary.hiragana < kanaSummary.hiraganaTotal ||
+          kanaSummary.katakana < kanaSummary.katakanaTotal) ? (
+          <div class="d-kana-nudge d-mb-12">
+            <div class="d-kana-nudge__copy">
+              <strong>Шаг 0 перед уроками — освой азбуку (Кану)</strong>
+              <span class="d-muted-sm d-num">
+                Хирагана {kanaSummary.hiragana}/{kanaSummary.hiraganaTotal} · Катакана {kanaSummary.katakana}/{kanaSummary.katakanaTotal}. Урок 1 разбирает долгие звуки и базовые фразы уже поверх знаков.
+              </span>
+            </div>
+            <button
+              type="button"
+              class="d-btn d-btn--sm d-btn--primary"
+              onClick={onOpenKana}
+            >
+              Открыть Азбуку あ/ア →
+            </button>
+          </div>
+        ) : null}
 
         <div class="d-acad-grid">
           <div class="d-acad-list" role="navigation" aria-label="Уроки уровня">
