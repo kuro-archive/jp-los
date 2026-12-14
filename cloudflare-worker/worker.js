@@ -11,7 +11,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 const MODEL = 'gemini-4-hydrogen';
-const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'];
+const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'];
 const MAX_BODY_BYTES = 65_536;
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://kuro-archive.github.io',
@@ -130,7 +130,7 @@ async function callGeminiOnce(apiKey, modelName, payload) {
     );
   } catch (err) {
     if (err && typeof err === 'object' && err.name === 'AbortError') {
-      throw new Error('Превышено время ожидания ответа от Gemini (28 с)');
+      throw new Error(`Превышено время ожидания ответа от Gemini (${modelName}, 28 с)`);
     }
     throw err;
   }
@@ -139,11 +139,13 @@ async function callGeminiOnce(apiKey, modelName, payload) {
     let detail = '';
     try {
       const errJson = await res.json();
-      detail = cleanStr(errJson?.error?.message, 180);
+      detail = cleanStr(errJson?.error?.message, 320);
     } catch {
       /* ignore non-JSON error body */
     }
-    const err = new Error(detail ? `Gemini HTTP ${res.status}: ${detail}` : `Gemini HTTP ${res.status}`);
+    const err = new Error(
+      detail ? `Gemini HTTP ${res.status} (${modelName}): ${detail}` : `Gemini HTTP ${res.status} (${modelName})`,
+    );
     err.httpStatus = res.status;
     throw err;
   }
@@ -152,7 +154,7 @@ async function callGeminiOnce(apiKey, modelName, payload) {
   const rawText = extractAnswerText(data);
   if (!rawText.trim()) {
     const reason = cleanStr(data?.candidates?.[0]?.finishReason, 40);
-    throw new Error(reason ? `Пустой ответ от Gemini (${reason})` : 'Пустой ответ от Gemini API');
+    throw new Error(reason ? `Пустой ответ от Gemini (${modelName}, ${reason})` : `Пустой ответ от Gemini (${modelName})`);
   }
   const cleaned = rawText
     .trim()
@@ -180,8 +182,9 @@ async function callGeminiJson(apiKey, { systemInstruction, contents, responseSch
       return await callGeminiOnce(apiKey, modelsToTry[i], payload);
     } catch (err) {
       lastErr = err;
-      // Переходим на резервную модель только если текущее имя модели вернуло 404 (не найдена в API)
-      if (err && typeof err === 'object' && err.httpStatus === 404 && i < modelsToTry.length - 1) {
+      const status = err && typeof err === 'object' ? err.httpStatus : undefined;
+      // Переходим на следующую модель, если текущая недоступна (404) или исчерпала квоту (429)
+      if ((status === 404 || status === 429) && i < modelsToTry.length - 1) {
         continue;
       }
       throw err;
@@ -666,7 +669,7 @@ export default {
         }
         return jsonResponse(result.data, result.status, origin, isAllowedOrigin);
       } catch (err) {
-        const msg = err instanceof Error ? cleanStr(err.message, 220) : '';
+        const msg = err instanceof Error ? cleanStr(err.message, 360) : '';
         return jsonResponse(
           {
             error: msg

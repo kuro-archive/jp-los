@@ -224,7 +224,63 @@ describe('Cloudflare Worker AI & FX proxy', () => {
     expect(String(fetchSpy.mock.calls[1]?.[0])).toContain('/models/gemini-2.5-flash:generateContent');
   });
 
-  it('propagates exact Gemini error detail without fallback on non-404 errors (e.g. 400/429)', async () => {
+  it('falls back to gemini-2.5-flash-lite when earlier models return 404 or 429 quota exceeded', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'not found' } }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'You exceeded your current quota' } }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        headline: 'Ответ с lite-модели',
+                        realityCheck: 'Квота на основной закончилась, сработал резерв.',
+                        warning: '',
+                        actions: [{ title: '10м повторение', durationMin: 10, timerMode: 'jp', section: 'japanese' }],
+                        followUp: 'Продолжай.',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    const res = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'POST',
+        headers: { Origin: GH_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tone: 'calm', question: 'План', context: {} }),
+      }),
+      { GEMINI_API_KEY: 'secret-key' },
+    );
+
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { headline: string };
+    expect(data.headline).toBe('Ответ с lite-модели');
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(String(fetchSpy.mock.calls[2]?.[0])).toContain('/models/gemini-2.5-flash-lite:generateContent');
+  });
+
+  it('propagates exact Gemini error detail with model name without fallback on 400 errors', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({ error: { message: 'User location is not supported for the API use.' } }),
@@ -243,7 +299,7 @@ describe('Cloudflare Worker AI & FX proxy', () => {
 
     expect(res.status).toBe(502);
     const body = (await res.json()) as { error: string };
-    expect(body.error).toContain('Gemini HTTP 400');
+    expect(body.error).toContain('Gemini HTTP 400 (gemini-4-hydrogen)');
     expect(body.error).toContain('User location is not supported');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
