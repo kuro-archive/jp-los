@@ -99,15 +99,21 @@ function cleanNum(value: unknown, min: number, max: number, fallback = 0): numbe
 
 function parseJsonResponse<T>(text: string | undefined): T {
   if (!text) throw new Error('Модель вернула пустой ответ.');
-  const trimmed = text.trim();
+  const trimmed = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
   return JSON.parse(trimmed) as T;
 }
 
 // ── 1. Статус AI-тренера ─────────────────────────────────────────────────────
 app.get('/api/coach/status', (_req: Request, res: Response) => {
+  const available = Boolean(process.env.GEMINI_API_KEY?.trim());
   res.json({
-    available: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    available,
     model: MODEL,
+    providers: available ? ['gemini'] : [],
   });
 });
 
@@ -504,14 +510,18 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
     topRisks: safeRisks,
   };
 
-  const historyLines = (Array.isArray(body.history) ? body.history.slice(-6) : [])
+  const historyLines = (Array.isArray(body.history) ? body.history.slice(-12) : [])
     .map((item) => {
       if (!item || typeof item !== 'object') return '';
       const rec = item as Record<string, unknown>;
       const role = rec.role === 'mentor' ? 'Наставник' : 'Пользователь';
-      const text = cleanStr(rec.text, 400);
+      const text = cleanStr(rec.text, 500);
       return text ? `${role}: ${text}` : '';
     })
+    .filter(Boolean);
+
+  const memoryLines = (Array.isArray(body.memories) ? body.memories.slice(0, 24) : [])
+    .map((m) => (typeof m === 'string' ? cleanStr(m, 160) : ''))
     .filter(Boolean);
 
   const toneDirective =
@@ -524,6 +534,7 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
   const contents = [
     toneDirective,
     `Актуальный срез всей системы JP28 (вылет в Японию к 2028-10-01):\n${JSON.stringify(safeContext, null, 2)}`,
+    memoryLines.length > 0 ? `Долговременная память о пользователе (факты и договорённости):\n- ${memoryLines.join('\n- ')}` : '',
     historyLines.length > 0 ? `Контекст беседы:\n${historyLines.join('\n')}` : '',
     `Запрос пользователя:\n${question}`,
   ]
@@ -536,7 +547,7 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
       contents,
       config: {
         systemInstruction:
-          'Ты персональный наставник и стратег маршрута JP28 (релокация в Японию к 01.10.2028: закрытие долга, Middle .NET оффер, японский 0→N3 950ч, СПО/ITPEC FE, документы CoE ¥2M). Ты видишь все актуальные цифры пользователя. Отвечай строго по-русски в JSON, без воды и банальных цитат. Предложи 1–3 максимально конкретных, выполнимых сегодня шага с длительностью в минутах и разделом (section: "", "finance", "dotnet", "japanese", "projects", "study", timerMode: "focus" | "jp" | "net").',
+          'Ты персональный наставник и стратег маршрута JP28 (релокация в Японию к 01.10.2028: закрытие долга, Middle .NET оффер, японский 0→N3 950ч, СПО/ITPEC FE, документы CoE ¥2M). Ты видишь все актуальные цифры пользователя, долговременную память и прошлую беседу. Отвечай строго по-русски в JSON, без воды и банальных цитат. Предложи 1–3 максимально конкретных, выполнимых сегодня шага с длительностью в минутах и разделом (section: "", "finance", "dotnet", "japanese", "projects", "study", timerMode: "focus" | "jp" | "net"). В memoryToSave верни 0–2 новых коротких долговечных факта/договорённости, которых ещё нет в памяти, либо [].',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -559,8 +570,13 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
               description: '1–3 конкретных шага на сегодня',
             },
             followUp: { type: Type.STRING, description: 'Короткий закрывающий вопрос или напутствие (1 предложение)' },
+            memoryToSave: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '0–2 новых коротких долговечных факта о пользователе, которых ещё нет в памяти',
+            },
           },
-          required: ['headline', 'realityCheck', 'warning', 'actions', 'followUp'],
+          required: ['headline', 'realityCheck', 'warning', 'actions', 'followUp', 'memoryToSave'],
         },
       },
     });
@@ -571,6 +587,7 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
       warning: string;
       actions: Array<{ title: string; durationMin: number; timerMode: string; section: string }>;
       followUp: string;
+      memoryToSave?: string[];
     }>(response.text);
 
     const allowedSections = new Set(['', 'finance', 'dotnet', 'japanese', 'projects', 'study']);
@@ -601,6 +618,13 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
             .filter((a) => a.title.length > 0)
         : [],
       followUp: cleanStr(parsed.followUp, 240),
+      memoryToSave: Array.isArray(parsed.memoryToSave)
+        ? parsed.memoryToSave
+            .slice(0, 2)
+            .map((s) => cleanStr(s, 160))
+            .filter((s) => s.length >= 6)
+        : [],
+      provider: 'gemini',
     });
   } catch (err) {
     console.error('[coach/mentor]', err);

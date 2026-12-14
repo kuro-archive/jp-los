@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { SCHEMA_VERSION, type AppState } from '../../src/domain/types';
-import { EMPTY_DATA, type UiData } from '../../src/ui/dash/data';
+import { sanitizeStateForPublic } from '../../src/store/privacy';
+import { computeUiDiff, EMPTY_DATA, readUiData, type UiData } from '../../src/ui/dash/data';
 import {
   buildMentorContext,
   generateMentorNudgeOffline,
+  MENTOR_MAX_MEMORIES,
+  mergeMentorMemories,
 } from '../../src/ui/dash/mentorContext';
 import type { MoneyPort } from '../../src/ui/dash/model';
 import { computeRiskRadar } from '../../src/ui/dash/riskRadar';
@@ -147,5 +150,40 @@ describe('JP28 full-context Mentor & Telegram nudge', () => {
     expect(html).toContain('Утренний пинок JP28');
     expect(html).toContain('https://kuro-archive.github.io/jp-los/');
     expect(html).toContain('План на сейчас:');
+  });
+
+  it('deduplicates and caps Mentor memories, persists them in UiData, and wipes them on public sanitize', () => {
+    const first = mergeMentorMemories([], ['Работаю в сменах 2/2', 'работаю в сменах 2/2!'], 'user', 1000);
+    expect(first.added).toHaveLength(1);
+    expect(first.next).toHaveLength(1);
+
+    // Fill beyond cap: user facts must be preserved over older auto facts
+    const manyAuto = Array.from({ length: MENTOR_MAX_MEMORIES + 4 }, (_, i) => `Авто-факт номер ${i + 1}`);
+    const capped = mergeMentorMemories(first.next, manyAuto, 'auto', 2000);
+    expect(capped.next).toHaveLength(MENTOR_MAX_MEMORIES);
+    expect(capped.next.some((f) => f.source === 'user' && f.text === 'Работаю в сменах 2/2')).toBe(true);
+
+    // Persist into AppState.docs and verify round-trip + sanitizeStateForPublic
+    let state = makeEmptyAppState();
+    const memDocs = computeUiDiff(state, 'mentorMemories', first.next, 'dev1');
+    const histDocs = computeUiDiff(
+      state,
+      'mentorHistory',
+      [{ id: 'mt1', role: 'user', text: 'Личный вопрос про долг', at: 1000 }],
+      'dev1',
+    );
+    state = {
+      ...state,
+      docs: Object.fromEntries([...memDocs, ...histDocs].map((d) => [d.id, d])),
+    };
+
+    const loaded = readUiData(state);
+    expect(loaded.mentorMemories).toHaveLength(1);
+    expect(loaded.mentorHistory).toHaveLength(1);
+
+    const sanitized = sanitizeStateForPublic(state, 'dev1');
+    const afterSanitize = readUiData(sanitized);
+    expect(afterSanitize.mentorMemories).toHaveLength(0);
+    expect(afterSanitize.mentorHistory).toHaveLength(0);
   });
 });

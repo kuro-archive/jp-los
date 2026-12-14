@@ -53,7 +53,7 @@ describe('Cloudflare Worker AI & FX proxy', () => {
       {},
     );
     expect(offRes.status).toBe(200);
-    expect(await offRes.json()).toEqual({ available: false, model: 'gemini-4-hydrogen' });
+    expect(await offRes.json()).toEqual({ available: false, model: 'gemini-4-hydrogen', providers: [] });
 
     const onRes = await worker.fetch(
       new Request('https://jp-los-ai.workers.dev/api/coach/status', {
@@ -62,7 +62,24 @@ describe('Cloudflare Worker AI & FX proxy', () => {
       }),
       { GEMINI_API_KEY: 'test-key' },
     );
-    expect(await onRes.json()).toEqual({ available: true, model: 'gemini-4-hydrogen' });
+    expect(await onRes.json()).toEqual({
+      available: true,
+      model: 'gemini-4-hydrogen',
+      providers: ['gemini'],
+    });
+
+    const cfOnlyRes = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/status', {
+        method: 'GET',
+        headers: { Origin: GH_ORIGIN },
+      }),
+      { AI: { run: vi.fn() } },
+    );
+    expect(await cfOnlyRes.json()).toEqual({
+      available: true,
+      model: 'gemini-4-hydrogen',
+      providers: ['cloudflare-ai'],
+    });
   });
 
   it('enforces 503 missing key, 400 invalid input, and 413 payload size cap', async () => {
@@ -302,6 +319,60 @@ describe('Cloudflare Worker AI & FX proxy', () => {
     expect(body.error).toContain('Gemini HTTP 400 (gemini-4-hydrogen)');
     expect(body.error).toContain('User location is not supported');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('cascades from Gemini 429 to Groq and Cloudflare Workers AI and returns memoryToSave', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // Gemini returns 429 across all 4 models in Gemini chain
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'quota 1' } }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'quota 2' } }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'quota 3' } }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'quota 4' } }), { status: 429 }))
+      // Groq also returns 429 across both Groq models
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'groq limit' } }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'groq limit 2' } }), { status: 429 }));
+
+    const aiRun = vi.fn().mockResolvedValueOnce({
+      response: {
+        headline: 'План после смены от Cloudflare AI',
+        realityCheck: 'Учёл твой график 2/2 из памяти.',
+        warning: '',
+        actions: [{ title: '15м кандзи', durationMin: 15, timerMode: 'jp', section: 'japanese' }],
+        followUp: 'Держим темп.',
+        memoryToSave: ['Работает в сменах 2/2, после смены свободно 40 минут'],
+      },
+    });
+
+    const res = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'POST',
+        headers: { Origin: GH_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tone: 'calm',
+          question: 'Работаю 2/2, после смены есть 40 минут',
+          memories: ['Цель — переезд к 2028-10-01'],
+          context: {},
+        }),
+      }),
+      { GEMINI_API_KEY: 'gem-key', GROQ_API_KEY: 'groq-key', AI: { run: aiRun } },
+    );
+
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      headline: string;
+      provider: string;
+      memoryToSave: string[];
+    };
+    expect(data.headline).toBe('План после смены от Cloudflare AI');
+    expect(data.provider).toBe('cloudflare-ai');
+    expect(data.memoryToSave).toEqual(['Работает в сменах 2/2, после смены свободно 40 минут']);
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
+    expect(aiRun).toHaveBeenCalledTimes(1);
+    expect(String(aiRun.mock.calls[0]?.[0])).toBe('@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+    // Verify long-term memory was injected into user prompt sent to Workers AI
+    const cfArgs = aiRun.mock.calls[0]?.[1] as { messages: Array<{ content: string }> };
+    expect(cfArgs.messages[1]?.content).toContain('Цель — переезд к 2028-10-01');
   });
 });
 

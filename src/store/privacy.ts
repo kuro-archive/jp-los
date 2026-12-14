@@ -50,6 +50,8 @@ export const PRIVATE_DOC_COLS: ReadonlySet<string> = new Set<string>([
   'study',
   'studySubjects',
   'codeReviewNotes',
+  'mentorHistory',
+  'mentorMemories',
 ]);
 
 /** OWASP PBKDF2-HMAC-SHA256 рекомендация для новых зашифрованных профилей. */

@@ -1,15 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   checkCoachStatus,
+  formatAiProviderLabel,
   requestMentorCoach,
   type MentorActionItem,
   type MentorCoachResponse,
   type MentorHistoryItem,
   type MentorTone,
 } from './aiClient';
-import type { UiApi } from './data';
+import type { MentorChatTurn, UiApi } from './data';
 import type { DayMode } from './dayMode';
-import { buildMentorContext, generateMentorNudgeOffline } from './mentorContext';
+import {
+  buildMentorContext,
+  generateMentorNudgeOffline,
+  MENTOR_MAX_HISTORY,
+  MENTOR_MAX_MEMORIES,
+  MENTOR_PROMPT_HISTORY,
+  mergeMentorMemories,
+} from './mentorContext';
 import { ModalPortal } from './ModalPortal';
 import type { MoneyPort, Ymd } from './model';
 import { addTaskReturningId, recordStudyActivity, startNowTimer } from './ops';
@@ -48,6 +56,32 @@ const SECTION_LABEL: Record<MentorActionItem['section'], string> = {
   study: 'Учёба',
 };
 
+function restoreReplyFromHistory(turns: readonly MentorChatTurn[]): {
+  readonly reply: MentorCoachResponse | null;
+  readonly lastQuestion: string | null;
+  readonly provider: string | null;
+} {
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const t = turns[i]!;
+    if (t.role === 'mentor') {
+      const prevUser = i > 0 && turns[i - 1]?.role === 'user' ? turns[i - 1]!.text : null;
+      return {
+        reply: {
+          headline: t.headline ?? 'Продолжение прошлой консультации',
+          realityCheck: t.text,
+          warning: t.warning ?? '',
+          actions: t.actions ?? [],
+          followUp: t.followUp ?? '',
+          provider: t.provider,
+        },
+        lastQuestion: prevUser,
+        provider: t.provider ?? null,
+      };
+    }
+  }
+  return { reply: null, lastQuestion: null, provider: null };
+}
+
 export function MentorModal({
   today,
   dayMode,
@@ -59,15 +93,25 @@ export function MentorModal({
   onNotify,
 }: MentorModalProps) {
   const defaultTone: MentorTone = dayMode === 'low' ? 'crisis' : 'tough';
+  const savedHistory = ui.data.mentorHistory;
+  const savedMemories = ui.data.mentorMemories;
+
+  const restored = useMemo(() => restoreReplyFromHistory(savedHistory), [savedHistory]);
+
   const [tone, setTone] = useState<MentorTone>(defaultTone);
   const [question, setQuestion] = useState('');
+  const [memoryDraft, setMemoryDraft] = useState('');
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
-  const [lastQuestion, setLastQuestion] = useState<string | null>(null);
+  const [lastQuestion, setLastQuestion] = useState<string | null>(() => restored.lastQuestion);
   const [liveError, setLiveError] = useState<string | null>(null);
+  const [justRemembered, setJustRemembered] = useState<readonly string[]>([]);
   const [loading, setLoading] = useState(false);
-  const [engineMode, setEngineMode] = useState<'offline' | 'live'>('offline');
+  const [engineMode, setEngineMode] = useState<'offline' | 'live'>(() =>
+    restored.provider ? 'live' : 'offline',
+  );
+  const [activeProvider, setActiveProvider] = useState<string | null>(() => restored.provider);
   const [liveAvailable, setLiveAvailable] = useState<boolean | null>(null);
-  const [history, setHistory] = useState<readonly MentorHistoryItem[]>([]);
+  const [configuredProviders, setConfiguredProviders] = useState<readonly string[]>([]);
   const [addedTitles, setAddedTitles] = useState<readonly string[]>([]);
   const replyCardRef = useRef<HTMLElement | null>(null);
 
@@ -77,17 +121,21 @@ export function MentorModal({
   );
 
   const [reply, setReply] = useState<MentorCoachResponse>(() =>
+    restored.reply ??
     generateMentorNudgeOffline({
       tone: defaultTone,
       question: QUICK_PROMPTS[0]!,
       context,
+      memories: savedMemories.map((m) => m.text),
     }),
   );
 
   useEffect(() => {
     let active = true;
     void checkCoachStatus().then((st) => {
-      if (active) setLiveAvailable(st.available);
+      if (!active) return;
+      setLiveAvailable(st.available);
+      setConfiguredProviders(st.providers);
     });
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose();
@@ -105,6 +153,28 @@ export function MentorModal({
     });
   };
 
+  const persistTurnPair = (userText: string, res: MentorCoachResponse, provider?: string): void => {
+    const now = Date.now();
+    const userTurn: MentorChatTurn = {
+      id: `mt_u_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      role: 'user',
+      text: userText,
+      at: now,
+    };
+    const mentorTurn: MentorChatTurn = {
+      id: `mt_m_${(now + 1).toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      role: 'mentor',
+      text: res.realityCheck,
+      at: now + 1,
+      headline: res.headline,
+      warning: res.warning,
+      followUp: res.followUp,
+      actions: res.actions,
+      ...(provider ? { provider } : {}),
+    };
+    ui.set('mentorHistory', (prev) => [...prev, userTurn, mentorTurn].slice(-MENTOR_MAX_HISTORY));
+  };
+
   const askMentor = async (
     promptText: string,
     nextTone: MentorTone = tone,
@@ -114,15 +184,25 @@ export function MentorModal({
     setLoading(true);
     setPendingQuestion(cleanQ);
     setLiveError(null);
+    setJustRemembered([]);
     scrollReplyIntoView();
+
+    const promptHistory: readonly MentorHistoryItem[] = savedHistory
+      .slice(-MENTOR_PROMPT_HISTORY)
+      .map((item) => ({
+        role: item.role,
+        text: item.role === 'mentor' && item.headline ? `${item.headline}. ${item.text}` : item.text,
+      }));
+    const memoryTexts = savedMemories.map((m) => m.text);
 
     try {
       const status =
         forceStatusRecheck || liveAvailable === null
           ? await checkCoachStatus(forceStatusRecheck)
-          : { available: liveAvailable };
+          : { available: liveAvailable, providers: configuredProviders };
       if (forceStatusRecheck || liveAvailable === null) {
         setLiveAvailable(status.available);
+        setConfiguredProviders(status.providers);
       }
 
       if (status.available) {
@@ -130,26 +210,34 @@ export function MentorModal({
           tone: nextTone,
           question: cleanQ,
           context,
-          history,
+          history: promptHistory,
+          memories: memoryTexts,
         });
         if (res.ok) {
+          const usedProvider = res.data.provider || status.providers[0] || 'gemini';
           setReply(res.data);
           setEngineMode('live');
+          setActiveProvider(usedProvider);
           setLiveAvailable(true);
           setLastQuestion(cleanQ);
           setLiveError(null);
+          persistTurnPair(cleanQ, res.data, usedProvider);
+
+          if (res.data.memoryToSave && res.data.memoryToSave.length > 0) {
+            const merged = mergeMentorMemories(savedMemories, res.data.memoryToSave, 'auto');
+            if (merged.added.length > 0) {
+              ui.set('mentorMemories', merged.next);
+              setJustRemembered(merged.added.map((m) => m.text));
+            }
+          }
+
           recordStudyActivity(ui.set, today, {
             minutes: 2,
             mode: 'focus',
             habitItems: ui.data.habitItems,
           });
-          setHistory((prev) => [
-            ...prev.slice(-8),
-            { role: 'user', text: cleanQ },
-            { role: 'mentor', text: `${res.data.headline}. ${res.data.realityCheck}` },
-          ]);
           setQuestion('');
-          onNotify('Ответ Наставника (AI) · +2 мин в фокус');
+          onNotify(`Ответ Наставника (${formatAiProviderLabel(usedProvider)}) · +2 мин`);
           scrollReplyIntoView();
           return;
         }
@@ -161,21 +249,19 @@ export function MentorModal({
         tone: nextTone,
         question: cleanQ,
         context,
-        history,
+        history: promptHistory,
+        memories: memoryTexts,
       });
       setReply(offlineRes);
       setEngineMode('offline');
+      setActiveProvider(null);
       setLastQuestion(cleanQ);
+      persistTurnPair(cleanQ, offlineRes);
       recordStudyActivity(ui.set, today, {
         minutes: 2,
         mode: 'focus',
         habitItems: ui.data.habitItems,
       });
-      setHistory((prev) => [
-        ...prev.slice(-8),
-        { role: 'user', text: cleanQ },
-        { role: 'mentor', text: `${offlineRes.headline}. ${offlineRes.realityCheck}` },
-      ]);
       setQuestion('');
       onNotify(
         status.available
@@ -195,10 +281,56 @@ export function MentorModal({
       tone: next,
       question: question.trim() || lastQuestion || QUICK_PROMPTS[0]!,
       context,
-      history,
+      history: savedHistory.slice(-MENTOR_PROMPT_HISTORY).map((item) => ({
+        role: item.role,
+        text: item.text,
+      })),
+      memories: savedMemories.map((m) => m.text),
     });
     setReply(localPreview);
     setEngineMode('offline');
+    setActiveProvider(null);
+  };
+
+  const addManualMemory = (): void => {
+    const clean = memoryDraft.trim();
+    if (clean.length < 4) return;
+    const merged = mergeMentorMemories(savedMemories, [clean], 'user');
+    if (merged.added.length === 0) {
+      onNotify('Такой факт уже есть в памяти Наставника');
+      return;
+    }
+    ui.set('mentorMemories', merged.next);
+    setMemoryDraft('');
+    onNotify('Факт сохранён в память Наставника');
+  };
+
+  const removeMemory = (id: string): void => {
+    ui.set('mentorMemories', (prev) => prev.filter((m) => m.id !== id));
+  };
+
+  const clearMemories = (): void => {
+    ui.set('mentorMemories', []);
+    setJustRemembered([]);
+    onNotify('Досье памяти очищено');
+  };
+
+  const startNewDialog = (): void => {
+    ui.set('mentorHistory', []);
+    setLastQuestion(null);
+    setLiveError(null);
+    setJustRemembered([]);
+    setEngineMode('offline');
+    setActiveProvider(null);
+    setReply(
+      generateMentorNudgeOffline({
+        tone,
+        question: QUICK_PROMPTS[0]!,
+        context,
+        memories: savedMemories.map((m) => m.text),
+      }),
+    );
+    onNotify('Диалог очищен (долговременная память сохранена)');
   };
 
   const addActionToTasks = (act: MentorActionItem): void => {
@@ -219,7 +351,8 @@ export function MentorModal({
 
   const modeLabel =
     dayMode === 'shift' ? 'Смена' : dayMode === 'low' ? 'Выжат' : 'Обычный';
-  const prevHistoryTurns = history.length > 2 ? history.slice(0, -2) : [];
+  const prevHistoryTurns = savedHistory.length > 2 ? savedHistory.slice(0, -2) : [];
+  const providersChain = configuredProviders.map(formatAiProviderLabel).join(' → ');
 
   return (
     <ModalPortal>
@@ -238,11 +371,11 @@ export function MentorModal({
             <div>
               <h2 class="d-modal__title">Наставник JP28 · полный контекст</h2>
               <p class="d-wk__sub">
-                {modeLabel} · до вылета {context.daysToFlight} дн. · рисков {context.topRisks.length} ·{' '}
-                {engineMode === 'live'
-                  ? 'живой Gemini'
+                {modeLabel} · до вылета {context.daysToFlight} дн. · памяти {savedMemories.length} ·{' '}
+                {engineMode === 'live' && activeProvider
+                  ? `живой AI (${formatAiProviderLabel(activeProvider)})`
                   : liveAvailable
-                    ? 'готов живой Gemini'
+                    ? `готов AI (${providersChain || 'прокси'})`
                     : 'офлайн-ядро (все 6 контуров)'}
               </p>
             </div>
@@ -287,6 +420,76 @@ export function MentorModal({
               ))}
             </div>
 
+            <details class="d-mentor__mem">
+              <summary>
+                Долговременная память ({savedMemories.length}/{MENTOR_MAX_MEMORIES}) · синхронизируется с Gist
+              </summary>
+              <div class="d-mentor__mem-body">
+                <p class="d-mentor__mem-hint">
+                  Наставник запоминает важные факты о вашем графике, ограничениях и договорённостях и
+                  подтягивает их в каждый диалог (вместе с последними {MENTOR_PROMPT_HISTORY / 2} парами
+                  переписки).
+                </p>
+                {savedMemories.length > 0 ? (
+                  <ul class="d-mentor__mem-list">
+                    {savedMemories.map((fact) => (
+                      <li key={fact.id} class="d-mentor__mem-item">
+                        <span class="d-mentor__mem-text">{fact.text}</span>
+                        <span class="d-mentor__mem-tag">
+                          {fact.source === 'auto' ? 'авто' : 'вы'}
+                        </span>
+                        <button
+                          type="button"
+                          class="d-mentor__mem-del"
+                          aria-label={`Удалить факт: ${fact.text}`}
+                          onClick={() => removeMemory(fact.id)}
+                        >
+                          ✕
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p class="d-mentor__mem-empty">
+                    Пока пусто — добавьте факт вручную ниже или расскажите Наставнику о своём режиме.
+                  </p>
+                )}
+                <div class="d-mentor__mem-add">
+                  <input
+                    type="text"
+                    class="d-input d-input--compact"
+                    maxLength={160}
+                    value={memoryDraft}
+                    placeholder="Например: работаю 2/2, после смены свободно 40 мин"
+                    onInput={(e) => setMemoryDraft((e.target as HTMLInputElement).value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addManualMemory();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    class="d-btn d-btn--xs d-btn--acc"
+                    disabled={memoryDraft.trim().length < 4}
+                    onClick={addManualMemory}
+                  >
+                    Запомнить
+                  </button>
+                  {savedMemories.length > 0 ? (
+                    <button
+                      type="button"
+                      class="d-btn d-btn--xs"
+                      onClick={clearMemories}
+                    >
+                      Очистить
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </details>
+
             <section
               ref={replyCardRef}
               class={`d-mentor__card${loading ? ' is-loading' : ''}`}
@@ -300,7 +503,10 @@ export function MentorModal({
               ) : lastQuestion ? (
                 <div class="d-mentor__asked">
                   <span class="d-mentor__asked-lbl">
-                    Ваш вопрос · {engineMode === 'live' ? 'ответ Gemini AI' : 'офлайн-разбор'}
+                    Ваш вопрос ·{' '}
+                    {engineMode === 'live'
+                      ? `ответ ${formatAiProviderLabel(activeProvider || 'gemini')}`
+                      : 'офлайн-разбор'}
                   </span>
                   <p class="d-mentor__asked-text">{lastQuestion}</p>
                 </div>
@@ -368,18 +574,28 @@ export function MentorModal({
               ) : null}
 
               {reply.followUp ? <p class="d-mentor__follow">{reply.followUp}</p> : null}
+
+              {justRemembered.length > 0 ? (
+                <p class="d-mentor__saved-note">
+                  Запомнено в досье: {justRemembered.join(' · ')}
+                </p>
+              ) : null}
             </section>
 
             {prevHistoryTurns.length > 0 ? (
               <details class="d-mentor__hist">
-                <summary>Предыдущие реплики беседы ({Math.floor(prevHistoryTurns.length / 2)})</summary>
+                <summary>
+                  История беседы ({Math.floor(prevHistoryTurns.length / 2)} пред. обменов · сохранена)
+                </summary>
                 <div class="d-mentor__hist-list">
-                  {prevHistoryTurns.map((item, idx) => (
+                  {prevHistoryTurns.map((item) => (
                     <div
-                      key={`${idx}_${item.role}`}
+                      key={item.id}
                       class={`d-mentor__hist-item is-${item.role}`}
                     >
-                      <span>{item.role === 'user' ? 'Вы' : 'Наставник'}:</span> {item.text}
+                      <span>{item.role === 'user' ? 'Вы' : 'Наставник'}:</span>{' '}
+                      {item.role === 'mentor' && item.headline ? `${item.headline}. ` : ''}
+                      {item.text}
                     </div>
                   ))}
                 </div>
@@ -408,7 +624,7 @@ export function MentorModal({
               }}
             >
               <label class="d-wk__field-lbl" for="jp28-mentor-input">
-                Спросить наставника (видит только обезличенные цифры и риски)
+                Спросить наставника (видит цифры, память и последние {MENTOR_PROMPT_HISTORY / 2} обменов)
               </label>
               <textarea
                 id="jp28-mentor-input"
@@ -427,7 +643,7 @@ export function MentorModal({
               <div class="d-mentor__form-bar">
                 <span class="d-wk__hint">
                   {liveAvailable
-                    ? 'Подключён сервер Gemini — ответит живой AI'
+                    ? `Активный AI-каскад: ${providersChain || 'живой прокси'}`
                     : 'Офлайн-режим (для живого AI укажи прокси в Настройках)'}
                 </span>
                 <button
@@ -441,7 +657,14 @@ export function MentorModal({
             </form>
           </div>
 
-          <footer class="d-modal__foot">
+          <footer class="d-modal__foot d-mentor__foot">
+            {savedHistory.length > 0 ? (
+              <button type="button" class="d-btn d-btn--sm" onClick={startNewDialog}>
+                Новый диалог
+              </button>
+            ) : (
+              <span />
+            )}
             <button type="button" class="d-btn d-btn--sm" onClick={onClose}>
               Закрыть
             </button>

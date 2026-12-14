@@ -158,8 +158,25 @@ export function getAiApiBase(): string {
   return checkedEnv.ok ? checkedEnv.normalized : '';
 }
 
-let cachedStatus: { base: string; at: number; available: boolean; offline: boolean } | null = null;
+let cachedStatus: {
+  base: string;
+  at: number;
+  available: boolean;
+  offline: boolean;
+  providers: readonly string[];
+} | null = null;
 const STATUS_TTL_MS = 60_000;
+
+export const AI_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  gemini: 'Gemini',
+  groq: 'Groq',
+  openrouter: 'OpenRouter',
+  'cloudflare-ai': 'Cloudflare AI',
+};
+
+export function formatAiProviderLabel(id: string): string {
+  return AI_PROVIDER_LABELS[id] ?? id;
+}
 
 export function setAiApiBase(raw: string): {
   readonly ok: boolean;
@@ -247,24 +264,36 @@ export async function checkCoachStatus(force = false): Promise<{
   readonly available: boolean;
   readonly offline: boolean;
   readonly base: string;
+  readonly providers: readonly string[];
 }> {
   const base = getAiApiBase();
   if (!force && cachedStatus && cachedStatus.base === base && Date.now() - cachedStatus.at < STATUS_TTL_MS) {
-    return { available: cachedStatus.available, offline: cachedStatus.offline, base };
+    return {
+      available: cachedStatus.available,
+      offline: cachedStatus.offline,
+      base,
+      providers: cachedStatus.providers,
+    };
   }
-  const res = await callJsonApi<{ available: boolean }>('/api/coach/status', { method: 'GET' }, 3500);
+  const res = await callJsonApi<{ available: boolean; providers?: unknown }>('/api/coach/status', { method: 'GET' }, 3500);
+  const available = res.ok ? Boolean(res.data.available) : false;
+  const rawProviders = res.ok && Array.isArray(res.data.providers)
+    ? res.data.providers.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+    : available
+      ? ['gemini']
+      : [];
   const next = !res.ok
-    ? { base, at: Date.now(), available: false, offline: Boolean(res.offline) }
-    : { base, at: Date.now(), available: Boolean(res.data.available), offline: false };
+    ? { base, at: Date.now(), available: false, offline: Boolean(res.offline), providers: [] as readonly string[] }
+    : { base, at: Date.now(), available, offline: false, providers: rawProviders };
   cachedStatus = next;
-  return { available: next.available, offline: next.offline, base };
+  return { available: next.available, offline: next.offline, base, providers: next.providers };
 }
 
 export function requestDotnetCoach(req: DotnetCoachRequest): Promise<ApiResult<DotnetCoachResponse>> {
   return callJsonApi<DotnetCoachResponse>('/api/coach/dotnet', {
     method: 'POST',
     body: JSON.stringify(req),
-  });
+  }, 35_000);
 }
 
 export function requestJapaneseCoach(
@@ -273,21 +302,21 @@ export function requestJapaneseCoach(
   return callJsonApi<JapaneseCoachResponse>('/api/coach/japanese', {
     method: 'POST',
     body: JSON.stringify(req),
-  });
+  }, 35_000);
 }
 
 export function requestWeeklyCoach(req: WeeklyCoachRequest): Promise<ApiResult<WeeklyCoachResponse>> {
   return callJsonApi<WeeklyCoachResponse>('/api/coach/weekly', {
     method: 'POST',
     body: JSON.stringify(req),
-  });
+  }, 35_000);
 }
 
 export function requestMentorCoach(req: MentorCoachRequest): Promise<ApiResult<MentorCoachResponse>> {
   return callJsonApi<MentorCoachResponse>('/api/coach/mentor', {
     method: 'POST',
     body: JSON.stringify(req),
-  });
+  }, 35_000);
 }
 
 export function fetchLiveJpyRubRate(): Promise<ApiResult<LiveFxRateResponse>> {

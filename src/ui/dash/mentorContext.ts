@@ -10,7 +10,7 @@ import { addDays, daysBetween, formatShort } from './dates';
 import type { DayMode } from './dayMode';
 import { isLeechCard } from './fsrs';
 import type { MoneyPort, Ymd } from './model';
-import { totalJpHours, type UiData } from './data';
+import { totalJpHours, type MentorMemoryFact, type UiData } from './data';
 import { computeWeeklyAuditMetrics, type RiskAlert } from './riskRadar';
 
 export type MentorTone = 'calm' | 'tough' | 'crisis';
@@ -74,6 +74,7 @@ export interface MentorCoachRequest {
   readonly question: string;
   readonly context: MentorContextDigest;
   readonly history?: readonly MentorHistoryItem[];
+  readonly memories?: readonly string[];
 }
 
 export interface MentorCoachResponse {
@@ -82,6 +83,61 @@ export interface MentorCoachResponse {
   readonly warning: string;
   readonly actions: readonly MentorActionItem[];
   readonly followUp: string;
+  readonly memoryToSave?: readonly string[];
+  readonly provider?: string;
+}
+
+export const MENTOR_MAX_HISTORY = 40;
+export const MENTOR_PROMPT_HISTORY = 12;
+export const MENTOR_MAX_MEMORIES = 24;
+
+function normFactKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[«»"'.,!?;:()[\]]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Добавляет новые факты в долговременную память без дублей (лимит 24 факта). */
+export function mergeMentorMemories(
+  existing: readonly MentorMemoryFact[],
+  incoming: readonly string[],
+  source: 'auto' | 'user',
+  now = Date.now(),
+): { readonly next: readonly MentorMemoryFact[]; readonly added: readonly MentorMemoryFact[] } {
+  const seen = new Set(existing.map((m) => normFactKey(m.text)));
+  const added: MentorMemoryFact[] = [];
+
+  for (let i = 0; i < incoming.length; i += 1) {
+    const clean = incoming[i]!.trim().replace(/\s+/g, ' ').slice(0, 160);
+    if (clean.length < 4) continue;
+    const key = normFactKey(clean);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    added.push({
+      id: `mem_${now.toString(36)}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+      text: clean,
+      source,
+      createdAt: now + i,
+    });
+  }
+
+  if (added.length === 0) {
+    return { next: existing, added: [] };
+  }
+
+  // Сначала свежие и ручные факты, при переполнении вытесняем самые старые auto-факты
+  const combined = [...existing, ...added];
+  if (combined.length <= MENTOR_MAX_MEMORIES) {
+    return { next: combined, added };
+  }
+  const userFacts = combined.filter((m) => m.source === 'user');
+  const autoFacts = combined.filter((m) => m.source === 'auto');
+  const keepAuto = Math.max(0, MENTOR_MAX_MEMORIES - userFacts.length);
+  const kept = [...userFacts.slice(-MENTOR_MAX_MEMORIES), ...autoFacts.slice(-keepAuto)]
+    .sort((a, b) => a.createdAt - b.createdAt);
+  return { next: kept, added };
 }
 
 const JP_LESSONS_TOTAL = 24;
@@ -337,9 +393,12 @@ export function generateMentorNudgeOffline(req: MentorCoachRequest): MentorCoach
   }
 
   const nextDayLabel = formatShort(addDays(c.today, 1));
+  const memCount = req.memories?.length ?? 0;
   const followUp = isCrisis
     ? `Закроешь эти шаги — вечером отметь ритуал и ложись спать. Основной объём перенесём на ${nextDayLabel}.`
-    : 'С какого шага стартуешь прямо сейчас? Можно сразу нажать «Фокус» или закинуть в задачи.';
+    : memCount > 0
+      ? `В памяти учтено ${memCount} факт(ов) о твоём режиме. С какого шага стартуешь прямо сейчас?`
+      : 'С какого шага стартуешь прямо сейчас? Можно сразу нажать «Фокус» или закинуть в задачи.';
 
   return {
     headline,

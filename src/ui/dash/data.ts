@@ -60,6 +60,7 @@ import type { KanjiMark } from '../../data/kanji';
 import type { DayMode } from './dayMode';
 import type { FsrsState } from './fsrs';
 import type { SectionId, Ymd } from './model';
+import type { MentorActionItem } from './mentorContext';
 import type { PracticeCharStat } from './practiceEval';
 import { kvGet } from './store';
 
@@ -288,6 +289,25 @@ export interface ExamAttempt {
   readonly passed: boolean;
 }
 
+export interface MentorChatTurn {
+  readonly id: string;
+  readonly role: 'user' | 'mentor';
+  readonly text: string;
+  readonly at: number;
+  readonly headline?: string;
+  readonly warning?: string;
+  readonly followUp?: string;
+  readonly actions?: readonly MentorActionItem[];
+  readonly provider?: string;
+}
+
+export interface MentorMemoryFact {
+  readonly id: string;
+  readonly text: string;
+  readonly source: 'auto' | 'user';
+  readonly createdAt: number;
+}
+
 export function rhythmModeForDay(
   today: Ymd,
   overrides: Readonly<Record<Ymd, boolean>>,
@@ -335,6 +355,8 @@ export interface UiData {
   readonly lessonProgress: Readonly<Record<string, LessonProgressEntry>>;
   readonly examHistory: readonly ExamAttempt[];
   readonly careerChecklist: Readonly<Record<string, boolean>>;
+  readonly mentorHistory: readonly MentorChatTurn[];
+  readonly mentorMemories: readonly MentorMemoryFact[];
 }
 
 export type Setter = <K extends keyof UiData>(
@@ -526,6 +548,8 @@ export const EMPTY_DATA: UiData = {
   lessonProgress: {},
   examHistory: [],
   careerChecklist: {},
+  mentorHistory: [],
+  mentorMemories: [],
 };
 
 /* ---------- Guard-функции для чтения из AppState.docs ---------- */
@@ -745,6 +769,37 @@ const isExamAttempt: Guard<ExamAttempt> = (v): v is ExamAttempt =>
   v['total'] > 0 &&
   isBool(v['passed']);
 
+const isMentorActionItem = (v: unknown): v is MentorActionItem =>
+  isObj(v) &&
+  isStr(v['title']) &&
+  isNum(v['durationMin']) &&
+  (v['timerMode'] === 'focus' || v['timerMode'] === 'jp' || v['timerMode'] === 'net') &&
+  (v['section'] === '' ||
+    v['section'] === 'finance' ||
+    v['section'] === 'dotnet' ||
+    v['section'] === 'japanese' ||
+    v['section'] === 'projects' ||
+    v['section'] === 'study');
+
+const isMentorChatTurn: Guard<MentorChatTurn> = (v): v is MentorChatTurn =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  (v['role'] === 'user' || v['role'] === 'mentor') &&
+  isStr(v['text']) &&
+  isNum(v['at']) &&
+  (v['headline'] === undefined || isStr(v['headline'])) &&
+  (v['warning'] === undefined || isStr(v['warning'])) &&
+  (v['followUp'] === undefined || isStr(v['followUp'])) &&
+  (v['provider'] === undefined || isStr(v['provider'])) &&
+  (v['actions'] === undefined || (Array.isArray(v['actions']) && v['actions'].every(isMentorActionItem)));
+
+const isMentorMemoryFact: Guard<MentorMemoryFact> = (v): v is MentorMemoryFact =>
+  isObj(v) &&
+  isStr(v['id']) &&
+  isStr(v['text']) &&
+  (v['source'] === 'auto' || v['source'] === 'user') &&
+  isNum(v['createdAt']);
+
 /* ---------- Чтение UiData из единого AppState ---------- */
 
 /* ---------- Наложение актуальных текстов seed на сохранённый прогресс ----------
@@ -892,6 +947,8 @@ export function readUiData(state: AppState): UiData {
     lessonProgress: readMap(state, 'lessonProgress', isLessonProgressEntry),
     examHistory: readList(state, 'examHistory', isExamAttempt),
     careerChecklist: readMap(state, 'careerChecklist', isBool),
+    mentorHistory: readList(state, 'mentorHistory', isMentorChatTurn),
+    mentorMemories: readList(state, 'mentorMemories', isMentorMemoryFact),
   };
 }
 
@@ -978,6 +1035,10 @@ export function computeUiDiff<K extends keyof UiData>(
       return diffList(state, 'examHistory', value as UiData['examHistory'], by);
     case 'careerChecklist':
       return diffMap(state, 'careerChecklist', value as UiData['careerChecklist'], by);
+    case 'mentorHistory':
+      return diffList(state, 'mentorHistory', value as UiData['mentorHistory'], by);
+    case 'mentorMemories':
+      return diffList(state, 'mentorMemories', value as UiData['mentorMemories'], by);
   }
 }
 

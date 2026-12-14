@@ -18,6 +18,7 @@ import {
 import { SyncPanel } from '../SyncPanel';
 import {
   checkCoachStatus,
+  formatAiProviderLabel,
   getAiApiBase,
   setAiApiBase,
 } from './aiClient';
@@ -101,10 +102,17 @@ export function SettingsScreen({
     const st = await checkCoachStatus(true);
     setAiChecking(false);
     if (st.available) {
-      setAiStatusMsg('Сервер AI-коуча подключён и готов к работе (Gemini активен).');
+      const chain = st.providers.map(formatAiProviderLabel).join(' → ');
+      setAiStatusMsg(
+        chain
+          ? `Сервер AI-коуча подключён (каскад: ${chain}).`
+          : 'Сервер AI-коуча подключён и готов к работе.',
+      );
       onNotify?.('Сервер AI-коуча подключён');
     } else if (!st.offline) {
-      setAiStatusMsg('Сервер отвечает, но на нём не задан GEMINI_API_KEY. Работает офлайн-тренер.');
+      setAiStatusMsg(
+        'Сервер отвечает, но на нём не подключён ни один AI-провайдер (добавьте привязку AI или секрет ключа). Работает офлайн-тренер.',
+      );
     } else {
       setAiStatusMsg(
         saved.normalized === ''
@@ -657,16 +665,18 @@ export function SettingsScreen({
             <CardTitle mark="智" text="Сервер AI-коуча (опционально для GitHub Pages)" />
             <p class="d-muted-sm d-mb-10">
               Без сервера все тренажёры и разборы работают <strong>полностью офлайн</strong>. Если вы
-              развернёте бесплатный прокси (`server.ts` на Cloud Run / Render / VPS с вашим серверным
-              ключом <code class="d-kbd-inline">GEMINI_API_KEY</code> и{' '}
-              <code class="d-kbd-inline">ALLOWED_ORIGINS</code>), укажите его HTTPS-адрес ниже —
-              живой Gemini AI заработает прямо на GitHub Pages. Ключи в браузере не вводятся и не хранятся.
+              развернёте бесплатный Cloudflare Worker (<code class="d-kbd-inline">cloudflare-worker/worker.js</code>{' '}
+              с привязкой <code class="d-kbd-inline">AI</code> для бесплатного Cloudflare Workers AI
+              и/или секретами <code class="d-kbd-inline">GEMINI_API_KEY</code>,{' '}
+              <code class="d-kbd-inline">GROQ_API_KEY</code>,{' '}
+              <code class="d-kbd-inline">OPENROUTER_API_KEY</code>), укажите его HTTPS-адрес ниже —
+              живой AI-каскад заработает прямо на GitHub Pages. Ключи в браузере не вводятся и не хранятся.
             </p>
             <div class="d-form">
               <input
                 type="url"
                 class="d-input d-input--compact"
-                placeholder="https://your-ai-proxy.run.app (пусто = локально / офлайн)"
+                placeholder="https://your-worker.workers.dev (пусто = локально / офлайн)"
                 value={aiBaseInput}
                 onInput={(e) => setAiBaseInput(e.currentTarget.value)}
               />

@@ -1,17 +1,26 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // 静 · LIFE OS (JP28) — CLOUDFLARE WORKER AI & FX PROXY
 // • 0 зависимостей, 0 ₽ на бесплатном тарифе Cloudflare, НЕ засыпает никогда.
-// • Можно задеплоить через `npx wrangler deploy` ИЛИ просто скопировать целиком
-//   в веб-редактор Cloudflare Dashboard (Workers & Pages → Create Worker).
-// • Секреты в Cloudflare Settings → Variables and Secrets:
-//     GEMINI_API_KEY   (Secret)  — ваш ключ Gemini API из Google AI Studio
-//     GEMINI_MODEL     (Text)    — опционально, модель Gemini (по умолчанию автоподбор)
-//     ALLOWED_ORIGINS  (Text)    — опционально, домены через запятую
-//                                  (по умолчанию уже разрешён https://kuro-archive.github.io)
+// • Каскад бесплатных AI-провайдеров (пробует по очереди, авто-переключение
+//   при HTTP 429 / 404 / таймауте):
+//     1. Gemini               — Secret `GEMINI_API_KEY` (опц. `GEMINI_MODEL`)
+//     2. Groq (бесплатно)     — Secret `GROQ_API_KEY`   (опц. `GROQ_MODEL`)
+//     3. OpenRouter (:free)   — Secret `OPENROUTER_API_KEY` (опц. `OPENROUTER_MODEL`)
+//     4. Cloudflare Workers AI — Binding `AI` (10 000 бесплатных нейронов/день,
+//                                без новых ключей: Settings → Bindings → Add → Workers AI → `AI`)
+// • Можно включить любую комбинацию (даже только одну привязку `AI` без ключей!).
+// • `ALLOWED_ORIGINS` (Text, опц.) — домены через запятую
+//   (по умолчанию уже разрешён https://kuro-archive.github.io).
 // ══════════════════════════════════════════════════════════════════════════════
 
 const MODEL = 'gemini-4-hydrogen';
-const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'];
+const GEMINI_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'];
+const GROQ_DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_FALLBACK_MODELS = ['llama-3.1-8b-instant'];
+const OPENROUTER_DEFAULT_MODEL = 'openrouter/free';
+const CF_AI_DEFAULT_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const CF_AI_FALLBACK_MODELS = ['@cf/meta/llama-3.1-8b-instruct-fast'];
+
 const MAX_BODY_BYTES = 65_536;
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://kuro-archive.github.io',
@@ -23,9 +32,29 @@ const ALLOWED_SCENARIOS = new Set(['konbini', 'kuyakusho', 'school', 'interview'
 const ALLOWED_SECTIONS = new Set(['', 'finance', 'dotnet', 'japanese', 'projects', 'study']);
 const ALLOWED_MODES = new Set(['focus', 'jp', 'net']);
 
+function cleanStr(value, maxLen) {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLen);
+}
+
+function cleanNum(value, min, max, fallback = 0) {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 function resolvePrimaryModel(env) {
   const custom = cleanStr(env?.GEMINI_MODEL, 80);
   return custom || MODEL;
+}
+
+function getConfiguredProviders(env) {
+  const providers = [];
+  if (String(env?.GEMINI_API_KEY || '').trim()) providers.push('gemini');
+  if (String(env?.GROQ_API_KEY || '').trim()) providers.push('groq');
+  if (String(env?.OPENROUTER_API_KEY || '').trim()) providers.push('openrouter');
+  if (env?.AI && typeof env.AI.run === 'function') providers.push('cloudflare-ai');
+  return providers;
 }
 
 function buildAllowedOrigins(env) {
@@ -60,17 +89,6 @@ function jsonResponse(data, status, origin, isAllowedOrigin, cacheControl = 'no-
   });
 }
 
-function cleanStr(value, maxLen) {
-  if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLen);
-}
-
-function cleanNum(value, min, max, fallback = 0) {
-  const n = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
-
 async function readJsonBody(request) {
   const contentLength = Number(request.headers.get('content-length') || '0');
   if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
@@ -102,7 +120,74 @@ async function fetchWithTimeout(url, init, timeoutMs) {
   }
 }
 
-function extractAnswerText(data) {
+// Преобразует Gemini-схему (OBJECT/STRING/INTEGER/ARRAY) в стандартный JSON Schema (draft-07)
+function toStandardJsonSchema(schema) {
+  if (!schema || typeof schema !== 'object') return { type: 'object' };
+  const typeMap = {
+    OBJECT: 'object',
+    ARRAY: 'array',
+    STRING: 'string',
+    INTEGER: 'integer',
+    NUMBER: 'number',
+    BOOLEAN: 'boolean',
+  };
+  const out = {};
+  if (typeof schema.type === 'string') {
+    out.type = typeMap[schema.type] || schema.type.toLowerCase();
+  }
+  if (schema.properties && typeof schema.properties === 'object') {
+    out.properties = {};
+    for (const [k, v] of Object.entries(schema.properties)) {
+      out.properties[k] = toStandardJsonSchema(v);
+    }
+  }
+  if (schema.items && typeof schema.items === 'object') {
+    out.items = toStandardJsonSchema(schema.items);
+  }
+  if (Array.isArray(schema.required)) {
+    out.required = [...schema.required];
+  }
+  return out;
+}
+
+function buildJsonContractHint(responseSchema) {
+  const std = toStandardJsonSchema(responseSchema);
+  return `Верни строго один валидный JSON-объект без пояснений и без markdown-обёртки. Схема JSON: ${JSON.stringify(std)}`;
+}
+
+function parseModelJson(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw;
+  }
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('Пустой ответ модели');
+  }
+  // Убираем возможные блоки <think>...</think> у reasoning-моделей и markdown-ограждения
+  const stripped = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    const direct = JSON.parse(stripped);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) return direct;
+  } catch {
+    // Попробуем аккуратно вырезать первый JSON-объект { ... }
+  }
+  const start = stripped.indexOf('{');
+  const end = stripped.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    const sliced = stripped.slice(start, end + 1);
+    const parsed = JSON.parse(sliced);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  }
+  throw new Error('Модель вернула невалидный JSON');
+}
+
+// ── Провайдер 1: Google Gemini API ──────────────────────────────────────────
+
+function extractGeminiAnswerText(data) {
   const parts = Array.isArray(data?.candidates?.[0]?.content?.parts)
     ? data.candidates[0].content.parts
     : [];
@@ -126,11 +211,11 @@ async function callGeminiOnce(apiKey, modelName, payload) {
         },
         body: JSON.stringify(payload),
       },
-      28_000,
+      24_000,
     );
   } catch (err) {
     if (err && typeof err === 'object' && err.name === 'AbortError') {
-      throw new Error(`Превышено время ожидания ответа от Gemini (${modelName}, 28 с)`);
+      throw new Error(`Превышено время ожидания ответа от Gemini (${modelName}, 24 с)`);
     }
     throw err;
   }
@@ -151,22 +236,18 @@ async function callGeminiOnce(apiKey, modelName, payload) {
   }
 
   const data = await res.json();
-  const rawText = extractAnswerText(data);
+  const rawText = extractGeminiAnswerText(data);
   if (!rawText.trim()) {
     const reason = cleanStr(data?.candidates?.[0]?.finishReason, 40);
     throw new Error(reason ? `Пустой ответ от Gemini (${modelName}, ${reason})` : `Пустой ответ от Gemini (${modelName})`);
   }
-  const cleaned = rawText
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  return JSON.parse(cleaned);
+  return parseModelJson(rawText);
 }
 
-async function callGeminiJson(apiKey, { systemInstruction, contents, responseSchema, model }) {
-  const primary = model || MODEL;
-  const modelsToTry = [primary, ...FALLBACK_MODELS.filter((m) => m !== primary)];
+async function tryGemini(env, { systemInstruction, contents, responseSchema }) {
+  const apiKey = String(env?.GEMINI_API_KEY || '').trim();
+  const primary = resolvePrimaryModel(env);
+  const modelsToTry = [primary, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== primary)];
   const payload = {
     systemInstruction: { parts: [{ text: systemInstruction }] },
     contents: [{ role: 'user', parts: [{ text: contents }] }],
@@ -183,7 +264,6 @@ async function callGeminiJson(apiKey, { systemInstruction, contents, responseSch
     } catch (err) {
       lastErr = err;
       const status = err && typeof err === 'object' ? err.httpStatus : undefined;
-      // Переходим на следующую модель, если текущая недоступна (404) или исчерпала квоту (429)
       if ((status === 404 || status === 429) && i < modelsToTry.length - 1) {
         continue;
       }
@@ -193,7 +273,205 @@ async function callGeminiJson(apiKey, { systemInstruction, contents, responseSch
   throw lastErr;
 }
 
-async function handleDotnet(body, apiKey, model) {
+// ── Провайдеры 2 и 3: OpenAI-совместимые (Groq / OpenRouter) ────────────────
+
+async function callOpenAiCompatOnce({ endpoint, providerLabel, apiKey, modelName, extraHeaders, systemPrompt, contents, useJsonObject }) {
+  const body = {
+    model: modelName,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: contents },
+    ],
+    temperature: 0.35,
+    max_tokens: 1400,
+  };
+  if (useJsonObject) {
+    body.response_format = { type: 'json_object' };
+  }
+
+  let res;
+  try {
+    res = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          ...(extraHeaders || {}),
+        },
+        body: JSON.stringify(body),
+      },
+      24_000,
+    );
+  } catch (err) {
+    if (err && typeof err === 'object' && err.name === 'AbortError') {
+      throw new Error(`Превышено время ожидания ${providerLabel} (${modelName}, 24 с)`);
+    }
+    throw err;
+  }
+
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const errJson = await res.json();
+      detail = cleanStr(errJson?.error?.message || errJson?.message, 260);
+    } catch {
+      /* ignore */
+    }
+    const err = new Error(
+      detail ? `${providerLabel} HTTP ${res.status} (${modelName}): ${detail}` : `${providerLabel} HTTP ${res.status} (${modelName})`,
+    );
+    err.httpStatus = res.status;
+    throw err;
+  }
+
+  const data = await res.json();
+  const content = data?.choices?.[0]?.message?.content;
+  return parseModelJson(content);
+}
+
+async function tryGroq(env, { systemInstruction, contents, responseSchema }) {
+  const apiKey = String(env?.GROQ_API_KEY || '').trim();
+  const primary = cleanStr(env?.GROQ_MODEL, 80) || GROQ_DEFAULT_MODEL;
+  const modelsToTry = [primary, ...GROQ_FALLBACK_MODELS.filter((m) => m !== primary)];
+  const systemPrompt = `${systemInstruction}\n\n${buildJsonContractHint(responseSchema)}`;
+
+  let lastErr;
+  for (let i = 0; i < modelsToTry.length; i += 1) {
+    try {
+      return await callOpenAiCompatOnce({
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        providerLabel: 'Groq',
+        apiKey,
+        modelName: modelsToTry[i],
+        systemPrompt,
+        contents,
+        useJsonObject: true,
+      });
+    } catch (err) {
+      lastErr = err;
+      const status = err && typeof err === 'object' ? err.httpStatus : undefined;
+      if ((status === 404 || status === 429) && i < modelsToTry.length - 1) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+async function tryOpenRouter(env, { systemInstruction, contents, responseSchema }) {
+  const apiKey = String(env?.OPENROUTER_API_KEY || '').trim();
+  const modelName = cleanStr(env?.OPENROUTER_MODEL, 100) || OPENROUTER_DEFAULT_MODEL;
+  const systemPrompt = `${systemInstruction}\n\n${buildJsonContractHint(responseSchema)}`;
+  return callOpenAiCompatOnce({
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    providerLabel: 'OpenRouter',
+    apiKey,
+    modelName,
+    extraHeaders: {
+      'HTTP-Referer': 'https://kuro-archive.github.io',
+      'X-Title': 'JP28 Life OS',
+    },
+    systemPrompt,
+    contents,
+    useJsonObject: false,
+  });
+}
+
+// ── Провайдер 4: Встроенный Cloudflare Workers AI (Binding `AI`) ────────────
+
+function extractCfAiPayload(res) {
+  if (!res || typeof res !== 'object') return res;
+  if (res.response !== undefined && res.response !== null) return res.response;
+  const choiceContent = res?.choices?.[0]?.message?.content;
+  if (choiceContent !== undefined && choiceContent !== null) return choiceContent;
+  return res;
+}
+
+async function tryCloudflareAi(env, { systemInstruction, contents, responseSchema }) {
+  const aiBinding = env?.AI;
+  if (!aiBinding || typeof aiBinding.run !== 'function') {
+    throw new Error('Привязка Cloudflare AI не подключена');
+  }
+  const primary = cleanStr(env?.CF_AI_MODEL, 100) || CF_AI_DEFAULT_MODEL;
+  const modelsToTry = [primary, ...CF_AI_FALLBACK_MODELS.filter((m) => m !== primary)];
+  const stdSchema = toStandardJsonSchema(responseSchema);
+  const systemPrompt = `${systemInstruction}\n\n${buildJsonContractHint(responseSchema)}`;
+
+  let lastErr;
+  for (let i = 0; i < modelsToTry.length; i += 1) {
+    const modelName = modelsToTry[i];
+    try {
+      // Сначала пробуем строгий json_schema, при ошибке валидации схемы — мягкий JSON-режим
+      try {
+        const res = await aiBinding.run(modelName, {
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: contents },
+          ],
+          max_tokens: 1400,
+          response_format: {
+            type: 'json_schema',
+            json_schema: stdSchema,
+          },
+        });
+        return parseModelJson(extractCfAiPayload(res));
+      } catch (schemaErr) {
+        const res = await aiBinding.run(modelName, {
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: contents },
+          ],
+          max_tokens: 1400,
+        });
+        if (!res) throw schemaErr;
+        return parseModelJson(extractCfAiPayload(res));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? cleanStr(err.message, 220) : 'сбой ответа';
+      lastErr = new Error(`Cloudflare AI (${modelName}): ${msg}`);
+    }
+  }
+  throw lastErr;
+}
+
+// ── Единый каскад провайдеров: Gemini → Groq → OpenRouter → Cloudflare AI ───
+
+async function callAiJson(env, req) {
+  const providers = getConfiguredProviders(env);
+  if (providers.length === 0) {
+    throw new Error('На сервере не настроен ни один AI-провайдер.');
+  }
+
+  const runners = {
+    gemini: () => tryGemini(env, req),
+    groq: () => tryGroq(env, req),
+    openrouter: () => tryOpenRouter(env, req),
+    'cloudflare-ai': () => tryCloudflareAi(env, req),
+  };
+
+  const errors = [];
+  for (const name of providers) {
+    try {
+      const data = await runners[name]();
+      return { data, provider: name };
+    } catch (err) {
+      const msg = err instanceof Error ? cleanStr(err.message, 260) : String(err);
+      errors.push(msg);
+    }
+  }
+
+  if (errors.length === 1) {
+    throw new Error(errors[0]);
+  }
+  throw new Error(errors.join(' | '));
+}
+
+// ── Обработчики маршрутов AI-коуча ──────────────────────────────────────────
+
+async function handleDotnet(body, env) {
   const modeRaw = cleanStr(body.mode, 16);
   const mode = modeRaw === 'cr' || modeRaw === 'why' || modeRaw === 'card' ? modeRaw : 'card';
   const promptText = cleanStr(body.prompt, 3000);
@@ -222,8 +500,7 @@ async function handleDotnet(body, apiKey, model) {
     .filter(Boolean)
     .join('\n\n');
 
-  const parsed = await callGeminiJson(apiKey, {
-    model,
+  const { data: parsed } = await callAiJson(env, {
     systemInstruction:
       'Ты строгий, но доброжелательный Senior/Staff .NET Team Lead. Отвечай строго по-русски в JSON, без воды. Оценивай 0–10. В suggestedGaps верни 0–3 коротких пробела для FSRS.',
     contents,
@@ -256,7 +533,7 @@ async function handleDotnet(body, apiKey, model) {
   };
 }
 
-async function handleJapanese(body, apiKey, model) {
+async function handleJapanese(body, env) {
   const mode = cleanStr(body.mode, 16) === 'roleplay' ? 'roleplay' : 'check';
   const levelRaw = cleanStr(body.level, 8);
   const level = levelRaw === 'N4' || levelRaw === 'N3' ? levelRaw : 'N5';
@@ -294,8 +571,7 @@ async function handleJapanese(body, apiKey, model) {
     .filter(Boolean)
     .join('\n\n');
 
-  const parsed = await callGeminiJson(apiKey, {
-    model,
+  const { data: parsed } = await callAiJson(env, {
     systemInstruction:
       'Ты преподаватель японского языка (N5–N3) для студента, готовящегося к переезду в Японию. Отвечай строго в JSON. В furigana дай ответ с чтениями в скобках, например 日本(にほん). В vocabToSave верни 1–3 слова в колоду.',
     contents,
@@ -343,7 +619,7 @@ async function handleJapanese(body, apiKey, model) {
   };
 }
 
-async function handleWeekly(body, apiKey, model) {
+async function handleWeekly(body, env) {
   const metrics = {
     daysToFlight: cleanNum(body.daysToFlight, 0, 5000, 700),
     coePct: cleanNum(body.coePct, 0, 100, 0),
@@ -361,8 +637,7 @@ async function handleWeekly(body, apiKey, model) {
     activeRisksCount: cleanNum(body.activeRisksCount, 0, 50, 0),
   };
 
-  const parsed = await callGeminiJson(apiKey, {
-    model,
+  const { data: parsed } = await callAiJson(env, {
     systemInstruction:
       'Ты спокойный и прагматичный стратегический трекер цели JP28. На вход даны только обезличенные метрики за 7 дней. Дай трезвый диагноз без воды, определи главный риск недели и предложи ровно 3 конкретных действия. Отвечай строго по-русски в JSON.',
     contents: `Обезличенная недельная сводка JP28 (к 2028-10-01):\n${JSON.stringify(metrics, null, 2)}`,
@@ -396,7 +671,7 @@ async function handleWeekly(body, apiKey, model) {
   };
 }
 
-async function handleMentor(body, apiKey, model) {
+async function handleMentor(body, env) {
   const toneRaw = cleanStr(body.tone, 16);
   const tone = toneRaw === 'tough' || toneRaw === 'crisis' ? toneRaw : 'calm';
   const question = cleanStr(body.question, 1200) || 'Дай конкретный пинок и план на сегодня по моим цифрам.';
@@ -448,13 +723,18 @@ async function handleMentor(body, apiKey, model) {
     topRisks: safeRisks,
   };
 
-  const historyLines = (Array.isArray(body.history) ? body.history.slice(-6) : [])
+  // Расширенная память: последние 12 сообщений (6 пар) + до 24 долговременных фактов
+  const historyLines = (Array.isArray(body.history) ? body.history.slice(-12) : [])
     .map((item) => {
       if (!item || typeof item !== 'object') return '';
       const role = item.role === 'mentor' ? 'Наставник' : 'Пользователь';
-      const text = cleanStr(item.text, 400);
+      const text = cleanStr(item.text, 500);
       return text ? `${role}: ${text}` : '';
     })
+    .filter(Boolean);
+
+  const memoryLines = (Array.isArray(body.memories) ? body.memories.slice(0, 24) : [])
+    .map((m) => (typeof m === 'string' ? cleanStr(m, 160) : ''))
     .filter(Boolean);
 
   const toneDirective =
@@ -467,16 +747,16 @@ async function handleMentor(body, apiKey, model) {
   const contents = [
     toneDirective,
     `Актуальный срез JP28 (вылет к 2028-10-01):\n${JSON.stringify(safeContext, null, 2)}`,
-    historyLines.length > 0 ? `Контекст беседы:\n${historyLines.join('\n')}` : '',
+    memoryLines.length > 0 ? `Долговременная память о пользователе (факты и договорённости):\n- ${memoryLines.join('\n- ')}` : '',
+    historyLines.length > 0 ? `Недавняя беседа:\n${historyLines.join('\n')}` : '',
     `Запрос пользователя:\n${question}`,
   ]
     .filter(Boolean)
     .join('\n\n');
 
-  const parsed = await callGeminiJson(apiKey, {
-    model,
+  const { data: parsed, provider } = await callAiJson(env, {
     systemInstruction:
-      'Ты персональный наставник маршрута JP28 (Япония к 01.10.2028: долг, Middle .NET, японский 0→N3 950ч, СПО/ITPEC FE, CoE ¥2M). Отвечай строго по-русски в JSON. Предложи 1–3 измеримых шага на сегодня (section: "", "finance", "dotnet", "japanese", "projects", "study"; timerMode: "focus" | "jp" | "net").',
+      'Ты персональный наставник маршрута JP28 (Япония к 01.10.2028: долг, Middle .NET, японский 0→N3 950ч, СПО/ITPEC FE, CoE ¥2M). Учитывай долговременную память и прошлую беседу, не повторяй уже обсуждённое. Отвечай строго по-русски в JSON. Предложи 1–3 измеримых шага на сегодня (section: "", "finance", "dotnet", "japanese", "projects", "study"; timerMode: "focus" | "jp" | "net"). В memoryToSave верни 0–2 новых коротких долговечных факта/договорённости пользователя (график смен, ограничения, приоритет, решение), которых ещё нет в памяти, либо пустой массив [].',
     contents,
     responseSchema: {
       type: 'OBJECT',
@@ -498,8 +778,9 @@ async function handleMentor(body, apiKey, model) {
           },
         },
         followUp: { type: 'STRING' },
+        memoryToSave: { type: 'ARRAY', items: { type: 'STRING' } },
       },
-      required: ['headline', 'realityCheck', 'warning', 'actions', 'followUp'],
+      required: ['headline', 'realityCheck', 'warning', 'actions', 'followUp', 'memoryToSave'],
     },
   });
 
@@ -521,6 +802,13 @@ async function handleMentor(body, apiKey, model) {
             .filter((a) => a.title.length > 0)
         : [],
       followUp: cleanStr(parsed.followUp, 240),
+      memoryToSave: Array.isArray(parsed.memoryToSave)
+        ? parsed.memoryToSave
+            .slice(0, 2)
+            .map((s) => cleanStr(s, 160))
+            .filter((s) => s.length >= 6)
+        : [],
+      provider,
     },
   };
 }
@@ -594,13 +882,15 @@ export default {
     }
 
     const primaryModel = resolvePrimaryModel(env);
+    const providers = getConfiguredProviders(env);
 
     // 1. Статус AI-прокси
     if (request.method === 'GET' && url.pathname === '/api/coach/status') {
       return jsonResponse(
         {
-          available: Boolean(String(env?.GEMINI_API_KEY || '').trim()),
+          available: providers.length > 0,
           model: primaryModel,
+          providers,
         },
         200,
         origin,
@@ -634,10 +924,9 @@ export default {
         );
       }
 
-      const apiKey = String(env?.GEMINI_API_KEY || '').trim();
-      if (!apiKey) {
+      if (providers.length === 0) {
         return jsonResponse(
-          { error: 'GEMINI_API_KEY не задан в секретах Cloudflare Worker.' },
+          { error: 'Не подключён ни один AI-провайдер (добавьте привязку AI или секрет GEMINI_API_KEY / GROQ_API_KEY).' },
           503,
           origin,
           isAllowedOrigin,
@@ -653,28 +942,28 @@ export default {
         let result;
         switch (url.pathname) {
           case '/api/coach/dotnet':
-            result = await handleDotnet(parsedBody.body, apiKey, primaryModel);
+            result = await handleDotnet(parsedBody.body, env);
             break;
           case '/api/coach/japanese':
-            result = await handleJapanese(parsedBody.body, apiKey, primaryModel);
+            result = await handleJapanese(parsedBody.body, env);
             break;
           case '/api/coach/weekly':
-            result = await handleWeekly(parsedBody.body, apiKey, primaryModel);
+            result = await handleWeekly(parsedBody.body, env);
             break;
           case '/api/coach/mentor':
-            result = await handleMentor(parsedBody.body, apiKey, primaryModel);
+            result = await handleMentor(parsedBody.body, env);
             break;
           default:
             return jsonResponse({ error: 'Маршрут не найден.' }, 404, origin, isAllowedOrigin);
         }
         return jsonResponse(result.data, result.status, origin, isAllowedOrigin);
       } catch (err) {
-        const msg = err instanceof Error ? cleanStr(err.message, 360) : '';
+        const msg = err instanceof Error ? cleanStr(err.message, 420) : '';
         return jsonResponse(
           {
             error: msg
-              ? `Ошибка Gemini: ${msg}`
-              : 'Не удалось получить ответ от Gemini. Попробуйте чуть позже.',
+              ? `Ошибка AI: ${msg}`
+              : 'Не удалось получить ответ от AI. Попробуйте чуть позже.',
           },
           502,
           origin,
@@ -684,7 +973,7 @@ export default {
     }
 
     return jsonResponse(
-      { ok: true, service: 'jp-los-ai-proxy', model: primaryModel },
+      { ok: true, service: 'jp-los-ai-proxy', model: primaryModel, providers },
       200,
       origin,
       isAllowedOrigin,

@@ -2,5 +2,9 @@ name = "jp-los-ai"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 
+[ai]
+binding = "AI"
+
 [vars]
 ALLOWED_ORIGINS = "https://kuro-archive.github.io"
+
