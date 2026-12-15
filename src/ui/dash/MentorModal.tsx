@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   checkCoachStatus,
+  formatAiModelLabel,
   formatAiProviderLabel,
+  formatAiSourceLabel,
   requestMentorCoach,
   type MentorActionItem,
   type MentorCoachResponse,
@@ -60,6 +62,7 @@ function restoreReplyFromHistory(turns: readonly MentorChatTurn[]): {
   readonly reply: MentorCoachResponse | null;
   readonly lastQuestion: string | null;
   readonly provider: string | null;
+  readonly model: string | null;
 } {
   for (let i = turns.length - 1; i >= 0; i -= 1) {
     const t = turns[i]!;
@@ -73,13 +76,15 @@ function restoreReplyFromHistory(turns: readonly MentorChatTurn[]): {
           actions: t.actions ?? [],
           followUp: t.followUp ?? '',
           provider: t.provider,
+          model: t.model,
         },
         lastQuestion: prevUser,
         provider: t.provider ?? null,
+        model: t.model ?? null,
       };
     }
   }
-  return { reply: null, lastQuestion: null, provider: null };
+  return { reply: null, lastQuestion: null, provider: null, model: null };
 }
 
 export function MentorModal({
@@ -110,8 +115,10 @@ export function MentorModal({
     restored.provider ? 'live' : 'offline',
   );
   const [activeProvider, setActiveProvider] = useState<string | null>(() => restored.provider);
+  const [activeModel, setActiveModel] = useState<string | null>(() => restored.model);
   const [liveAvailable, setLiveAvailable] = useState<boolean | null>(null);
   const [configuredProviders, setConfiguredProviders] = useState<readonly string[]>([]);
+  const [primaryModel, setPrimaryModel] = useState<string | null>(null);
   const [addedTitles, setAddedTitles] = useState<readonly string[]>([]);
   const replyCardRef = useRef<HTMLElement | null>(null);
 
@@ -136,6 +143,7 @@ export function MentorModal({
       if (!active) return;
       setLiveAvailable(st.available);
       setConfiguredProviders(st.providers);
+      setPrimaryModel(st.model);
     });
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose();
@@ -153,7 +161,12 @@ export function MentorModal({
     });
   };
 
-  const persistTurnPair = (userText: string, res: MentorCoachResponse, provider?: string): void => {
+  const persistTurnPair = (
+    userText: string,
+    res: MentorCoachResponse,
+    provider?: string,
+    model?: string | null,
+  ): void => {
     const now = Date.now();
     const userTurn: MentorChatTurn = {
       id: `mt_u_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
@@ -171,6 +184,7 @@ export function MentorModal({
       followUp: res.followUp,
       actions: res.actions,
       ...(provider ? { provider } : {}),
+      ...(model ? { model } : {}),
     };
     ui.set('mentorHistory', (prev) => [...prev, userTurn, mentorTurn].slice(-MENTOR_MAX_HISTORY));
   };
@@ -199,10 +213,11 @@ export function MentorModal({
       const status =
         forceStatusRecheck || liveAvailable === null
           ? await checkCoachStatus(forceStatusRecheck)
-          : { available: liveAvailable, providers: configuredProviders };
+          : { available: liveAvailable, providers: configuredProviders, model: primaryModel };
       if (forceStatusRecheck || liveAvailable === null) {
         setLiveAvailable(status.available);
         setConfiguredProviders(status.providers);
+        setPrimaryModel(status.model);
       }
 
       if (status.available) {
@@ -214,14 +229,16 @@ export function MentorModal({
           memories: memoryTexts,
         });
         if (res.ok) {
-          const usedProvider = res.data.provider || status.providers[0] || 'gemini';
+          const usedProvider = res.data.provider || status.providers[0] || 'groq';
+          const usedModel = res.data.model ?? status.model ?? null;
           setReply(res.data);
           setEngineMode('live');
           setActiveProvider(usedProvider);
+          setActiveModel(usedModel);
           setLiveAvailable(true);
           setLastQuestion(cleanQ);
           setLiveError(null);
-          persistTurnPair(cleanQ, res.data, usedProvider);
+          persistTurnPair(cleanQ, res.data, usedProvider, usedModel);
 
           if (res.data.memoryToSave && res.data.memoryToSave.length > 0) {
             const merged = mergeMentorMemories(savedMemories, res.data.memoryToSave, 'auto');
@@ -237,7 +254,7 @@ export function MentorModal({
             habitItems: ui.data.habitItems,
           });
           setQuestion('');
-          onNotify(`Ответ Наставника (${formatAiProviderLabel(usedProvider)}) · +2 мин`);
+          onNotify(`Ответ Наставника (${formatAiSourceLabel(usedProvider, usedModel)}) · +2 мин`);
           scrollReplyIntoView();
           return;
         }
@@ -255,6 +272,7 @@ export function MentorModal({
       setReply(offlineRes);
       setEngineMode('offline');
       setActiveProvider(null);
+      setActiveModel(null);
       setLastQuestion(cleanQ);
       persistTurnPair(cleanQ, offlineRes);
       recordStudyActivity(ui.set, today, {
@@ -290,6 +308,7 @@ export function MentorModal({
     setReply(localPreview);
     setEngineMode('offline');
     setActiveProvider(null);
+    setActiveModel(null);
   };
 
   const addManualMemory = (): void => {
@@ -322,6 +341,7 @@ export function MentorModal({
     setJustRemembered([]);
     setEngineMode('offline');
     setActiveProvider(null);
+    setActiveModel(null);
     setReply(
       generateMentorNudgeOffline({
         tone,
@@ -353,6 +373,7 @@ export function MentorModal({
     dayMode === 'shift' ? 'Смена' : dayMode === 'low' ? 'Выжат' : 'Обычный';
   const prevHistoryTurns = savedHistory.length > 2 ? savedHistory.slice(0, -2) : [];
   const providersChain = configuredProviders.map(formatAiProviderLabel).join(' → ');
+  const readyLabel = formatAiSourceLabel(configuredProviders[0], primaryModel);
 
   return (
     <ModalPortal>
@@ -372,10 +393,10 @@ export function MentorModal({
               <h2 class="d-modal__title">Наставник JP28 · полный контекст</h2>
               <p class="d-wk__sub">
                 {modeLabel} · до вылета {context.daysToFlight} дн. · памяти {savedMemories.length} ·{' '}
-                {engineMode === 'live' && activeProvider
-                  ? `живой AI (${formatAiProviderLabel(activeProvider)})`
+                {engineMode === 'live' && (activeProvider || activeModel)
+                  ? `ответил ${formatAiSourceLabel(activeProvider, activeModel)}`
                   : liveAvailable
-                    ? `готов AI (${providersChain || 'прокси'})`
+                    ? `готов AI · ${readyLabel}`
                     : 'офлайн-ядро (все 6 контуров)'}
               </p>
             </div>
@@ -505,7 +526,7 @@ export function MentorModal({
                   <span class="d-mentor__asked-lbl">
                     Ваш вопрос ·{' '}
                     {engineMode === 'live'
-                      ? `ответ ${formatAiProviderLabel(activeProvider || 'gemini')}`
+                      ? `ответ ${formatAiSourceLabel(activeProvider || 'groq', activeModel)}`
                       : 'офлайн-разбор'}
                   </span>
                   <p class="d-mentor__asked-text">{lastQuestion}</p>
@@ -593,7 +614,14 @@ export function MentorModal({
                       key={item.id}
                       class={`d-mentor__hist-item is-${item.role}`}
                     >
-                      <span>{item.role === 'user' ? 'Вы' : 'Наставник'}:</span>{' '}
+                      <span>
+                        {item.role === 'user'
+                          ? 'Вы'
+                          : item.provider || item.model
+                            ? `Наставник (${formatAiSourceLabel(item.provider, item.model)})`
+                            : 'Наставник'}
+                        :
+                      </span>{' '}
                       {item.role === 'mentor' && item.headline ? `${item.headline}. ` : ''}
                       {item.text}
                     </div>
@@ -643,7 +671,7 @@ export function MentorModal({
               <div class="d-mentor__form-bar">
                 <span class="d-wk__hint">
                   {liveAvailable
-                    ? `Активный AI-каскад: ${providersChain || 'живой прокси'}`
+                    ? `Модель: ${formatAiModelLabel(primaryModel) || 'прокси'} · каскад: ${providersChain || 'живой прокси'}`
                     : 'Офлайн-режим (для живого AI укажи прокси в Настройках)'}
                 </span>
                 <button

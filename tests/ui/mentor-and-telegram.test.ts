@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SCHEMA_VERSION, type AppState } from '../../src/domain/types';
 import { sanitizeStateForPublic } from '../../src/store/privacy';
+import { formatAiModelLabel, formatAiSourceLabel } from '../../src/ui/dash/aiClient';
 import { computeUiDiff, EMPTY_DATA, readUiData, type UiData } from '../../src/ui/dash/data';
 import {
   buildMentorContext,
@@ -169,7 +170,17 @@ describe('JP28 full-context Mentor & Telegram nudge', () => {
     const histDocs = computeUiDiff(
       state,
       'mentorHistory',
-      [{ id: 'mt1', role: 'user', text: 'Личный вопрос про долг', at: 1000 }],
+      [
+        { id: 'mt1', role: 'user', text: 'Личный вопрос про долг', at: 1000 },
+        {
+          id: 'mt2',
+          role: 'mentor',
+          text: 'Конкретный разбор по долгу',
+          at: 1001,
+          provider: 'groq',
+          model: 'openai/gpt-oss-120b',
+        },
+      ],
       'dev1',
     );
     state = {
@@ -179,11 +190,21 @@ describe('JP28 full-context Mentor & Telegram nudge', () => {
 
     const loaded = readUiData(state);
     expect(loaded.mentorMemories).toHaveLength(1);
-    expect(loaded.mentorHistory).toHaveLength(1);
+    expect(loaded.mentorHistory).toHaveLength(2);
+    expect(loaded.mentorHistory[1]?.model).toBe('openai/gpt-oss-120b');
 
     const sanitized = sanitizeStateForPublic(state, 'dev1');
     const afterSanitize = readUiData(sanitized);
     expect(afterSanitize.mentorMemories).toHaveLength(0);
     expect(afterSanitize.mentorHistory).toHaveLength(0);
+  });
+
+  it('formats AI provider and model labels concisely without noisy prefixes', () => {
+    expect(formatAiModelLabel('openai/gpt-oss-120b')).toBe('gpt-oss-120b');
+    expect(formatAiModelLabel('@cf/openai/gpt-oss-120b')).toBe('gpt-oss-120b');
+    expect(formatAiModelLabel('@cf/qwen/qwen3.8-27b')).toBe('qwen3.8-27b');
+    expect(formatAiSourceLabel('groq', 'openai/gpt-oss-120b')).toBe('Groq · gpt-oss-120b');
+    expect(formatAiSourceLabel('cloudflare-ai', '@cf/openai/gpt-oss-120b')).toBe('Cloudflare AI · gpt-oss-120b');
+    expect(formatAiSourceLabel('gemini', null)).toBe('Gemini');
   });
 });

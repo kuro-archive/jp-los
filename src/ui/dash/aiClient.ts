@@ -36,6 +36,8 @@ export interface DotnetCoachResponse {
   readonly missed: readonly string[];
   readonly followUpQuestion: string;
   readonly suggestedGaps: readonly string[];
+  readonly provider?: string;
+  readonly model?: string;
 }
 
 export interface JapaneseCoachHistoryItem {
@@ -58,6 +60,8 @@ export interface JapaneseCoachResponse {
   readonly corrections: readonly string[];
   readonly explanationRu: string;
   readonly vocabToSave: ReadonlyArray<{ readonly front: string; readonly back: string }>;
+  readonly provider?: string;
+  readonly model?: string;
 }
 
 export interface WeeklyCoachRequest {
@@ -82,6 +86,8 @@ export interface WeeklyCoachResponse {
   readonly diagnosis: string;
   readonly nextWeekActions: readonly string[];
   readonly protocolHint: string;
+  readonly provider?: string;
+  readonly model?: string;
 }
 
 export interface LiveFxRateResponse {
@@ -164,6 +170,7 @@ let cachedStatus: {
   available: boolean;
   offline: boolean;
   providers: readonly string[];
+  model: string | null;
 } | null = null;
 const STATUS_TTL_MS = 60_000;
 
@@ -176,6 +183,19 @@ export const AI_PROVIDER_LABELS: Readonly<Record<string, string>> = {
 
 export function formatAiProviderLabel(id: string): string {
   return AI_PROVIDER_LABELS[id] ?? id;
+}
+
+export function formatAiModelLabel(model?: string | null): string {
+  const clean = typeof model === 'string' ? model.trim() : '';
+  if (!clean) return '';
+  return clean.replace(/^(?:@cf\/)?(?:openai|qwen|meta|meta-llama|google|anthropic)\//i, '');
+}
+
+export function formatAiSourceLabel(provider?: string | null, model?: string | null): string {
+  const prov = typeof provider === 'string' && provider.trim() ? formatAiProviderLabel(provider.trim()) : '';
+  const shortModel = formatAiModelLabel(model);
+  if (prov && shortModel) return `${prov} · ${shortModel}`;
+  return prov || shortModel || 'AI';
 }
 
 export function setAiApiBase(raw: string): {
@@ -265,6 +285,7 @@ export async function checkCoachStatus(force = false): Promise<{
   readonly offline: boolean;
   readonly base: string;
   readonly providers: readonly string[];
+  readonly model: string | null;
 }> {
   const base = getAiApiBase();
   if (!force && cachedStatus && cachedStatus.base === base && Date.now() - cachedStatus.at < STATUS_TTL_MS) {
@@ -273,20 +294,42 @@ export async function checkCoachStatus(force = false): Promise<{
       offline: cachedStatus.offline,
       base,
       providers: cachedStatus.providers,
+      model: cachedStatus.model,
     };
   }
-  const res = await callJsonApi<{ available: boolean; providers?: unknown }>('/api/coach/status', { method: 'GET' }, 3500);
+  const res = await callJsonApi<{ available: boolean; providers?: unknown; model?: unknown }>(
+    '/api/coach/status',
+    { method: 'GET' },
+    3500,
+  );
   const available = res.ok ? Boolean(res.data.available) : false;
   const rawProviders = res.ok && Array.isArray(res.data.providers)
     ? res.data.providers.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
     : available
       ? ['gemini']
       : [];
+  const rawModel =
+    res.ok && typeof res.data.model === 'string' && res.data.model.trim().length > 0
+      ? res.data.model.trim()
+      : null;
   const next = !res.ok
-    ? { base, at: Date.now(), available: false, offline: Boolean(res.offline), providers: [] as readonly string[] }
-    : { base, at: Date.now(), available, offline: false, providers: rawProviders };
+    ? {
+        base,
+        at: Date.now(),
+        available: false,
+        offline: Boolean(res.offline),
+        providers: [] as readonly string[],
+        model: null,
+      }
+    : { base, at: Date.now(), available, offline: false, providers: rawProviders, model: rawModel };
   cachedStatus = next;
-  return { available: next.available, offline: next.offline, base, providers: next.providers };
+  return {
+    available: next.available,
+    offline: next.offline,
+    base,
+    providers: next.providers,
+    model: next.model,
+  };
 }
 
 export function requestDotnetCoach(req: DotnetCoachRequest): Promise<ApiResult<DotnetCoachResponse>> {

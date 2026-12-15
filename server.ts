@@ -214,6 +214,8 @@ app.post('/api/coach/dotnet', async (req: Request, res: Response) => {
       suggestedGaps: Array.isArray(parsed.suggestedGaps)
         ? parsed.suggestedGaps.slice(0, 3).map((s) => cleanStr(s, 110)).filter(Boolean)
         : [],
+      provider: 'gemini',
+      model: MODEL,
     });
   } catch (err) {
     console.error('[coach/dotnet]', err);
@@ -345,6 +347,8 @@ app.post('/api/coach/japanese', async (req: Request, res: Response) => {
             }))
             .filter((v) => v.front && v.back)
         : [],
+      provider: 'gemini',
+      model: MODEL,
     });
   } catch (err) {
     console.error('[coach/japanese]', err);
@@ -435,6 +439,8 @@ app.post('/api/coach/weekly', async (req: Request, res: Response) => {
         ? parsed.nextWeekActions.slice(0, 3).map((s) => cleanStr(s, 180)).filter(Boolean)
         : [],
       protocolHint: cleanStr(parsed.protocolHint, 260),
+      provider: 'gemini',
+      model: MODEL,
     });
   } catch (err) {
     console.error('[coach/weekly]', err);
@@ -526,10 +532,10 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
 
   const toneDirective =
     tone === 'tough'
-      ? 'Тон: «Жёсткий пинок» — говори прямо, без сюсюканья, вскрывай прокрастинацию и разрыв между фактом и целью 2028-10-01, но конструктивно и с уважением.'
+      ? 'Тон: «Жёсткий пинок» — говори прямо, вскрывай прокрастинацию и разрыв между фактом и целью 2028-10-01, но зажигай боевой драйв и спортивный азарт: верь в пользователя и покажи, почему он реально вытянет эту планку.'
       : tone === 'crisis'
-        ? 'Тон: «Антикризис» — пользователь устал или в смене. Сузь план до 1–2 крошечных шагов по 10–15 минут, чтобы не выгореть и сохранить цепочку.'
-        : 'Тон: «Спокойный стратег» — трезвый, поддерживающий, опирается строго на реальные цифры пользователя.';
+        ? 'Тон: «Антикризис» — пользователь устал или в смене. Сними чувство вины, по-человечески поддержи, отметь уже сделанное и сузь план до 1–2 лёгких шагов по 10–15 минут, чтобы не выгореть и сохранить цепочку.'
+        : 'Тон: «Спокойный стратег» — трезвый, тёплый и вдохновляющий наставник: опирается на реальные цифры, подсвечивает прогресс и заряжает уверенностью в пути к Японии.';
 
   const contents = [
     toneDirective,
@@ -546,15 +552,23 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
       model: MODEL,
       contents,
       config: {
-        systemInstruction:
-          'Ты персональный наставник и стратег маршрута JP28 (релокация в Японию к 01.10.2028: закрытие долга, Middle .NET оффер, японский 0→N3 950ч, СПО/ITPEC FE, документы CoE ¥2M). Ты видишь все актуальные цифры пользователя, долговременную память и прошлую беседу. Отвечай строго по-русски в JSON, без воды и банальных цитат. Предложи 1–3 максимально конкретных, выполнимых сегодня шага с длительностью в минутах и разделом (section: "", "finance", "dotnet", "japanese", "projects", "study", timerMode: "focus" | "jp" | "net"). В memoryToSave верни 0–2 новых коротких долговечных факта/договорённости, которых ещё нет в памяти, либо [].',
+        systemInstruction: [
+          'Ты опытный персональный наставник, стратег и главный болельщик маршрута JP28 (релокация в Японию к 01.10.2028: закрытие долга, Middle .NET оффер, японский 0→N3 950ч, СПО/ITPEC FE, документы CoE ¥2M).',
+          'Правила сильного ответа:',
+          '1) Сначала прямо и по существу ответь на конкретный вопрос пользователя, опираясь на его реальные цифры из среза и факты из долговременной памяти/недавней беседы.',
+          '2) В realityCheck дай содержательный, живой разбор на 4–7 предложений: отметь реальные плюсы/прогресс, покажи узкое горлышко и причинно-следственную связь (что сегодня сильнее всего приблизит вылет 01.10.2028), и обязательно дай честную, человеческую мотивацию — заземлённую на его факты и цель Японии, без пустых шаблонных цитат.',
+          '3) Не пересказывай дословно то, что уже обсуждалось в истории. Говори как живой старший товарищ, которому не всё равно.',
+          '4) Предложи 1–3 конкретных измеримых шага на сегодня (section: "", "finance", "dotnet", "japanese", "projects", "study", timerMode: "focus" | "jp" | "net").',
+          '5) В followUp дай короткий заряжающий финал — вдохновляющее напутствие или точный вопрос на старт. В memoryToSave верни 0–2 новых коротких долговечных факта/договорённости, которых ещё нет в памяти, либо [].',
+          'Отвечай строго по-русски в JSON.',
+        ].join('\n'),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            headline: { type: Type.STRING, description: 'Короткий цепкий заголовок пинка (до 90 символов)' },
-            realityCheck: { type: Type.STRING, description: 'Честный разбор ситуации по цифрам (2–4 предложения)' },
-            warning: { type: Type.STRING, description: 'Главный риск/предупреждение (пустая строка, если критичных рисков нет)' },
+            headline: { type: Type.STRING, description: 'Короткий цепкий и заряжающий заголовок (до 100 символов)' },
+            realityCheck: { type: Type.STRING, description: 'Глубокий честный разбор по цифрам с живой поддержкой и мотивацией (4–7 предложений)' },
+            warning: { type: Type.STRING, description: 'Главный риск/предупреждение с цифрой или датой (пустая строка, если критичных рисков нет)' },
             actions: {
               type: Type.ARRAY,
               items: {
@@ -569,7 +583,7 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
               },
               description: '1–3 конкретных шага на сегодня',
             },
-            followUp: { type: Type.STRING, description: 'Короткий закрывающий вопрос или напутствие (1 предложение)' },
+            followUp: { type: Type.STRING, description: 'Короткий заряжающий финал: вдохновляющее напутствие или вопрос на старт прямо сейчас' },
             memoryToSave: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
@@ -594,9 +608,9 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
     const allowedModes = new Set(['focus', 'jp', 'net']);
 
     res.json({
-      headline: cleanStr(parsed.headline, 140),
-      realityCheck: cleanStr(parsed.realityCheck, 700),
-      warning: cleanStr(parsed.warning, 260),
+      headline: cleanStr(parsed.headline, 160),
+      realityCheck: cleanStr(parsed.realityCheck, 1400),
+      warning: cleanStr(parsed.warning, 320),
       actions: Array.isArray(parsed.actions)
         ? parsed.actions
             .slice(0, 3)
@@ -617,7 +631,7 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
             }))
             .filter((a) => a.title.length > 0)
         : [],
-      followUp: cleanStr(parsed.followUp, 240),
+      followUp: cleanStr(parsed.followUp, 300),
       memoryToSave: Array.isArray(parsed.memoryToSave)
         ? parsed.memoryToSave
             .slice(0, 2)
@@ -625,6 +639,7 @@ app.post('/api/coach/mentor', async (req: Request, res: Response) => {
             .filter((s) => s.length >= 6)
         : [],
       provider: 'gemini',
+      model: MODEL,
     });
   } catch (err) {
     console.error('[coach/mentor]', err);

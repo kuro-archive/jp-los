@@ -44,7 +44,7 @@ describe('Cloudflare Worker AI & FX proxy', () => {
     expect(res.status).toBe(403);
   });
 
-  it('reports coach availability accurately via /api/coach/status', async () => {
+  it('reports coach availability and active primary model accurately via /api/coach/status', async () => {
     const offRes = await worker.fetch(
       new Request('https://jp-los-ai.workers.dev/api/coach/status', {
         method: 'GET',
@@ -53,7 +53,20 @@ describe('Cloudflare Worker AI & FX proxy', () => {
       {},
     );
     expect(offRes.status).toBe(200);
-    expect(await offRes.json()).toEqual({ available: false, model: 'gemini-4-hydrogen', providers: [] });
+    expect(await offRes.json()).toEqual({ available: false, model: 'openai/gpt-oss-120b', providers: [] });
+
+    const groqFirstRes = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/status', {
+        method: 'GET',
+        headers: { Origin: GH_ORIGIN },
+      }),
+      { GROQ_API_KEY: 'groq-key', GEMINI_API_KEY: 'gem-key', AI: { run: vi.fn() } },
+    );
+    expect(await groqFirstRes.json()).toEqual({
+      available: true,
+      model: 'openai/gpt-oss-120b',
+      providers: ['groq', 'gemini', 'cloudflare-ai'],
+    });
 
     const onRes = await worker.fetch(
       new Request('https://jp-los-ai.workers.dev/api/coach/status', {
@@ -77,7 +90,7 @@ describe('Cloudflare Worker AI & FX proxy', () => {
     );
     expect(await cfOnlyRes.json()).toEqual({
       available: true,
-      model: 'gemini-4-hydrogen',
+      model: '@cf/openai/gpt-oss-120b',
       providers: ['cloudflare-ai'],
     });
   });
@@ -321,27 +334,96 @@ describe('Cloudflare Worker AI & FX proxy', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('cascades from Gemini 429 to Groq and Cloudflare Workers AI and returns memoryToSave', async () => {
+  it('prioritizes Groq openai/gpt-oss-120b with reasoning_effort and expanded realityCheck limit', async () => {
+    const longAnalysis = 'А'.repeat(1050);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  headline: 'Сначала закрой пробел по японскому',
+                  realityCheck: longAnalysis,
+                  warning: 'До платежа Т-Банка 4 дня',
+                  actions: [{ title: '20м Хирагана + 10м FSRS', durationMin: 30, timerMode: 'jp', section: 'japanese' }],
+                  followUp: 'Начинаешь сейчас или после смены?',
+                  memoryToSave: ['Смены заканчиваются в 21:00'],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await worker.fetch(
+      new Request('https://jp-los-ai.workers.dev/api/coach/mentor', {
+        method: 'POST',
+        headers: { Origin: GH_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tone: 'tough', question: 'Почему я буксую?', context: { daysToFlight: 640 } }),
+      }),
+      { GROQ_API_KEY: 'secret-groq-key', GEMINI_API_KEY: 'secret-gem-key' },
+    );
+
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      provider: string;
+      model: string;
+      realityCheck: string;
+      memoryToSave: string[];
+    };
+    expect(data.provider).toBe('groq');
+    expect(data.model).toBe('openai/gpt-oss-120b');
+    expect(data.realityCheck.length).toBe(1050);
+    expect(data.memoryToSave).toEqual(['Смены заканчиваются в 21:00']);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [calledUrl, calledInit] = fetchSpy.mock.calls[0]!;
+    expect(String(calledUrl)).toBe('https://api.groq.com/openai/v1/chat/completions');
+    expect((calledInit?.headers as Record<string, string>)['Authorization']).toBe('Bearer secret-groq-key');
+    const sentBody = JSON.parse(String(calledInit?.body)) as Record<string, unknown>;
+    expect(sentBody.model).toBe('openai/gpt-oss-120b');
+    expect(sentBody.reasoning_effort).toBe('medium');
+    expect(sentBody.max_completion_tokens).toBe(2400);
+    expect(sentBody.response_format).toEqual({ type: 'json_object' });
+  });
+
+  it('cascades from Groq 429 through Gemini 429 to Cloudflare Workers AI (@cf/openai/gpt-oss-120b) and returns memoryToSave', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      // Gemini returns 429 across all 4 models in Gemini chain
+      // Groq returns 429 across all 4 Groq models
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'groq limit 1' } }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'groq limit 2' } }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'groq limit 3' } }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'groq limit 4' } }), { status: 429 }))
+      // Gemini also returns 429 across all 4 models in Gemini chain
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'quota 1' } }), { status: 429 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'quota 2' } }), { status: 429 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'quota 3' } }), { status: 429 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'quota 4' } }), { status: 429 }))
-      // Groq also returns 429 across both Groq models
-      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'groq limit' } }), { status: 429 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'groq limit 2' } }), { status: 429 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'quota 4' } }), { status: 429 }));
 
     const aiRun = vi.fn().mockResolvedValueOnce({
-      response: {
-        headline: 'План после смены от Cloudflare AI',
-        realityCheck: 'Учёл твой график 2/2 из памяти.',
-        warning: '',
-        actions: [{ title: '15м кандзи', durationMin: 15, timerMode: 'jp', section: 'japanese' }],
-        followUp: 'Держим темп.',
-        memoryToSave: ['Работает в сменах 2/2, после смены свободно 40 минут'],
-      },
+      output: [
+        { type: 'reasoning', content: [{ type: 'reasoning_text', text: 'thinking' }] },
+        {
+          type: 'message',
+          content: [
+            {
+              type: 'output_text',
+              text: JSON.stringify({
+                headline: 'План после смены от Cloudflare AI',
+                realityCheck: 'Учёл твой график 2/2 из памяти.',
+                warning: '',
+                actions: [{ title: '15м кандзи', durationMin: 15, timerMode: 'jp', section: 'japanese' }],
+                followUp: 'Держим темп.',
+                memoryToSave: ['Работает в сменах 2/2, после смены свободно 40 минут'],
+              }),
+            },
+          ],
+        },
+      ],
     });
 
     const res = await worker.fetch(
@@ -362,14 +444,16 @@ describe('Cloudflare Worker AI & FX proxy', () => {
     const data = (await res.json()) as {
       headline: string;
       provider: string;
+      model: string;
       memoryToSave: string[];
     };
     expect(data.headline).toBe('План после смены от Cloudflare AI');
     expect(data.provider).toBe('cloudflare-ai');
+    expect(data.model).toBe('@cf/openai/gpt-oss-120b');
     expect(data.memoryToSave).toEqual(['Работает в сменах 2/2, после смены свободно 40 минут']);
-    expect(fetchSpy).toHaveBeenCalledTimes(6);
+    expect(fetchSpy).toHaveBeenCalledTimes(8);
     expect(aiRun).toHaveBeenCalledTimes(1);
-    expect(String(aiRun.mock.calls[0]?.[0])).toBe('@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+    expect(String(aiRun.mock.calls[0]?.[0])).toBe('@cf/openai/gpt-oss-120b');
     // Verify long-term memory was injected into user prompt sent to Workers AI
     const cfArgs = aiRun.mock.calls[0]?.[1] as { messages: Array<{ content: string }> };
     expect(cfArgs.messages[1]?.content).toContain('Цель — переезд к 2028-10-01');

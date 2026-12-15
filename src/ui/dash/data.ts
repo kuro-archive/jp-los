@@ -299,6 +299,7 @@ export interface MentorChatTurn {
   readonly followUp?: string;
   readonly actions?: readonly MentorActionItem[];
   readonly provider?: string;
+  readonly model?: string;
 }
 
 export interface MentorMemoryFact {
@@ -791,6 +792,7 @@ const isMentorChatTurn: Guard<MentorChatTurn> = (v): v is MentorChatTurn =>
   (v['warning'] === undefined || isStr(v['warning'])) &&
   (v['followUp'] === undefined || isStr(v['followUp'])) &&
   (v['provider'] === undefined || isStr(v['provider'])) &&
+  (v['model'] === undefined || isStr(v['model'])) &&
   (v['actions'] === undefined || (Array.isArray(v['actions']) && v['actions'].every(isMentorActionItem)));
 
 const isMentorMemoryFact: Guard<MentorMemoryFact> = (v): v is MentorMemoryFact =>

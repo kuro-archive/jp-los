@@ -18,6 +18,7 @@ import {
 import { SyncPanel } from '../SyncPanel';
 import {
   checkCoachStatus,
+  formatAiModelLabel,
   formatAiProviderLabel,
   getAiApiBase,
   setAiApiBase,
@@ -103,15 +104,19 @@ export function SettingsScreen({
     setAiChecking(false);
     if (st.available) {
       const chain = st.providers.map(formatAiProviderLabel).join(' → ');
+      const shortModel = formatAiModelLabel(st.model);
+      const modelPart = shortModel ? `активная модель: ${shortModel}` : '';
+      const chainPart = chain ? `каскад: ${chain}` : '';
+      const detail = [modelPart, chainPart].filter(Boolean).join(' · ');
       setAiStatusMsg(
-        chain
-          ? `Сервер AI-коуча подключён (каскад: ${chain}).`
+        detail
+          ? `Сервер AI-коуча подключён (${detail}).`
           : 'Сервер AI-коуча подключён и готов к работе.',
       );
-      onNotify?.('Сервер AI-коуча подключён');
+      onNotify?.(shortModel ? `AI подключён · ${shortModel}` : 'Сервер AI-коуча подключён');
     } else if (!st.offline) {
       setAiStatusMsg(
-        'Сервер отвечает, но на нём не подключён ни один AI-провайдер (добавьте привязку AI или секрет ключа). Работает офлайн-тренер.',
+        'Сервер отвечает, но на нём не подключён ни один AI-провайдер (добавьте секрет GROQ_API_KEY с console.groq.com и/или привязку AI). Работает офлайн-тренер.',
       );
     } else {
       setAiStatusMsg(
@@ -664,13 +669,15 @@ export function SettingsScreen({
           <section class="d-card" aria-label="Сервер AI-коуча для GitHub Pages">
             <CardTitle mark="智" text="Сервер AI-коуча (опционально для GitHub Pages)" />
             <p class="d-muted-sm d-mb-10">
-              Без сервера все тренажёры и разборы работают <strong>полностью офлайн</strong>. Если вы
-              развернёте бесплатный Cloudflare Worker (<code class="d-kbd-inline">cloudflare-worker/worker.js</code>{' '}
-              с привязкой <code class="d-kbd-inline">AI</code> для бесплатного Cloudflare Workers AI
-              и/или секретами <code class="d-kbd-inline">GEMINI_API_KEY</code>,{' '}
-              <code class="d-kbd-inline">GROQ_API_KEY</code>,{' '}
-              <code class="d-kbd-inline">OPENROUTER_API_KEY</code>), укажите его HTTPS-адрес ниже —
-              живой AI-каскад заработает прямо на GitHub Pages. Ключи в браузере не вводятся и не хранятся.
+              Без сервера все тренажёры и разборы работают <strong>полностью офлайн</strong>. Для умных и
+              быстрых бесплатных ответов разверните Cloudflare Worker (<code class="d-kbd-inline">cloudflare-worker/worker.js</code>)
+              и добавьте секрет <code class="d-kbd-inline">GROQ_API_KEY</code> (бесплатно без карты на{' '}
+              <code class="d-kbd-inline">console.groq.com</code> — включит{' '}
+              <code class="d-kbd-inline">gpt-oss-120b</code> на 1-м месте каскада), плюс привязку{' '}
+              <code class="d-kbd-inline">AI</code> для резервного Cloudflare Workers AI (или{' '}
+              <code class="d-kbd-inline">GEMINI_API_KEY</code> /{' '}
+              <code class="d-kbd-inline">OPENROUTER_API_KEY</code>). Ключи хранятся только в секретах
+              воркера и никогда не вводятся в браузере.
             </p>
             <div class="d-form">
               <input

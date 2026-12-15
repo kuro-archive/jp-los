@@ -2,24 +2,24 @@
 // 静 · LIFE OS (JP28) — CLOUDFLARE WORKER AI & FX PROXY
 // • 0 зависимостей, 0 ₽ на бесплатном тарифе Cloudflare, НЕ засыпает никогда.
 // • Каскад бесплатных AI-провайдеров (пробует по очереди, авто-переключение
-//   при HTTP 429 / 404 / таймауте):
-//     1. Gemini               — Secret `GEMINI_API_KEY` (опц. `GEMINI_MODEL`)
-//     2. Groq (бесплатно)     — Secret `GROQ_API_KEY`   (опц. `GROQ_MODEL`)
-//     3. OpenRouter (:free)   — Secret `OPENROUTER_API_KEY` (опц. `OPENROUTER_MODEL`)
-//     4. Cloudflare Workers AI — Binding `AI` (10 000 бесплатных нейронов/день,
-//                                без новых ключей: Settings → Bindings → Add → Workers AI → `AI`)
-// • Можно включить любую комбинацию (даже только одну привязку `AI` без ключей!).
+//   при HTTP 429 / 404 / таймауте / сбое JSON):
+//     1. Groq (бесплатно, 1-й приоритет) — Secret `GROQ_API_KEY` (по умолч. `openai/gpt-oss-120b`)
+//     2. Gemini                          — Secret `GEMINI_API_KEY` (опц. `GEMINI_MODEL`)
+//     3. OpenRouter (:free)              — Secret `OPENROUTER_API_KEY` (опц. `OPENROUTER_MODEL`)
+//     4. Cloudflare Workers AI           — Binding `AI` (`@cf/openai/gpt-oss-120b`,
+//                                          10 000 бесплатных нейронов/день без ключей)
+// • Можно включить любую комбинацию (рекомендуем: `GROQ_API_KEY` + привязка `AI`).
 // • `ALLOWED_ORIGINS` (Text, опц.) — домены через запятую
 //   (по умолчанию уже разрешён https://kuro-archive.github.io).
 // ══════════════════════════════════════════════════════════════════════════════
 
 const MODEL = 'gemini-4-hydrogen';
 const GEMINI_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'];
-const GROQ_DEFAULT_MODEL = 'llama-3.3-70b-versatile';
-const GROQ_FALLBACK_MODELS = ['llama-3.1-8b-instant'];
+const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';
+const GROQ_FALLBACK_MODELS = ['qwen/qwen3-32b', 'llama-3.3-70b-versatile', 'openai/gpt-oss-20b'];
 const OPENROUTER_DEFAULT_MODEL = 'openrouter/free';
-const CF_AI_DEFAULT_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
-const CF_AI_FALLBACK_MODELS = ['@cf/meta/llama-3.1-8b-instruct-fast'];
+const CF_AI_DEFAULT_MODEL = '@cf/openai/gpt-oss-120b';
+const CF_AI_FALLBACK_MODELS = ['@cf/qwen/qwen3.8-27b', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
 
 const MAX_BODY_BYTES = 65_536;
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -50,11 +50,20 @@ function resolvePrimaryModel(env) {
 
 function getConfiguredProviders(env) {
   const providers = [];
-  if (String(env?.GEMINI_API_KEY || '').trim()) providers.push('gemini');
   if (String(env?.GROQ_API_KEY || '').trim()) providers.push('groq');
+  if (String(env?.GEMINI_API_KEY || '').trim()) providers.push('gemini');
   if (String(env?.OPENROUTER_API_KEY || '').trim()) providers.push('openrouter');
   if (env?.AI && typeof env.AI.run === 'function') providers.push('cloudflare-ai');
   return providers;
+}
+
+function resolveActivePrimaryModel(env, providers) {
+  const first = providers[0];
+  if (first === 'groq') return cleanStr(env?.GROQ_MODEL, 80) || GROQ_DEFAULT_MODEL;
+  if (first === 'gemini') return resolvePrimaryModel(env);
+  if (first === 'openrouter') return cleanStr(env?.OPENROUTER_MODEL, 100) || OPENROUTER_DEFAULT_MODEL;
+  if (first === 'cloudflare-ai') return cleanStr(env?.CF_AI_MODEL, 100) || CF_AI_DEFAULT_MODEL;
+  return GROQ_DEFAULT_MODEL;
 }
 
 function buildAllowedOrigins(env) {
@@ -259,8 +268,10 @@ async function tryGemini(env, { systemInstruction, contents, responseSchema }) {
 
   let lastErr;
   for (let i = 0; i < modelsToTry.length; i += 1) {
+    const modelName = modelsToTry[i];
     try {
-      return await callGeminiOnce(apiKey, modelsToTry[i], payload);
+      const data = await callGeminiOnce(apiKey, modelName, payload);
+      return { data, model: modelName };
     } catch (err) {
       lastErr = err;
       const status = err && typeof err === 'object' ? err.httpStatus : undefined;
@@ -273,18 +284,45 @@ async function tryGemini(env, { systemInstruction, contents, responseSchema }) {
   throw lastErr;
 }
 
-// ── Провайдеры 2 и 3: OpenAI-совместимые (Groq / OpenRouter) ────────────────
+// ── Провайдеры 1 и 3: OpenAI-совместимые (Groq / OpenRouter) ────────────────
 
-async function callOpenAiCompatOnce({ endpoint, providerLabel, apiKey, modelName, extraHeaders, systemPrompt, contents, useJsonObject }) {
+function isGptOssModel(modelName) {
+  return String(modelName || '').toLowerCase().includes('gpt-oss');
+}
+
+function isReasoningModel(modelName) {
+  const low = String(modelName || '').toLowerCase();
+  return low.includes('gpt-oss') || low.includes('qwen3');
+}
+
+async function callOpenAiCompatOnce({
+  endpoint,
+  providerLabel,
+  apiKey,
+  modelName,
+  extraHeaders,
+  systemPrompt,
+  contents,
+  useJsonObject,
+  isGroq = false,
+}) {
+  const reasoning = isReasoningModel(modelName);
   const body = {
     model: modelName,
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: contents },
     ],
-    temperature: 0.35,
-    max_tokens: 1400,
+    temperature: 0.4,
   };
+  if (isGroq && reasoning) {
+    body.max_completion_tokens = 2400;
+    if (isGptOssModel(modelName)) {
+      body.reasoning_effort = 'medium';
+    }
+  } else {
+    body.max_tokens = reasoning ? 2400 : 1800;
+  }
   if (useJsonObject) {
     body.response_format = { type: 'json_object' };
   }
@@ -302,11 +340,11 @@ async function callOpenAiCompatOnce({ endpoint, providerLabel, apiKey, modelName
         },
         body: JSON.stringify(body),
       },
-      24_000,
+      26_000,
     );
   } catch (err) {
     if (err && typeof err === 'object' && err.name === 'AbortError') {
-      throw new Error(`Превышено время ожидания ${providerLabel} (${modelName}, 24 с)`);
+      throw new Error(`Превышено время ожидания ${providerLabel} (${modelName}, 26 с)`);
     }
     throw err;
   }
@@ -339,20 +377,44 @@ async function tryGroq(env, { systemInstruction, contents, responseSchema }) {
 
   let lastErr;
   for (let i = 0; i < modelsToTry.length; i += 1) {
+    const modelName = modelsToTry[i];
     try {
-      return await callOpenAiCompatOnce({
-        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-        providerLabel: 'Groq',
-        apiKey,
-        modelName: modelsToTry[i],
-        systemPrompt,
-        contents,
-        useJsonObject: true,
-      });
+      try {
+        const data = await callOpenAiCompatOnce({
+          endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+          providerLabel: 'Groq',
+          apiKey,
+          modelName,
+          systemPrompt,
+          contents,
+          useJsonObject: true,
+          isGroq: true,
+        });
+        return { data, model: modelName };
+      } catch (firstErr) {
+        const firstStatus = firstErr && typeof firstErr === 'object' ? firstErr.httpStatus : undefined;
+        // Если модель отклонила response_format=json_object (HTTP 400), пробуем ту же модель без него
+        if (firstStatus === 400) {
+          const data = await callOpenAiCompatOnce({
+            endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+            providerLabel: 'Groq',
+            apiKey,
+            modelName,
+            systemPrompt,
+            contents,
+            useJsonObject: false,
+            isGroq: true,
+          });
+          return { data, model: modelName };
+        }
+        throw firstErr;
+      }
     } catch (err) {
       lastErr = err;
       const status = err && typeof err === 'object' ? err.httpStatus : undefined;
-      if ((status === 404 || status === 429) && i < modelsToTry.length - 1) {
+      const shouldRetryNext =
+        status === 404 || status === 429 || status === 500 || status === 503 || status === undefined;
+      if (shouldRetryNext && i < modelsToTry.length - 1) {
         continue;
       }
       throw err;
@@ -365,7 +427,7 @@ async function tryOpenRouter(env, { systemInstruction, contents, responseSchema 
   const apiKey = String(env?.OPENROUTER_API_KEY || '').trim();
   const modelName = cleanStr(env?.OPENROUTER_MODEL, 100) || OPENROUTER_DEFAULT_MODEL;
   const systemPrompt = `${systemInstruction}\n\n${buildJsonContractHint(responseSchema)}`;
-  return callOpenAiCompatOnce({
+  const data = await callOpenAiCompatOnce({
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
     providerLabel: 'OpenRouter',
     apiKey,
@@ -378,6 +440,7 @@ async function tryOpenRouter(env, { systemInstruction, contents, responseSchema 
     contents,
     useJsonObject: false,
   });
+  return { data, model: modelName };
 }
 
 // ── Провайдер 4: Встроенный Cloudflare Workers AI (Binding `AI`) ────────────
@@ -387,6 +450,21 @@ function extractCfAiPayload(res) {
   if (res.response !== undefined && res.response !== null) return res.response;
   const choiceContent = res?.choices?.[0]?.message?.content;
   if (choiceContent !== undefined && choiceContent !== null) return choiceContent;
+  // Поддержка OpenAI Responses-формата (напр. @cf/openai/gpt-oss-120b)
+  if (Array.isArray(res.output)) {
+    for (let i = res.output.length - 1; i >= 0; i -= 1) {
+      const item = res.output[i];
+      if (!item || typeof item !== 'object') continue;
+      if (typeof item.text === 'string' && item.text.trim()) return item.text;
+      if (Array.isArray(item.content)) {
+        const textPart = item.content.find(
+          (p) => p && typeof p === 'object' && typeof p.text === 'string' && p.text.trim(),
+        );
+        if (textPart) return textPart.text;
+      }
+    }
+  }
+  if (typeof res.output_text === 'string' && res.output_text.trim()) return res.output_text;
   return res;
 }
 
@@ -403,6 +481,7 @@ async function tryCloudflareAi(env, { systemInstruction, contents, responseSchem
   let lastErr;
   for (let i = 0; i < modelsToTry.length; i += 1) {
     const modelName = modelsToTry[i];
+    const maxTokens = isReasoningModel(modelName) ? 2200 : 1800;
     try {
       // Сначала пробуем строгий json_schema, при ошибке валидации схемы — мягкий JSON-режим
       try {
@@ -411,23 +490,23 @@ async function tryCloudflareAi(env, { systemInstruction, contents, responseSchem
             { role: 'system', content: systemPrompt },
             { role: 'user', content: contents },
           ],
-          max_tokens: 1400,
+          max_tokens: maxTokens,
           response_format: {
             type: 'json_schema',
             json_schema: stdSchema,
           },
         });
-        return parseModelJson(extractCfAiPayload(res));
+        return { data: parseModelJson(extractCfAiPayload(res)), model: modelName };
       } catch (schemaErr) {
         const res = await aiBinding.run(modelName, {
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: contents },
           ],
-          max_tokens: 1400,
+          max_tokens: maxTokens,
         });
         if (!res) throw schemaErr;
-        return parseModelJson(extractCfAiPayload(res));
+        return { data: parseModelJson(extractCfAiPayload(res)), model: modelName };
       }
     } catch (err) {
       const msg = err instanceof Error ? cleanStr(err.message, 220) : 'сбой ответа';
@@ -437,7 +516,7 @@ async function tryCloudflareAi(env, { systemInstruction, contents, responseSchem
   throw lastErr;
 }
 
-// ── Единый каскад провайдеров: Gemini → Groq → OpenRouter → Cloudflare AI ───
+// ── Единый каскад провайдеров: Groq → Gemini → OpenRouter → Cloudflare AI ───
 
 async function callAiJson(env, req) {
   const providers = getConfiguredProviders(env);
@@ -446,8 +525,8 @@ async function callAiJson(env, req) {
   }
 
   const runners = {
-    gemini: () => tryGemini(env, req),
     groq: () => tryGroq(env, req),
+    gemini: () => tryGemini(env, req),
     openrouter: () => tryOpenRouter(env, req),
     'cloudflare-ai': () => tryCloudflareAi(env, req),
   };
@@ -455,8 +534,8 @@ async function callAiJson(env, req) {
   const errors = [];
   for (const name of providers) {
     try {
-      const data = await runners[name]();
-      return { data, provider: name };
+      const { data, model } = await runners[name]();
+      return { data, provider: name, model };
     } catch (err) {
       const msg = err instanceof Error ? cleanStr(err.message, 260) : String(err);
       errors.push(msg);
@@ -500,7 +579,7 @@ async function handleDotnet(body, env) {
     .filter(Boolean)
     .join('\n\n');
 
-  const { data: parsed } = await callAiJson(env, {
+  const { data: parsed, provider, model } = await callAiJson(env, {
     systemInstruction:
       'Ты строгий, но доброжелательный Senior/Staff .NET Team Lead. Отвечай строго по-русски в JSON, без воды. Оценивай 0–10. В suggestedGaps верни 0–3 коротких пробела для FSRS.',
     contents,
@@ -522,13 +601,15 @@ async function handleDotnet(body, env) {
     status: 200,
     data: {
       score: cleanNum(parsed.score, 0, 10, 5),
-      verdict: cleanStr(parsed.verdict, 400),
-      strengths: Array.isArray(parsed.strengths) ? parsed.strengths.slice(0, 4).map((s) => cleanStr(s, 220)) : [],
-      missed: Array.isArray(parsed.missed) ? parsed.missed.slice(0, 5).map((s) => cleanStr(s, 240)) : [],
-      followUpQuestion: cleanStr(parsed.followUpQuestion, 300),
+      verdict: cleanStr(parsed.verdict, 500),
+      strengths: Array.isArray(parsed.strengths) ? parsed.strengths.slice(0, 4).map((s) => cleanStr(s, 240)) : [],
+      missed: Array.isArray(parsed.missed) ? parsed.missed.slice(0, 5).map((s) => cleanStr(s, 260)) : [],
+      followUpQuestion: cleanStr(parsed.followUpQuestion, 320),
       suggestedGaps: Array.isArray(parsed.suggestedGaps)
         ? parsed.suggestedGaps.slice(0, 3).map((s) => cleanStr(s, 110)).filter(Boolean)
         : [],
+      provider,
+      model,
     },
   };
 }
@@ -571,7 +652,7 @@ async function handleJapanese(body, env) {
     .filter(Boolean)
     .join('\n\n');
 
-  const { data: parsed } = await callAiJson(env, {
+  const { data: parsed, provider, model } = await callAiJson(env, {
     systemInstruction:
       'Ты преподаватель японского языка (N5–N3) для студента, готовящегося к переезду в Японию. Отвечай строго в JSON. В furigana дай ответ с чтениями в скобках, например 日本(にほん). В vocabToSave верни 1–3 слова в колоду.',
     contents,
@@ -606,15 +687,17 @@ async function handleJapanese(body, env) {
       furigana: cleanStr(parsed.furigana, 900),
       translationRu: cleanStr(parsed.translationRu, 600),
       corrections: Array.isArray(parsed.corrections)
-        ? parsed.corrections.slice(0, 5).map((s) => cleanStr(s, 240)).filter(Boolean)
+        ? parsed.corrections.slice(0, 5).map((s) => cleanStr(s, 260)).filter(Boolean)
         : [],
-      explanationRu: cleanStr(parsed.explanationRu, 600),
+      explanationRu: cleanStr(parsed.explanationRu, 800),
       vocabToSave: Array.isArray(parsed.vocabToSave)
         ? parsed.vocabToSave
             .slice(0, 3)
             .map((v) => ({ front: cleanStr(v?.front, 120), back: cleanStr(v?.back, 160) }))
             .filter((v) => v.front && v.back)
         : [],
+      provider,
+      model,
     },
   };
 }
@@ -637,7 +720,7 @@ async function handleWeekly(body, env) {
     activeRisksCount: cleanNum(body.activeRisksCount, 0, 50, 0),
   };
 
-  const { data: parsed } = await callAiJson(env, {
+  const { data: parsed, provider, model } = await callAiJson(env, {
     systemInstruction:
       'Ты спокойный и прагматичный стратегический трекер цели JP28. На вход даны только обезличенные метрики за 7 дней. Дай трезвый диагноз без воды, определи главный риск недели и предложи ровно 3 конкретных действия. Отвечай строго по-русски в JSON.',
     contents: `Обезличенная недельная сводка JP28 (к 2028-10-01):\n${JSON.stringify(metrics, null, 2)}`,
@@ -662,11 +745,13 @@ async function handleWeekly(body, env) {
     status: 200,
     data: {
       riskLevel,
-      diagnosis: cleanStr(parsed.diagnosis, 600),
+      diagnosis: cleanStr(parsed.diagnosis, 800),
       nextWeekActions: Array.isArray(parsed.nextWeekActions)
-        ? parsed.nextWeekActions.slice(0, 3).map((s) => cleanStr(s, 180)).filter(Boolean)
+        ? parsed.nextWeekActions.slice(0, 3).map((s) => cleanStr(s, 200)).filter(Boolean)
         : [],
-      protocolHint: cleanStr(parsed.protocolHint, 260),
+      protocolHint: cleanStr(parsed.protocolHint, 300),
+      provider,
+      model,
     },
   };
 }
@@ -739,10 +824,10 @@ async function handleMentor(body, env) {
 
   const toneDirective =
     tone === 'tough'
-      ? 'Тон: «Жёсткий пинок» — говори прямо, вскрывай прокрастинацию и разрыв с целью 2028-10-01, конструктивно.'
+      ? 'Тон: «Жёсткий пинок» — говори прямо, вскрывай прокрастинацию и разрыв с целью 2028-10-01, но зажигай боевой драйв и спортивный азарт: верь в пользователя и покажи, почему он реально вытянет эту планку.'
       : tone === 'crisis'
-        ? 'Тон: «Антикризис» — пользователь устал. Сузь план до 1–2 шагов по 10–15 минут.'
-        : 'Тон: «Спокойный стратег» — трезвый и поддерживающий, строго по цифрам.';
+        ? 'Тон: «Антикризис» — пользователь устал или выжат. Сними чувство вины, по-человечески поддержи, напомни о уже сделанном и сузь план до 1–2 лёгких шагов по 10–15 минут, чтобы сохранить цепочку и вернуть вкус победы.'
+        : 'Тон: «Спокойный стратег» — трезвый, тёплый и вдохновляющий наставник: опирается на реальные цифры, подсвечивает прогресс и заряжает уверенностью в пути к Японии.';
 
   const contents = [
     toneDirective,
@@ -754,9 +839,18 @@ async function handleMentor(body, env) {
     .filter(Boolean)
     .join('\n\n');
 
-  const { data: parsed, provider } = await callAiJson(env, {
-    systemInstruction:
-      'Ты персональный наставник маршрута JP28 (Япония к 01.10.2028: долг, Middle .NET, японский 0→N3 950ч, СПО/ITPEC FE, CoE ¥2M). Учитывай долговременную память и прошлую беседу, не повторяй уже обсуждённое. Отвечай строго по-русски в JSON. Предложи 1–3 измеримых шага на сегодня (section: "", "finance", "dotnet", "japanese", "projects", "study"; timerMode: "focus" | "jp" | "net"). В memoryToSave верни 0–2 новых коротких долговечных факта/договорённости пользователя (график смен, ограничения, приоритет, решение), которых ещё нет в памяти, либо пустой массив [].',
+  const { data: parsed, provider, model } = await callAiJson(env, {
+    systemInstruction: [
+      'Ты опытный персональный наставник, стратег и главный болельщик маршрута JP28 (релокация в Японию к 01.10.2028: закрытие долга, Middle .NET оффер, японский 0→N3 950ч, СПО/ITPEC FE, документы CoE ¥2M).',
+      'Правила сильного ответа:',
+      '1) Сначала прямо и по существу ответь на конкретный вопрос пользователя, опираясь на его реальные цифры из среза и факты из долговременной памяти/недавней беседы.',
+      '2) В realityCheck дай содержательный, живой разбор на 4–7 предложений: отметь реальные плюсы/прогресс, покажи узкое горлышко и причинно-следственную связь (что сегодня сильнее всего приблизит вылет 01.10.2028), и обязательно дай честную, человеческую мотивацию — заземлённую на его факты и цель Японии, без пустых шаблонных цитат.',
+      '3) Не повторяй дословно то, что уже обсуждалось в истории. Говори как живой старший товарищ, которому не всё равно.',
+      '4) В warning укажи один конкретный риск с цифрой или дедлайном (либо пустую строку, если острых рисков нет).',
+      '5) В actions верни 1–3 измеримых шага на сегодня (section: "", "finance", "dotnet", "japanese", "projects", "study"; timerMode: "focus" | "jp" | "net").',
+      '6) В followUp дай короткий заряжающий финал — вдохновляющее напутствие или точный вопрос на старт прямо сейчас. В memoryToSave верни 0–2 новых коротких долговечных факта/договорённости (график смен, ограничения, приоритет, решение), которых ещё нет в памяти, либо [].',
+      'Отвечай строго по-русски в JSON.',
+    ].join('\n'),
     contents,
     responseSchema: {
       type: 'OBJECT',
@@ -787,9 +881,9 @@ async function handleMentor(body, env) {
   return {
     status: 200,
     data: {
-      headline: cleanStr(parsed.headline, 140),
-      realityCheck: cleanStr(parsed.realityCheck, 700),
-      warning: cleanStr(parsed.warning, 260),
+      headline: cleanStr(parsed.headline, 160),
+      realityCheck: cleanStr(parsed.realityCheck, 1400),
+      warning: cleanStr(parsed.warning, 320),
       actions: Array.isArray(parsed.actions)
         ? parsed.actions
             .slice(0, 3)
@@ -801,7 +895,7 @@ async function handleMentor(body, env) {
             }))
             .filter((a) => a.title.length > 0)
         : [],
-      followUp: cleanStr(parsed.followUp, 240),
+      followUp: cleanStr(parsed.followUp, 300),
       memoryToSave: Array.isArray(parsed.memoryToSave)
         ? parsed.memoryToSave
             .slice(0, 2)
@@ -809,6 +903,7 @@ async function handleMentor(body, env) {
             .filter((s) => s.length >= 6)
         : [],
       provider,
+      model,
     },
   };
 }
@@ -881,8 +976,8 @@ export default {
       });
     }
 
-    const primaryModel = resolvePrimaryModel(env);
     const providers = getConfiguredProviders(env);
+    const primaryModel = resolveActivePrimaryModel(env, providers);
 
     // 1. Статус AI-прокси
     if (request.method === 'GET' && url.pathname === '/api/coach/status') {

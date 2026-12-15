@@ -85,6 +85,7 @@ export interface MentorCoachResponse {
   readonly followUp: string;
   readonly memoryToSave?: readonly string[];
   readonly provider?: string;
+  readonly model?: string;
 }
 
 export const MENTOR_MAX_HISTORY = 40;
