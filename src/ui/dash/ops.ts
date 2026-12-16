@@ -20,6 +20,9 @@ import type {
   Project,
   Setter,
   SimSettings,
+  StudyLedgerEntry,
+  StudyLedgerMode,
+  StudyLedgerSource,
   StudySubject,
   Task,
 } from './data';
@@ -222,6 +225,100 @@ export function toggleHabit(set: Setter, today: Ymd, id: string, day: Ymd = toda
   });
 }
 
+const KEEP_LEDGER_DAYS = 60;
+
+function defaultLedgerLabel(mode: StudyLedgerMode, source: StudyLedgerSource): string {
+  switch (source) {
+    case 'kana':
+      return 'Азбука';
+    case 'writing':
+      return 'Прописи';
+    case 'lesson':
+      return mode === 'jp' ? 'Курс JP' : 'Академия .NET';
+    case 'fsrs':
+      return 'Карточки FSRS';
+    case 'code_review':
+      return 'Code Review';
+    case 'lab':
+      return 'Лаба / Практика';
+    case 'exam':
+      return 'Экзамен JLPT';
+    case 'sim':
+      return 'Симулятор';
+    case 'ai':
+      return mode === 'jp' ? 'Сэнсэй AI' : 'AI-разбор';
+    case 'timer':
+      return mode === 'jp' ? 'Таймер JP' : mode === 'net' ? 'Таймер .NET' : 'Таймер фокуса';
+    case 'manual':
+      return 'Ручной лог';
+    default:
+      return mode === 'jp' ? 'Занятие JP' : mode === 'net' ? 'Занятие .NET' : 'Фокус';
+  }
+}
+
+export function appendStudyLedger(
+  set: Setter,
+  day: Ymd,
+  entry: {
+    readonly mode: StudyLedgerMode;
+    readonly source: StudyLedgerSource;
+    readonly label?: string;
+    readonly minutes: number;
+  },
+): void {
+  const delta = Math.round(entry.minutes);
+  if (!Number.isFinite(delta) || delta === 0) return;
+  const label = (entry.label?.trim() || defaultLedgerLabel(entry.mode, entry.source));
+  set('studyLedger', (prev) => {
+    const cutoff = addDays(day, -KEEP_LEDGER_DAYS);
+    const kept: Record<string, readonly StudyLedgerEntry[]> = {};
+    for (const [k, list] of Object.entries(prev)) {
+      if (k >= cutoff && list.length > 0) kept[k] = list;
+    }
+    const existing = kept[day] ?? [];
+    const idx = existing.findIndex(
+      (it) => it.mode === entry.mode && it.source === entry.source && it.label === label,
+    );
+    let nextDay: StudyLedgerEntry[];
+    if (delta > 0) {
+      if (idx >= 0) {
+        const cur = existing[idx]!;
+        nextDay = existing.map((it, i) =>
+          i === idx
+            ? { ...cur, minutes: cur.minutes + delta, count: cur.count + 1 }
+            : it,
+        );
+      } else {
+        nextDay = [
+          ...existing,
+          { mode: entry.mode, source: entry.source, label, minutes: delta, count: 1 },
+        ];
+      }
+    } else {
+      const targetIdx =
+        idx >= 0
+          ? idx
+          : existing.findIndex((it) => it.mode === entry.mode && it.source === entry.source);
+      if (targetIdx < 0) return prev;
+      const cur = existing[targetIdx]!;
+      const nextMins = cur.minutes + delta;
+      if (nextMins <= 0) {
+        nextDay = existing.filter((_, i) => i !== targetIdx);
+      } else {
+        nextDay = existing.map((it, i) =>
+          i === targetIdx ? { ...cur, minutes: nextMins } : it,
+        );
+      }
+    }
+    if (nextDay.length === 0) {
+      delete kept[day];
+    } else {
+      kept[day] = nextDay;
+    }
+    return kept;
+  });
+}
+
 export function addFocus(
   set: Setter,
   today: Ymd,
@@ -234,10 +331,15 @@ export function addFocus(
   if (!Number.isFinite(cleanMin) || cleanMin <= 0) return;
   set('focus', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + cleanMin }));
   if (mode === 'jp') {
-    addJpMinutes(set, today, cleanMin, jpSessionType, habitItems);
+    addJpMinutes(set, today, cleanMin, jpSessionType, habitItems, true);
   } else if (mode === 'net') {
     markCoreHabitDone(set, today, 'code', habitItems);
   }
+  appendStudyLedger(set, today, {
+    mode,
+    source: 'timer',
+    minutes: cleanMin,
+  });
 }
 
 export interface StudyActivityCredit {
@@ -246,11 +348,13 @@ export interface StudyActivityCredit {
   readonly jpSessionType?: JpSessionType;
   readonly coreHabit?: CoreHabit;
   readonly habitItems?: readonly HabitItem[];
+  readonly source?: StudyLedgerSource;
+  readonly label?: string;
 }
 
 /**
  * Единая точка авто-учёта времени и привычек для всех учебных активностей
- * (таймер, уроки Академий, экзамены, FSRS, Live Code Review, AI-тренеры).
+ * (таймер, прописи, уроки Академий, лабы, экзамены, FSRS, Live Code Review, AI-тренеры).
  */
 export function recordStudyActivity(
   set: Setter,
@@ -261,13 +365,19 @@ export function recordStudyActivity(
   if (!Number.isFinite(cleanMin) || cleanMin <= 0) return 0;
   set('focus', (prev) => ({ ...prev, [today]: (prev[today] ?? 0) + cleanMin }));
   if (activity.mode === 'jp') {
-    addJpMinutes(set, today, cleanMin, activity.jpSessionType, activity.habitItems);
+    addJpMinutes(set, today, cleanMin, activity.jpSessionType, activity.habitItems, true);
   }
   if (activity.coreHabit !== undefined) {
     markCoreHabitDone(set, today, activity.coreHabit, activity.habitItems);
   } else if (activity.mode === 'net') {
     markCoreHabitDone(set, today, 'net', activity.habitItems);
   }
+  appendStudyLedger(set, today, {
+    mode: activity.mode,
+    source: activity.source ?? 'other',
+    label: activity.label,
+    minutes: cleanMin,
+  });
   return cleanMin;
 }
 
@@ -277,19 +387,29 @@ export function addJpMinutes(
   deltaMinutes: number,
   sessionType?: JpSessionType,
   habitItems?: readonly HabitItem[],
+  skipLedger = false,
 ): void {
   if (!Number.isFinite(deltaMinutes) || deltaMinutes === 0) return;
+  const rounded = Math.round(deltaMinutes);
   set('jpLog', (prev) => {
-    const nextVal = Math.max(0, (prev[day] ?? 0) + Math.round(deltaMinutes));
+    const nextVal = Math.max(0, (prev[day] ?? 0) + rounded);
     const copy: Record<string, number> = { ...prev };
     if (nextVal === 0) delete copy[day];
     else copy[day] = nextVal;
     return copy;
   });
-  if (sessionType !== undefined && deltaMinutes > 0) {
+  if (sessionType !== undefined && rounded > 0) {
     set('jpTypeLog', (prev) => ({ ...prev, [day]: sessionType }));
   }
-  if (deltaMinutes > 0) markCoreHabitDone(set, day, 'jp', habitItems);
+  if (rounded > 0) markCoreHabitDone(set, day, 'jp', habitItems);
+  if (!skipLedger) {
+    appendStudyLedger(set, day, {
+      mode: 'jp',
+      source: 'manual',
+      label: 'Ручной лог',
+      minutes: rounded,
+    });
+  }
 }
 
 export function setJpSessionType(set: Setter, day: Ymd, sessionType: JpSessionType): void {
@@ -661,6 +781,8 @@ export function gradeCardSrs(
         jpSessionType: answeredDeck === 'jp' ? 'anki' : undefined,
         coreHabit: core,
         habitItems,
+        source: 'fsrs',
+        label: 'Карточки FSRS',
       });
     }
   }
@@ -834,8 +956,35 @@ export function toggleCodeReview(
       mode: 'net',
       coreHabit: 'code',
       habitItems,
+      source: 'code_review',
+      label: 'Code Review',
     });
   }
+}
+
+export function toggleDotnetLab(
+  set: Setter,
+  labId: string,
+  today?: Ymd,
+  habitItems?: readonly HabitItem[],
+): boolean {
+  let addedNow = false;
+  set('dotnetLabsDone', (prev) => {
+    const nextDone = !prev[labId];
+    addedNow = nextDone;
+    return { ...prev, [labId]: nextDone };
+  });
+  if (addedNow && today !== undefined) {
+    recordStudyActivity(set, today, {
+      minutes: 10,
+      mode: 'net',
+      coreHabit: 'code',
+      habitItems,
+      source: 'lab',
+      label: 'Практика / Лаба',
+    });
+  }
+  return addedNow;
 }
 
 export function setCodeReviewNote(set: Setter, caseId: string, note: string): void {

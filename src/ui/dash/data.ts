@@ -200,6 +200,32 @@ export type FocusLog = Readonly<Record<string, number>>;
 /** Минуты японского по дням: 'YYYY-MM-DD' -> минуты. */
 export type JpHoursLog = Readonly<Record<string, number>>;
 
+export type StudyLedgerMode = 'jp' | 'net' | 'focus';
+export type StudyLedgerSource =
+  | 'kana'
+  | 'writing'
+  | 'lesson'
+  | 'fsrs'
+  | 'code_review'
+  | 'lab'
+  | 'exam'
+  | 'sim'
+  | 'ai'
+  | 'timer'
+  | 'manual'
+  | 'other';
+
+export interface StudyLedgerEntry {
+  readonly mode: StudyLedgerMode;
+  readonly source: StudyLedgerSource;
+  readonly label: string;
+  readonly minutes: number;
+  readonly count: number;
+}
+
+/** Дневной журнал начислений по активностям: 'YYYY-MM-DD' -> агрегированные записи. */
+export type StudyLedgerLog = Readonly<Record<string, readonly StudyLedgerEntry[]>>;
+
 export type DebtItem = DebtScheduleItem;
 
 export interface SimSettings {
@@ -356,6 +382,7 @@ export interface UiData {
   readonly lessonProgress: Readonly<Record<string, LessonProgressEntry>>;
   readonly examHistory: readonly ExamAttempt[];
   readonly careerChecklist: Readonly<Record<string, boolean>>;
+  readonly studyLedger: StudyLedgerLog;
   readonly mentorHistory: readonly MentorChatTurn[];
   readonly mentorMemories: readonly MentorMemoryFact[];
 }
@@ -549,6 +576,7 @@ export const EMPTY_DATA: UiData = {
   lessonProgress: {},
   examHistory: [],
   careerChecklist: {},
+  studyLedger: {},
   mentorHistory: [],
   mentorMemories: [],
 };
@@ -795,6 +823,37 @@ const isMentorChatTurn: Guard<MentorChatTurn> = (v): v is MentorChatTurn =>
   (v['model'] === undefined || isStr(v['model'])) &&
   (v['actions'] === undefined || (Array.isArray(v['actions']) && v['actions'].every(isMentorActionItem)));
 
+const isStudyLedgerMode = (v: unknown): v is StudyLedgerMode =>
+  v === 'jp' || v === 'net' || v === 'focus';
+
+const isStudyLedgerSource = (v: unknown): v is StudyLedgerSource =>
+  v === 'kana' ||
+  v === 'writing' ||
+  v === 'lesson' ||
+  v === 'fsrs' ||
+  v === 'code_review' ||
+  v === 'lab' ||
+  v === 'exam' ||
+  v === 'sim' ||
+  v === 'ai' ||
+  v === 'timer' ||
+  v === 'manual' ||
+  v === 'other';
+
+const isStudyLedgerEntry: Guard<StudyLedgerEntry> = (v): v is StudyLedgerEntry =>
+  isObj(v) &&
+  isStudyLedgerMode(v['mode']) &&
+  isStudyLedgerSource(v['source']) &&
+  isStr(v['label']) &&
+  isNum(v['minutes']) &&
+  v['minutes'] > 0 &&
+  isNum(v['count']) &&
+  v['count'] >= 1;
+
+const isStudyLedgerDay: Guard<readonly StudyLedgerEntry[]> = (
+  v,
+): v is readonly StudyLedgerEntry[] => Array.isArray(v) && v.every(isStudyLedgerEntry);
+
 const isMentorMemoryFact: Guard<MentorMemoryFact> = (v): v is MentorMemoryFact =>
   isObj(v) &&
   isStr(v['id']) &&
@@ -949,6 +1008,7 @@ export function readUiData(state: AppState): UiData {
     lessonProgress: readMap(state, 'lessonProgress', isLessonProgressEntry),
     examHistory: readList(state, 'examHistory', isExamAttempt),
     careerChecklist: readMap(state, 'careerChecklist', isBool),
+    studyLedger: readMap(state, 'studyLedger', isStudyLedgerDay),
     mentorHistory: readList(state, 'mentorHistory', isMentorChatTurn),
     mentorMemories: readList(state, 'mentorMemories', isMentorMemoryFact),
   };
@@ -1037,6 +1097,8 @@ export function computeUiDiff<K extends keyof UiData>(
       return diffList(state, 'examHistory', value as UiData['examHistory'], by);
     case 'careerChecklist':
       return diffMap(state, 'careerChecklist', value as UiData['careerChecklist'], by);
+    case 'studyLedger':
+      return diffMap(state, 'studyLedger', value as UiData['studyLedger'], by);
     case 'mentorHistory':
       return diffList(state, 'mentorHistory', value as UiData['mentorHistory'], by);
     case 'mentorMemories':

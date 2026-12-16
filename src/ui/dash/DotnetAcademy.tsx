@@ -17,6 +17,7 @@ import {
   recordExamAttempt,
   recordStudyActivity,
   toggleCareerCheck,
+  toggleDotnetLab,
   upsertFsrsCardsBatch,
 } from './ops';
 
@@ -56,7 +57,10 @@ export function DotnetAcademyTab({ today, ui, onNotify }: DotnetAcademyProps) {
 
   const toggleLabCheck = (idx: number): void => {
     const key = `acad_${activeModule.blockId}_${idx}`;
-    set('dotnetLabsDone', (prev) => ({ ...prev, [key]: !prev[key] }));
+    const added = toggleDotnetLab(set, key, today, data.habitItems);
+    if (added) {
+      onNotify(`Пункт мини-лабы Б${activeModule.blockId} выполнен · +10 мин в .NET и фокус`);
+    }
   };
 
   const quizCorrect = activeModule.quiz.filter((q) => answers[q.id] === q.answerIndex).length;
@@ -84,6 +88,8 @@ export function DotnetAcademyTab({ today, ui, onNotify }: DotnetAcademyProps) {
           mode: 'net',
           coreHabit: 'net',
           habitItems: data.habitItems,
+          source: 'lesson',
+          label: 'Академия .NET',
         });
       }
       onNotify(
@@ -323,6 +329,8 @@ export function DotnetAcademyTab({ today, ui, onNotify }: DotnetAcademyProps) {
                         mode: 'net',
                         coreHabit: 'net',
                         habitItems: data.habitItems,
+                        source: 'lesson',
+                        label: 'Академия .NET',
                       });
                       onNotify(`Блок ${activeModule.blockId} завершён · +20 мин в фокус (.NET)`);
                     } else {

@@ -455,6 +455,8 @@ export function InterviewSim({ today, ui, netCards, onNotify }: InterviewSimProp
                 mode: 'net',
                 coreHabit: 'net',
                 habitItems: data.habitItems,
+                source: 'sim',
+                label: 'Симулятор',
               });
               onNotify(`Симулятор (${src === 'gemini' ? 'AI' : 'офлайн'}) · +${mins} мин в фокус`);
             }}

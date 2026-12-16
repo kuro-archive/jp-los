@@ -52,6 +52,7 @@ export interface KanaKanjiPracticeProps {
   readonly onNotify?: (msg: string) => void;
   readonly practiceStats?: Readonly<Record<string, PracticeCharStat>>;
   readonly onRecordPractice?: (char: string, passed: boolean, score: number) => void;
+  readonly onStudyCredit?: (minutes: number, char: string) => void;
   readonly onToggleHard?: (char: string) => void;
 }
 
@@ -218,6 +219,7 @@ export function KanaKanjiPractice({
   onNotify,
   practiceStats,
   onRecordPractice,
+  onStudyCredit,
   onToggleHard,
 }: KanaKanjiPracticeProps) {
   const uid = useId().replace(/:/g, '');
@@ -271,6 +273,8 @@ export function KanaKanjiPractice({
   const inkColorRef = useRef<string>('#ede9e0');
   const strokesRef = useRef<readonly PracticeStroke[]>(strokes);
   strokesRef.current = strokes;
+  const evaluationRef = useRef<StrokeEvaluationResult | null>(evaluation);
+  evaluationRef.current = evaluation;
   const attemptRecordedRef = useRef<boolean>(false);
 
   const effectiveStats = practiceStats ?? localStats;
@@ -284,8 +288,11 @@ export function KanaKanjiPractice({
       } else {
         setLocalStats((prev) => applyPracticeStat(prev, char, passed, score));
       }
+      if (passed) {
+        onStudyCredit?.(2, char);
+      }
     },
-    [onRecordPractice],
+    [onRecordPractice, onStudyCredit],
   );
 
   const handleToggleHard = useCallback(
@@ -409,20 +416,66 @@ export function KanaKanjiPractice({
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = lineWidth;
-    ctx.strokeStyle = inkColor;
-    ctx.fillStyle = inkColor;
 
-    for (const stroke of strokesRef.current) {
+    const evalState = draftStrokeRef.current.length === 0 ? evaluationRef.current : null;
+    const strokeColors = {
+      okPass: '#7da88b',
+      warn: '#e0a458',
+      bad: '#e0625c',
+    };
+
+    const currentStrokes = strokesRef.current;
+    for (let i = 0; i < currentStrokes.length; i++) {
+      const stroke = currentStrokes[i]!;
+      const diag = evalState?.perStroke[i];
+      let color = inkColor;
+      if (diag) {
+        if (diag.status === 'bad') color = strokeColors.bad;
+        else if (diag.status === 'warn') color = strokeColors.warn;
+        else if (evalState?.status === 'pass') color = strokeColors.okPass;
+      }
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
       drawStrokePath(ctx, stroke, cssW, cssH, lineWidth);
     }
+
+    // Двойное кодирование проблемных черт: цвет + номер черты в точке старта
+    if (evalState && evalState.status !== 'empty') {
+      const badgeR = Math.max(10, Math.round(cssW * 0.036));
+      ctx.font = `700 ${Math.round(badgeR * 1.15)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < currentStrokes.length; i++) {
+        const stroke = currentStrokes[i]!;
+        const diag = evalState.perStroke[i];
+        const start = stroke[0];
+        if (!start || !diag || diag.status === 'ok') continue;
+        const bx = Math.max(badgeR + 3, Math.min(cssW - badgeR - 3, start.x * cssW));
+        const by = Math.max(badgeR + 3, Math.min(cssH - badgeR - 3, start.y * cssH));
+        const ringColor = diag.status === 'bad' ? strokeColors.bad : strokeColors.warn;
+        ctx.beginPath();
+        ctx.arc(bx, by, badgeR, 0, Math.PI * 2);
+        ctx.fillStyle = '#151917';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = ringColor;
+        ctx.stroke();
+        ctx.fillStyle = ringColor;
+        ctx.fillText(String(diag.index), bx, by + 0.5);
+      }
+      ctx.lineWidth = lineWidth;
+    }
+
     if (draftStrokeRef.current.length > 0) {
+      ctx.strokeStyle = inkColor;
+      ctx.fillStyle = inkColor;
       drawStrokePath(ctx, draftStrokeRef.current, cssW, cssH, lineWidth);
     }
   }, []);
 
   useEffect(() => {
     renderCanvas();
-  }, [strokes, currentItem?.char, renderCanvas]);
+  }, [strokes, evaluation, currentItem?.char, renderCanvas]);
 
   const hasCanvas = currentItem !== null;
 
@@ -1105,6 +1158,11 @@ export function KanaKanjiPractice({
                       <li key={i}>{line}</li>
                     ))}
                   </ul>
+                ) : null}
+                {evaluation.perStroke.some((s) => s.status !== 'ok') ? (
+                  <div class="d-practice-feedback__legend d-muted-sm">
+                    На холсте отмечены проблемные черты с их номерами · исправь их и нажми «Проверить».
+                  </div>
                 ) : null}
               </div>
             ) : null}

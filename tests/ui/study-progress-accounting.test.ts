@@ -1,9 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { DOTNET_BLOCK_MODULES } from '../../src/data/dotnet-academy';
+import { HIRAGANA_SEED, KATAKANA_SEED } from '../../src/data/kana';
 import { JP_LESSONS } from '../../src/data/jp-curriculum';
+import { isValidKnownDocData } from '../../src/store/docValidators';
 import { EMPTY_DATA, type Setter, type UiData } from '../../src/ui/dash/data';
+import {
+  buildDotnetLearningPlan,
+  buildJapaneseLearningPlan,
+  summarizeTodayLedger,
+} from '../../src/ui/dash/LearningTrackHeader';
 import type { MoneyPort } from '../../src/ui/dash/model';
-import { gradeCardSrs, recordStudyActivity, toggleCodeReview } from '../../src/ui/dash/ops';
+import {
+  addJpMinutes,
+  gradeCardSrs,
+  recordStudyActivity,
+  toggleCodeReview,
+  toggleDotnetLab,
+} from '../../src/ui/dash/ops';
 import { computeJapanReadiness } from '../../src/ui/dash/Pulse';
 
 const TODAY = '2026-12-13';
@@ -143,5 +156,99 @@ describe('Единый авто-учёт времени и прогресса з
     expect(jpRow?.detail).toContain(`ур. 1/${JP_LESSONS.length}`);
     expect(netRow?.progress).toBeGreaterThan(0);
     expect(netRow?.detail).toContain(`блоки 1/${DOTNET_BLOCK_MODULES.length}`);
+  });
+
+  it('studyLedger прозрачно накапливает и группирует активности дня, включая прописи и лабы .NET', () => {
+    const store = createStore();
+
+    // Прописи: дважды по +2 мин агрегируются в одну запись «Прописи» (+4м, count=2)
+    recordStudyActivity(store.set, TODAY, {
+      minutes: 2,
+      mode: 'jp',
+      jpSessionType: 'reading',
+      coreHabit: 'jp',
+      habitItems: store.get().habitItems,
+      source: 'writing',
+      label: 'Прописи',
+    });
+    recordStudyActivity(store.set, TODAY, {
+      minutes: 2,
+      mode: 'jp',
+      jpSessionType: 'reading',
+      coreHabit: 'jp',
+      habitItems: store.get().habitItems,
+      source: 'writing',
+      label: 'Прописи',
+    });
+    addJpMinutes(store.set, TODAY, 30, 'grammar', store.get().habitItems);
+    addJpMinutes(store.set, TODAY, -15, undefined, store.get().habitItems);
+
+    const jpSummary = summarizeTodayLedger(store.get(), TODAY, 'jp');
+    expect(jpSummary.totalMinutes).toBe(19);
+    expect(jpSummary.habitDone).toBe(true);
+    expect(jpSummary.entries).toEqual([
+      { mode: 'jp', source: 'manual', label: 'Ручной лог', minutes: 15, count: 1 },
+      { mode: 'jp', source: 'writing', label: 'Прописи', minutes: 4, count: 2 },
+    ]);
+
+    // Практическая лаба .NET начисляет +10 мин при отметке и не дублирует при снятии
+    const added = toggleDotnetLab(store.set, 'acad_1_0', TODAY, store.get().habitItems);
+    expect(added).toBe(true);
+    expect(store.get().dotnetLabsDone['acad_1_0']).toBe(true);
+    const removed = toggleDotnetLab(store.set, 'acad_1_0', TODAY, store.get().habitItems);
+    expect(removed).toBe(false);
+    expect(store.get().dotnetLabsDone['acad_1_0']).toBe(false);
+
+    const netSummary = summarizeTodayLedger(store.get(), TODAY, 'net');
+    expect(netSummary.totalMinutes).toBe(10);
+    expect(netSummary.habitDone).toBe(true);
+    expect(netSummary.entries).toEqual([
+      { mode: 'net', source: 'lab', label: 'Практика / Лаба', minutes: 10, count: 1 },
+    ]);
+
+    // Валидатор коллекции studyLedger пропускает корректный день и отклоняет битые записи
+    expect(isValidKnownDocData('studyLedger', store.get().studyLedger[TODAY])).toBe(true);
+    expect(
+      isValidKnownDocData('studyLedger', [
+        { mode: 'jp', source: 'writing', label: 'Прописи', minutes: -5, count: 1 },
+      ]),
+    ).toBe(false);
+  });
+
+  it('пошаговый маршрут Японского и .NET ведёт с базы (Азбука / Академия) и двигает к следующему шагу', () => {
+    const jpStart = buildJapaneseLearningPlan(EMPTY_DATA, TODAY);
+    expect(jpStart.currentStepNumber).toBe(1);
+    expect(jpStart.nextAction.targetTab).toBe('kana');
+
+    // Когда вся базовая хирагана и катакана освоены -> ведёт в Курс N5–N3 (шаг 2)
+    const masteredKana = Object.fromEntries(
+      [...HIRAGANA_SEED, ...KATAKANA_SEED]
+        .filter((k) => k.variant !== 'dakuten')
+        .map((k) => [
+          k.char,
+          { attempts: 1, errors: 0, lastScore: 95, hard: false, updatedAt: 1 },
+        ]),
+    );
+    const jpAfterKana = buildJapaneseLearningPlan(
+      { ...EMPTY_DATA, practiceStats: masteredKana },
+      TODAY,
+    );
+    expect(jpAfterKana.currentStepNumber).toBe(2);
+    expect(jpAfterKana.nextAction.targetTab).toBe('course');
+
+    // В .NET новичок стартует с Академии (шаг 1), а после закрытия 3 блоков переходит к закреплению колоды
+    const netStart = buildDotnetLearningPlan(EMPTY_DATA, TODAY);
+    expect(netStart.currentStepNumber).toBe(1);
+    expect(netStart.nextAction.targetTab).toBe('academy');
+
+    const threeBlocks = Object.fromEntries(
+      DOTNET_BLOCK_MODULES.slice(0, 3).map((m) => [m.lessonId, { doneAt: TODAY, quizScore: 90 }]),
+    );
+    const netAfter3Blocks = buildDotnetLearningPlan(
+      { ...EMPTY_DATA, lessonProgress: threeBlocks },
+      TODAY,
+    );
+    expect(netAfter3Blocks.currentStepNumber).toBe(2);
+    expect(netAfter3Blocks.nextAction.targetTab).toBe('deck');
   });
 });

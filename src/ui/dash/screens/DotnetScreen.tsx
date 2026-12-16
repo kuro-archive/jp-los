@@ -25,6 +25,11 @@ import type { DotnetBlockGuide } from '../../../data/dotnet-guides';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { CSharpCodeView, renderRichCodeText } from '../csharp';
 import { InterviewSim } from '../InterviewSim';
+import {
+  buildDotnetLearningPlan,
+  LearningTrackHeader,
+  summarizeTodayLedger,
+} from '../LearningTrackHeader';
 import { pickCard, type Card, type CrmStage, type UiApi } from '../data';
 import { daysBetween, formatShort } from '../dates';
 import {
@@ -60,6 +65,7 @@ import {
   toggleCareerChannelToday,
   toggleCareerId,
   toggleCodeReview,
+  toggleDotnetLab,
   toggleKnown,
   toggleMilestone,
   toggleTechGap,
@@ -105,7 +111,9 @@ export interface DotnetScreenProps {
 
 export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
   const { data } = ui;
-  const [tab, setTabRaw] = useState<DotnetTab>('deck');
+  const [tab, setTabRaw] = useState<DotnetTab>(() =>
+    buildDotnetLearningPlan(data, today).nextAction.targetTab,
+  );
   const [focusCard, setFocusCard] = useState<{ readonly query: string; readonly nonce: number } | null>(null);
   const [focusCrId, setFocusCrId] = useState<string | null>(null);
   const [focusLeechesNonce, setFocusLeechesNonce] = useState<number>(0);
@@ -169,56 +177,87 @@ export function DotnetScreen({ today, ui, onNotify }: DotnetScreenProps) {
     { label: 'Три почему / защита легенды', done: CAREER_WHY_10.length > 0 && whyDone >= CAREER_WHY_10.length && allLegendWritten, progress: `Три почему ${whyDone}/${CAREER_WHY_10.length} · легенда ${allLegendWritten ? 'заполнена' : 'не заполнена'}`, next: whyDone < CAREER_WHY_10.length ? 'пройти оставшиеся вопросы «Три почему»' : 'заполнить все поля защиты легенды' },
   ];
   const goReady = readiness.every((criterion) => criterion.done);
+  const netPlan = useMemo(() => buildDotnetLearningPlan(data, today), [data, today]);
+  const netTodayLedger = useMemo(
+    () => summarizeTodayLedger(data, today, 'net'),
+    [data, today],
+  );
+  const readinessDoneCount = readiness.filter((c) => c.done).length;
 
   return (
     <div class="d-stack">
-      <section class={goReady ? 'd-card d-readiness is-ready' : 'd-card d-readiness'} aria-label="Вердикт готовности">
-        <CardTitle mark="✓" text="Вердикт готовности · Go / No-Go" aside={goReady ? 'GO' : 'NO-GO'} />
+      <LearningTrackHeader
+        trackTitle="Порядок подготовки · Middle .NET"
+        trackMark="学"
+        mode="net"
+        activeTab={tab}
+        plan={netPlan}
+        ledger={netTodayLedger}
+        statusAside={goReady ? 'GO ✓' : `Go/No-Go ${readinessDoneCount}/${readiness.length}`}
+        onSelectTab={(nextTab) => setTab(nextTab)}
+        onRunNextStep={(action) => setTab(action.targetTab)}
+      />
+
+      <details class={goReady ? 'd-card d-readiness d-readiness-details is-ready' : 'd-card d-readiness d-readiness-details'}>
+        <summary class="d-readiness-details__summary">
+          <span>
+            Критерии выхода на собесы (Go / No-Go) ·{' '}
+            <strong class="d-num">{readinessDoneCount}/{readiness.length}</strong>
+          </span>
+          <span class="d-num d-muted-sm">{goReady ? 'ГОТОВ К ОФФЕРАМ ✓' : 'NO-GO · раскрыть'}</span>
+        </summary>
         {goReady ? (
-          <p class="d-readiness__success">ГОТОВ К ВЫХОДУ НА СОБЕСЫ — база закрыта головой и руками. Пора регать hh.ru и запускать отклики.</p>
+          <p class="d-readiness__success d-mt-8">
+            ГОТОВ К ВЫХОДУ НА СОБЕСЫ — база закрыта головой и руками. Пора регать hh.ru и запускать отклики.
+          </p>
         ) : (
-          <>
-            <ul class="d-readiness__list">{readiness.map((criterion) => <li key={criterion.label} class={criterion.done ? 'is-done' : ''}><span>{criterion.done ? '✓' : '○'} {criterion.label}</span><small>{criterion.progress}</small></li>)}</ul>
-            <p class="d-readiness__next"><strong>Следующий шаг:</strong> {readiness.find((criterion) => !criterion.done)?.next}</p>
-          </>
+          <ul class="d-readiness__list d-mt-8">
+            {readiness.map((criterion) => (
+              <li key={criterion.label} class={criterion.done ? 'is-done' : ''}>
+                <span>{criterion.done ? '✓' : '○'} {criterion.label}</span>
+                <small>{criterion.progress}</small>
+              </li>
+            ))}
+          </ul>
         )}
-      </section>
-      {/* Внутренние табы раздела */}
+      </details>
+
+      {/* Внутренние табы раздела в порядке подготовки */}
       <div class="d-subtabs" role="tablist" aria-label="Разделы Middle .NET">
-        <button
-          type="button"
-          class={tab === 'deck' ? 'd-subtab is-on' : 'd-subtab'}
-          onClick={() => setTab('deck')}
-        >
-          Колода ({netKnown}/{netCards.length})
-        </button>
         <button
           type="button"
           class={tab === 'academy' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setTab('academy')}
         >
-          Академия 9 бл. 学 ({acadBlocksDone}/{DOTNET_BLOCK_MODULES.length})
+          1. Академия 9 бл. 学 ({acadBlocksDone}/{DOTNET_BLOCK_MODULES.length})
+        </button>
+        <button
+          type="button"
+          class={tab === 'deck' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setTab('deck')}
+        >
+          2. Колода и Учебник ({netKnown}/{netCards.length})
         </button>
         <button
           type="button"
           class={tab === 'cr' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setTab('cr')}
         >
-          Live Code Review ({crDone}/{codeReviewCases.length})
+          3. Live Code Review ({crDone}/{codeReviewCases.length})
         </button>
         <button
           type="button"
           class={tab === 'sim' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setTab('sim')}
         >
-          Симулятор (15м)
+          4. Симулятор (15м)
         </button>
         <button
           type="button"
           class={tab === 'hq' ? 'd-subtab is-on' : 'd-subtab'}
           onClick={() => setTab('hq')}
         >
-          Штаб выхода ({launchDone}/{CAREER_LAUNCH_STEPS.length})
+          5. Штаб выхода ({launchDone}/{CAREER_LAUNCH_STEPS.length})
         </button>
         <button
           type="button"
@@ -797,6 +836,8 @@ function DeckTab({
                           mode: 'net',
                           coreHabit: 'net',
                           habitItems: data.habitItems,
+                          source: 'ai',
+                          label: 'AI-разбор',
                         });
                         onNotify(`Разбор ${src === 'gemini' ? 'AI' : 'офлайн'} · +${mins} мин в фокус (.NET)`);
                       }}
@@ -1026,7 +1067,12 @@ function DeckTab({
       ) : (
         <div class="d-stack" key={`practice-${blockFilter}`}>
           {dotnetBlockGuides[String(blockFilter)] ? (
-            <PracticeGuidePane guide={dotnetBlockGuides[String(blockFilter)]!} ui={ui} />
+            <PracticeGuidePane
+              guide={dotnetBlockGuides[String(blockFilter)]!}
+              ui={ui}
+              today={today}
+              onNotify={onNotify}
+            />
           ) : null}
           <BookReader block={blockFilter} ui={ui} mode="practice" />
         </div>
@@ -1035,11 +1081,26 @@ function DeckTab({
   );
 }
 
-function PracticeGuidePane({ guide, ui }: { readonly guide: DotnetBlockGuide; readonly ui: UiApi }) {
+function PracticeGuidePane({
+  guide,
+  ui,
+  today,
+  onNotify,
+}: {
+  readonly guide: DotnetBlockGuide;
+  readonly ui: UiApi;
+  readonly today: Ymd;
+  readonly onNotify: (msg: string) => void;
+}) {
   const { data, set } = ui;
   const labIds = guide.labs.map((lab) => `${guide.blockId}:${lab.id}`);
   const completed = labIds.filter((id) => data.dotnetLabsDone[id]).length;
-  const toggleLab = (id: string): void => set('dotnetLabsDone', (prev) => ({ ...prev, [id]: !prev[id] }));
+  const toggleLab = (id: string, title: string): void => {
+    const added = toggleDotnetLab(set, id, today, data.habitItems);
+    if (added) {
+      onNotify(`Лаба «${title}» закрыта · +10 мин в .NET и фокус`);
+    }
+  };
   return (
     <section class="d-card">
       <CardTitle mark="⌘" text="Практика" aside={`${completed}/${labIds.length} лаб`} />
@@ -1054,7 +1115,7 @@ function PracticeGuidePane({ guide, ui }: { readonly guide: DotnetBlockGuide; re
               <input
                 type="checkbox"
                 checked={Boolean(data.dotnetLabsDone[id])}
-                onChange={() => toggleLab(id)}
+                onChange={() => toggleLab(id, lab.title)}
               />
               <strong>{lab.title}</strong>
             </label>
@@ -1207,6 +1268,8 @@ function CodeReviewTab({
                 mode: 'net',
                 coreHabit: 'code',
                 habitItems: data.habitItems,
+                source: 'code_review',
+                label: 'Code Review AI',
               });
               onNotify(`Live CR ${src === 'gemini' ? 'AI' : 'офлайн'} · +${mins} мин в фокус (.NET)`);
             }}

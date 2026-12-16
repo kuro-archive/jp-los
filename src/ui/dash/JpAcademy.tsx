@@ -103,6 +103,8 @@ export function JpCourseView({
           jpSessionType: 'grammar',
           coreHabit: 'jp',
           habitItems: data.habitItems,
+          source: 'lesson',
+          label: 'Курс JP',
         });
       }
       onNotify(
@@ -125,6 +127,8 @@ export function JpCourseView({
         jpSessionType: 'grammar',
         coreHabit: 'jp',
         habitItems: data.habitItems,
+        source: 'lesson',
+        label: 'Курс JP',
       });
       onNotify(`Урок #${activeLesson.order} завершён · +${activeLesson.estMinutes} мин в JP и фокус`);
     } else {
@@ -489,6 +493,8 @@ export function JlptExamSimulator({ today, ui, onNotify }: JpAcademyProps) {
       jpSessionType: 'reading',
       coreHabit: 'jp',
       habitItems: data.habitItems,
+      source: 'exam',
+      label: 'Экзамен JLPT',
     });
     onNotify(
       passed

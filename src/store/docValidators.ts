@@ -226,6 +226,30 @@ const isExamAttempt = (v: unknown): boolean =>
   v['total'] > 0 &&
   isBool(v['passed']);
 
+const isStudyLedgerEntry = (v: unknown): boolean =>
+  isObj(v) &&
+  (v['mode'] === 'jp' || v['mode'] === 'net' || v['mode'] === 'focus') &&
+  (v['source'] === 'kana' ||
+    v['source'] === 'writing' ||
+    v['source'] === 'lesson' ||
+    v['source'] === 'fsrs' ||
+    v['source'] === 'code_review' ||
+    v['source'] === 'lab' ||
+    v['source'] === 'exam' ||
+    v['source'] === 'sim' ||
+    v['source'] === 'ai' ||
+    v['source'] === 'timer' ||
+    v['source'] === 'manual' ||
+    v['source'] === 'other') &&
+  isStr(v['label']) &&
+  isNum(v['minutes']) &&
+  v['minutes'] > 0 &&
+  isNum(v['count']) &&
+  v['count'] >= 1;
+
+const isStudyLedgerDay = (v: unknown): boolean =>
+  Array.isArray(v) && v.every(isStudyLedgerEntry);
+
 export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boolean>> = {
   tasks: isTask,
   study: isTask,
@@ -265,6 +289,7 @@ export const KNOWN_DOC_VALIDATORS: Readonly<Record<string, (v: unknown) => boole
   lessonProgress: isLessonProgressEntry,
   examHistory: isExamAttempt,
   careerChecklist: isBool,
+  studyLedger: isStudyLedgerDay,
 };
 
 /** Проверяет payload документа. Для неизвестных коллекций всегда возвращает true (lossless forward-compat). */

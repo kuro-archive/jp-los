@@ -191,6 +191,67 @@ describe('M2 Оценка черт evaluatePracticeStrokes', () => {
     const res = evaluatePracticeStrokes(offContour, ref);
     expect(res.contourScore).toBeLessThan(45);
     expect(res.status).toBe('retry');
+    expect(res.perStroke[0]?.status).toBe('bad');
+  });
+
+  it('отклоняет хаотичные каракули и петли поверх знака ね даже при совпадении числа черт (2/2)', () => {
+    const ref = getGlyphStrokeSpec('ね')!.strokes; // 2 черты
+    const scribble1: PracticeStroke = [
+      { x: 0.1, y: 0.8 },
+      { x: 0.5, y: 0.1 },
+      { x: 0.8, y: 0.8 },
+      { x: 0.2, y: 0.2 },
+      { x: 0.85, y: 0.4 },
+      { x: 0.15, y: 0.7 },
+      { x: 0.75, y: 0.2 },
+      { x: 0.3, y: 0.9 },
+    ];
+    const scribble2: PracticeStroke = [
+      { x: 0.2, y: 0.5 },
+      { x: 0.7, y: 0.1 },
+      { x: 0.3, y: 0.9 },
+      { x: 0.8, y: 0.3 },
+      { x: 0.1, y: 0.4 },
+      { x: 0.9, y: 0.85 },
+      { x: 0.4, y: 0.15 },
+      { x: 0.85, y: 0.75 },
+    ];
+    const res = evaluatePracticeStrokes([scribble1, scribble2], ref);
+    expect(res.strokeCountMatch).toBe(true);
+    expect(res.status).toBe('retry');
+    expect(res.contourScore).toBeLessThan(40);
+    expect(res.perStroke).toHaveLength(2);
+    expect(res.perStroke[0]?.status).toBe('bad');
+    expect(res.perStroke[1]?.status).toBe('bad');
+    expect(res.perStroke.some((s) => s.reason === 'length')).toBe(true);
+  });
+
+  it('подсвечивает именно ошибочную черту, если первая верная, а вторая — каракуля', () => {
+    const ref = getGlyphStrokeSpec('ね')!.strokes;
+    const goodFirst = toUserStrokes('ね')[0]!;
+    const wildSecond: PracticeStroke = [
+      { x: 0.15, y: 0.2 },
+      { x: 0.85, y: 0.8 },
+      { x: 0.2, y: 0.85 },
+      { x: 0.8, y: 0.15 },
+      { x: 0.25, y: 0.5 },
+      { x: 0.9, y: 0.6 },
+      { x: 0.1, y: 0.9 },
+    ];
+    const res = evaluatePracticeStrokes([goodFirst, wildSecond], ref);
+    expect(res.status).not.toBe('pass');
+    expect(res.perStroke[0]?.status).toBe('ok');
+    expect(res.perStroke[1]?.status).toBe('bad');
+  });
+
+  it('отклоняет перепутанный порядок черт (например, 2-я черта вместо 1-й на 十)', () => {
+    const ref = getGlyphStrokeSpec('十')!.strokes;
+    const strokes = toUserStrokes('十');
+    const swapped: PracticeStroke[] = [strokes[1]!, strokes[0]!];
+    const res = evaluatePracticeStrokes(swapped, ref);
+    expect(res.strokeCountMatch).toBe(true);
+    expect(res.status).toBe('retry');
+    expect(res.perStroke.every((s) => s.status === 'bad')).toBe(true);
   });
 });
 

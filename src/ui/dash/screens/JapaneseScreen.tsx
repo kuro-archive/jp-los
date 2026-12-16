@@ -9,6 +9,11 @@ import { KanaKanjiPractice, type PracticeRequest } from '../KanaKanjiPractice';
 import { KanaTrainer } from '../KanaTrainer';
 import { countKanaMastered } from '../kanaHelpers';
 import { KanjiMatrix } from '../KanjiMatrix';
+import {
+  buildJapaneseLearningPlan,
+  LearningTrackHeader,
+  summarizeTodayLedger,
+} from '../LearningTrackHeader';
 import { JapaneseImmersionChart } from '../charts';
 import { ConfirmDeleteBtn } from '../ConfirmDeleteBtn';
 import { DateField } from '../DateField';
@@ -75,14 +80,9 @@ export interface JapaneseScreenProps {
 
 export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
   const { data, set } = ui;
-  const [jpTab, setJpTab] = useState<JpTab>(() => {
-    const startedHours = totalJpHours(data);
-    const hasLessons = Object.keys(data.lessonProgress).length > 0;
-    const kana = countKanaMastered(data.practiceStats);
-    return startedHours === 0 && !hasLessons && kana.hiragana < kana.hiraganaTotal
-      ? 'kana'
-      : 'log';
-  });
+  const [jpTab, setJpTab] = useState<JpTab>(() =>
+    buildJapaneseLearningPlan(data, today).nextAction.targetTab,
+  );
   const [logDay, setLogDay] = useSyncToday(today);
   const [activeStageId, setActiveStageId] = useState<string>(
     data.jpStages[0]?.id ?? 'jpst_01',
@@ -403,9 +403,91 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
     () => JP_LESSONS.filter((l) => Boolean(data.lessonProgress[l.id])).length,
     [data.lessonProgress],
   );
+  const jpPlan = useMemo(() => buildJapaneseLearningPlan(data, today), [data, today]);
+  const jpTodayLedger = useMemo(
+    () => summarizeTodayLedger(data, today, 'jp'),
+    [data, today],
+  );
 
   return (
     <div class="d-stack">
+      <LearningTrackHeader
+        trackTitle="Порядок обучения · Японский"
+        trackMark="道"
+        mode="jp"
+        activeTab={jpTab}
+        plan={jpPlan}
+        ledger={jpTodayLedger}
+        statusAside={`${totalHrs} ч / 950 ч`}
+        onSelectTab={(nextTab) => setJpTab(nextTab)}
+        onRunNextStep={(action) => {
+          setJpTab(action.targetTab);
+          if (action.openPractice) {
+            setKanjiMode('practice');
+          }
+        }}
+      />
+
+      {/* Компактные вкладки раздела в порядке прохождения */}
+      <div class="d-subtabs" role="tablist" aria-label="Разделы Японского">
+        <button
+          type="button"
+          class={jpTab === 'kana' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('kana')}
+        >
+          1. Азбука あ/ア ({kanaSummary.total}/{kanaSummary.totalBasic})
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'course' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('course')}
+        >
+          2. Курс N5–N3 教 ({jpLessonsDone}/{JP_LESSONS.length})
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'deck' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('deck')}
+        >
+          3. Колода FSRS ({jpKnown}/{jpCards.length})
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'kanji' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('kanji')}
+        >
+          4. Кандзи и Прописи 漢 ({kanjiSummary.totalKnown}/{KANJI_COUNTS.total})
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'exam' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('exam')}
+        >
+          5. Экзамен JLPT 試
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'ai' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('ai')}
+        >
+          Сэнсэй 話
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'plan' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('plan')}
+        >
+          Маршрут 道 ({allJpStepsDone}/{allJpStepsTotal})
+        </button>
+        <button
+          type="button"
+          class={jpTab === 'log' ? 'd-subtab is-on' : 'd-subtab'}
+          onClick={() => setJpTab('log')}
+        >
+          Лог и Темп ({totalHrs} ч)
+        </button>
+      </div>
+
       {/* Верхняя полоса KPI японского */}
       <div class="d-kpi-grid">
         <section class="d-card d-kpi">
@@ -468,66 +550,6 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
         </section>
       </div>
 
-      {/* Компактные вкладки раздела вместо бесконечного скролла */}
-      <div class="d-subtabs" role="tablist" aria-label="Разделы Японского">
-        <button
-          type="button"
-          class={jpTab === 'kana' ? 'd-subtab is-on' : 'd-subtab'}
-          onClick={() => setJpTab('kana')}
-        >
-          Азбука あ/ア ({kanaSummary.total}/{kanaSummary.totalBasic})
-        </button>
-        <button
-          type="button"
-          class={jpTab === 'log' ? 'd-subtab is-on' : 'd-subtab'}
-          onClick={() => setJpTab('log')}
-        >
-          Лог и Темп ({totalHrs} ч)
-        </button>
-        <button
-          type="button"
-          class={jpTab === 'course' ? 'd-subtab is-on' : 'd-subtab'}
-          onClick={() => setJpTab('course')}
-        >
-          Курс N5–N3 教 ({jpLessonsDone}/{JP_LESSONS.length})
-        </button>
-        <button
-          type="button"
-          class={jpTab === 'exam' ? 'd-subtab is-on' : 'd-subtab'}
-          onClick={() => setJpTab('exam')}
-        >
-          Экзамен JLPT 試
-        </button>
-        <button
-          type="button"
-          class={jpTab === 'deck' ? 'd-subtab is-on' : 'd-subtab'}
-          onClick={() => setJpTab('deck')}
-        >
-          Колода и Аудио ({jpKnown}/{jpCards.length})
-        </button>
-        <button
-          type="button"
-          class={jpTab === 'kanji' ? 'd-subtab is-on' : 'd-subtab'}
-          onClick={() => setJpTab('kanji')}
-        >
-          Кандзи 漢 ({kanjiSummary.totalKnown}/{KANJI_COUNTS.total})
-        </button>
-        <button
-          type="button"
-          class={jpTab === 'plan' ? 'd-subtab is-on' : 'd-subtab'}
-          onClick={() => setJpTab('plan')}
-        >
-          Маршрут 道 ({allJpStepsDone}/{allJpStepsTotal})
-        </button>
-        <button
-          type="button"
-          class={jpTab === 'ai' ? 'd-subtab is-on' : 'd-subtab'}
-          onClick={() => setJpTab('ai')}
-        >
-          Сэнсэй 話
-        </button>
-      </div>
-
       {jpTab === 'kana' ? (
         <KanaTrainer
           key="jp-kana"
@@ -551,6 +573,8 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
               jpSessionType: 'reading',
               coreHabit: 'jp',
               habitItems: data.habitItems,
+              source: 'kana',
+              label: 'Тренажёр Азбуки',
             });
             onNotify(`Тренажёр Азбуки · +${mins} мин в JP и фокус`);
           }}
@@ -1533,6 +1557,18 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
               onRecordPractice={(char, passed, score) => {
                 set('practiceStats', (prev) => applyPracticeStat(prev, char, passed, score));
               }}
+              onStudyCredit={(mins, ch) => {
+                recordStudyActivity(set, today, {
+                  minutes: mins,
+                  mode: 'jp',
+                  jpSessionType: 'reading',
+                  coreHabit: 'jp',
+                  habitItems: data.habitItems,
+                  source: 'writing',
+                  label: 'Прописи',
+                });
+                onNotify(`Пропись «${ch}» засчитана · +${mins} мин в JP и фокус`);
+              }}
               onToggleHard={(char) => {
                 set('practiceStats', (prev) => togglePracticeHardMap(prev, char));
               }}
@@ -1569,6 +1605,8 @@ export function JapaneseScreen({ today, ui, onNotify }: JapaneseScreenProps) {
                 jpSessionType: 'grammar',
                 coreHabit: 'jp',
                 habitItems: data.habitItems,
+                source: 'ai',
+                label: 'Сэнсэй AI',
               });
               onNotify(`Сэнсэй (${src === 'gemini' ? 'AI' : 'офлайн'}) · +${mins} мин в JP и фокус`);
             }}
